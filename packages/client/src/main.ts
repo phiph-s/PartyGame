@@ -1,4 +1,4 @@
-import { Color3, Engine, Scene, WebGPUEngine, type AbstractEngine } from '@babylonjs/core';
+import { Color3, Engine, Scene, Vector3, WebGPUEngine, type AbstractEngine } from '@babylonjs/core';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { ITEMS, ITEM_RULES, magnetSteal, rayCapsule, type ItemId, type Vec3 } from '@party/shared/items.ts';
 import { TILE_RADIUS } from '@party/shared/board.ts';
@@ -24,6 +24,13 @@ import { LocalPlayer } from './prediction.ts';
 import { RemoteBuffer, type RemoteView } from './remotes.ts';
 import { FirstPersonRig } from './rig.ts';
 import { buildEnvironment } from './world/environment.ts';
+import { Menu } from './menu.ts';
+import { Ceremony } from './ceremony.ts';
+import { prefs, savePrefs } from './prefs.ts';
+import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
+import '@fontsource/fredoka/400.css';
+import '@fontsource/fredoka/600.css';
+import '@fontsource/fredoka/700.css';
 import './style.css';
 
 const params = new URLSearchParams(location.search);
@@ -49,12 +56,6 @@ async function createEngine(): Promise<AbstractEngine> {
   }
 }
 
-function playerName(): string {
-  const fromUrl = params.get('name');
-  if (fromUrl) return fromUrl;
-  const animals = ['Otter', 'Fuchs', 'Dachs', 'Igel', 'Luchs', 'Biber', 'Elch', 'Wal'];
-  return animals[Math.floor(Math.random() * animals.length)];
-}
 
 const [engine] = await Promise.all([createEngine(), initPhysics()]);
 const engineName = engine.isWebGPU ? 'WebGPU' : 'WebGL2';
@@ -68,7 +69,9 @@ const world = createLevelWorld(level); // client copy of the static world, for p
 const rig = new FirstPersonRig(scene);
 scene.activeCamera = rig.camera;
 const pip = new PipCamera(scene, rig.camera);
-const env = buildEnvironment(scene, level, [rig.camera, pip.camera]);
+const ceremony = new Ceremony(scene);
+const env = buildEnvironment(scene, level, [rig.camera, pip.camera, ceremony.camera]);
+ceremony.setShadow(env.shadow);
 const input = new Input(canvas);
 input.free = params.has('free');
 // Until there is a settings menu: ?sens=0.0015 overrides mouse sensitivity (rad per pixel).
@@ -77,6 +80,7 @@ if (sensParam > 0 && sensParam < 0.05) settings.mouseSens = sensParam;
 
 // ---- game state ----
 let me: LocalPlayer | null = null;
+let ceremonyKey = '';
 let myId = -1;
 let seq = 0;
 let yaw = 0, pitch = 0;
@@ -90,6 +94,7 @@ const figures = new Map<number, Figure>();
 const renderPos = { x: 0, y: 0, z: 0 };
 let ownWasGrounded = true;
 const audio = new Audio();
+const menu = new Menu(audio);
 const groundedPrev = new Map<number, boolean>();
 const footsteps = new Footsteps(level, audio);
 let dieOwner = -1;
@@ -206,6 +211,7 @@ function eventSounds(evs: GameEvent[]) {
 const net = new Net(
   {
     onMessage(msg) {
+      if (menu.visible) return; // left already
       switch (msg.t) {
         case 'welcome':
           if (!me || me.id !== msg.id) me = new LocalPlayer(world, msg.id);
@@ -217,7 +223,7 @@ const net = new Net(
           hud.setRoster(roster, myId);
           ui.setRoster(roster, myId);
           if (input.free) hud.hideOverlay();
-          else if (!input.enabled) hud.showOverlay('Klicken zum Spielen', 'WASD + Maus · Leertaste springen · Controller: A drücken');
+          else if (!input.enabled) hud.showOverlay('Klicken zum Spielen', 'WASD + Maus · Leertaste springen · Controller: A drücken', true);
           console.info(`[net] ${msg.rejoined ? 'rejoined' : 'joined'} room "${msg.room}" as #${msg.id}`);
           break;
         case 'roster':
@@ -239,11 +245,12 @@ const net = new Net(
         case 'mg': minigames.onState(msg.s); break;
         case 'mgEv': minigames.onEvents(msg.e); break;
         case 'kicked':
-          hud.showOverlay('Getrennt', msg.reason === 'session_taken' ? 'Diese Sitzung wurde in einem anderen Tab geöffnet.' : 'Raum ist voll.');
+          leaveRoom(msg.reason === 'session_taken' ? 'Diese Sitzung wurde in einem anderen Tab geöffnet.' : 'Die Lobby ist voll.');
           break;
       }
     },
     onSnapshot(s) {
+      if (menu.visible) return;
       remotes.push(s);
       if (!me) return;
       const mine = s.players.find((p) => p.id === myId);
@@ -253,19 +260,65 @@ const net = new Net(
       if (first) { yaw = mine.state.yaw; pitch = mine.state.pitch; acc = 0; }
     },
     onStatus(s) {
-      if (s === 'reconnecting') hud.showOverlay('Verbindung verloren', 'Verbinde neu …');
+      if (s === 'reconnecting') hud.showOverlay('Verbindung verloren', 'Verbinde neu …', true);
     },
   },
-  playerName(),
-  params.get('room') ?? 'main',
 );
-net.connect();
+
+/** Forget everything about the current room (after leaving / before joining another). */
+function resetRoomState() {
+  me?.dispose(world);
+  me = null;
+  myId = -1;
+  seq = 0;
+  acc = 0;
+  game = null;
+  roster = [];
+  remotes.clear();
+  views.clear();
+  for (const f of figures.values()) f.dispose();
+  figures.clear();
+  minigames.setMeta(null);
+  effects.setTraps([]);
+  env.board.setTrophyTile(-1);
+  ceremony.stop();
+  ceremonyKey = '';
+  armed = -1;
+  ui.reset();
+  hud.setRoster([], -1);
+}
+
+function enterRoom(room: string, name: string) {
+  resetRoomState();
+  menu.hide();
+  minigames.preview(null);
+  rig.setViewmodelVisible(true);
+  hud.showOverlay('Verbinde …', room);
+  net.join(room, name);
+}
+
+function leaveRoom(message = '') {
+  net.leave();
+  resetRoomState();
+  if (document.pointerLockElement) document.exitPointerLock();
+  hud.hideOverlay();
+  rig.setViewmodelVisible(false);
+  // menu backdrop: a random minigame arena floating above the island
+  minigames.preview(MINIGAMES[Math.floor(Math.random() * MINIGAMES.length)].info.id, Math.floor(Math.random() * 1e6));
+  menu.show(message);
+}
+menu.onJoin = (room, name) => enterRoom(room, name);
 
 hud.onOverlayClick(() => { if (net.status === 'connected') input.lock(); });
+hud.onLeave(() => leaveRoom());
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) hud.hideOverlay();
-  else if (!input.padActive && net.status === 'connected') hud.showOverlay('Pausiert', 'Klicken zum Weiterspielen');
+  else if (!input.padActive && net.status === 'connected') hud.showOverlay('Pausiert', 'Klicken zum Weiterspielen', true);
 });
+window.addEventListener('keydown', (e) => {
+  if (e.code === 'F3') { prefs.showStats = !prefs.showStats; savePrefs(); hud.setStatsVisible(prefs.showStats); e.preventDefault(); }
+});
+hud.setStatsVisible(prefs.showStats);
 
 window.addEventListener('resize', () => engine.resize());
 
@@ -440,6 +493,27 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
   }
 }
 
+let menuT = 0;
+ceremony.onReveal = (place) => {
+  const id = game?.ranking[place];
+  if (id === undefined) return;
+  ui.revealPlace(place, id);
+  const p = posOf(id);
+  if (place === 0) {
+    audio.play('trophy');
+    if (p) { effects.confetti(p); effects.trophyOver(() => posOf(id), 60); }
+  } else {
+    audio.play('reveal', { pitch: place === 1 ? 1.2 : 1 });
+    if (p) effects.confetti({ x: p.x, y: p.y - 1, z: p.z });
+  }
+};
+
+// start: join directly with ?room=… (tests, shared links), otherwise show the menu
+if (params.get('room')) {
+  if (params.get('name')) { prefs.name = params.get('name')!.slice(0, 16); }
+  enterRoom(params.get('room')!, prefs.name);
+} else leaveRoom();
+
 engine.runRenderLoop(() => {
   const dt = Math.min(engine.getDeltaTime() / 1000, 0.1);
 
@@ -490,7 +564,7 @@ engine.runRenderLoop(() => {
   }
 
   for (const [id, v] of views) {
-    if (id === myId) continue;
+    if (id === myId && !ceremony.active) continue;
     const prevG = groundedPrev.get(id) ?? true;
     if (v.mode === MODE_SCRIPTED) { // board hops only, not players jumping around
       if (prevG && !v.grounded) audio.play('hop', { at: v, gain: 0.5 });
@@ -504,7 +578,7 @@ engine.runRenderLoop(() => {
     fig.setName(info?.name ?? `Spieler ${id + 1}`, v.connected);
     fig.update(v, dt);
   }
-  for (const [id, fig] of figures) if (!views.has(id) || id === myId) { fig.dispose(); figures.delete(id); footsteps.forget(id); }
+  for (const [id, fig] of figures) if (!views.has(id) || (id === myId && !ceremony.active)) { fig.dispose(); figures.delete(id); footsteps.forget(id); }
 
   const g = game;
   // turn-step transitions: die in hand, dismiss thrown die once hopping starts
@@ -550,6 +624,27 @@ engine.runRenderLoop(() => {
   // spectator view of whoever is on the move (not us)
   const watchId = g && g.phase === 'board' && g.activeId >= 0 && g.activeId !== myId ? g.activeId : -1;
   pip.update(dt, watchId, watchId >= 0 ? views.get(watchId) : undefined, ui.name(watchId), ui.color(watchId));
+
+  // award ceremony at the end of a match: cinematic camera on the podium
+  const ck = g?.phase === 'end' ? g.ranking.join(',') : '';
+  if (ck !== ceremonyKey) {
+    ceremonyKey = ck;
+    if (ck && g) ceremony.start(g.ranking.length); else ceremony.stop();
+  }
+  ceremony.update(dt);
+  ui.ceremonyResults = !ceremony.active || ceremony.showResults;
+  const wantCams = ceremony.active ? [ceremony.camera] : scene.activeCameras?.includes(ceremony.camera) ? [rig.camera] : null;
+  if (wantCams) scene.activeCameras = wantCams;
+  rig.setViewmodelVisible(!ceremony.active && !menu.visible);
+  const hideCross = ceremony.active || menu.visible;
+  if (crosshair.hidden !== hideCross) crosshair.hidden = hideCross;
+  // main menu: slow orbit around the backdrop arena
+  if (menu.visible) {
+    menuT += dt;
+    const a = menuT * 0.08;
+    rig.camera.position.set(ARENA_ORIGIN.x + Math.sin(a) * 34, ARENA_ORIGIN.y + 13, ARENA_ORIGIN.z + Math.cos(a) * 34);
+    rig.camera.setTarget(new Vector3(ARENA_ORIGIN.x, ARENA_ORIGIN.y - 1, ARENA_ORIGIN.z));
+  }
 
   env.update(dt);
   ui.update();

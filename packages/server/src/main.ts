@@ -14,7 +14,21 @@ function getRoom(name: string): Room {
   return r;
 }
 
-const http = createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/plain' }); res.end('party server ok'); });
+// Room names are what players see in the lobby browser.
+const ROOM_NAME = /^[\p{L}\p{N} _'-]{1,24}$/u;
+
+const http = createServer((req, res) => {
+  // lobby browser: list of open rooms (CORS open so a client served elsewhere can ask)
+  if (req.url?.startsWith('/api/rooms')) {
+    const list = [...rooms.values()].filter((r) => r.connectedCount > 0).map((r) => r.summary())
+      .sort((a, b) => Number(a.phase !== 'lobby') - Number(b.phase !== 'lobby') || b.players - a.players);
+    res.writeHead(200, { 'content-type': 'application/json', 'access-control-allow-origin': '*', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(list));
+    return;
+  }
+  res.writeHead(200, { 'content-type': 'text/plain' });
+  res.end('party server ok');
+});
 const wss = new WebSocketServer({ server: http, path: '/ws', maxPayload: 4096, perMessageDeflate: false });
 
 wss.on('connection', (ws: WebSocket) => {
@@ -37,7 +51,8 @@ wss.on('connection', (ws: WebSocket) => {
     switch (msg.t) {
       case 'hello': {
         if (player) return;
-        const roomName = typeof msg.room === 'string' && /^[\w-]{1,24}$/.test(msg.room) ? msg.room : 'main';
+        const wanted = typeof msg.room === 'string' ? msg.room.trim() : '';
+        const roomName = ROOM_NAME.test(wanted) ? wanted : 'main';
         room = getRoom(roomName);
         const res = room.join(ws, msg.name, msg.token);
         if (!res) { send(ws, { t: 'kicked', reason: 'room_full' }); ws.close(4002, 'room full'); return; }
@@ -66,6 +81,11 @@ wss.on('connection', (ws: WebSocket) => {
 // Fixed-rate tick loop with drift compensation (setInterval alone jitters).
 const tickMs = TICK_DT * 1000;
 let next = performance.now();
+// drop rooms nobody is in anymore (players are reaped after their rejoin grace)
+setInterval(() => {
+  for (const [name, r] of rooms) if (r.size === 0) { rooms.delete(name); console.log(`[room] closed "${name}"`); }
+}, 5000);
+
 function loop() {
   const now = performance.now();
   let guard = 0;

@@ -47,6 +47,30 @@ export class GameUI {
   private lastMgKey = '';
   private lastStage = '';
   private lastVoteKey = '';
+  /** end phase: show the results panel only after the ceremony reveal */
+  ceremonyResults = true;
+
+  /** Forget the room (leaving). */
+  reset() {
+    this.view = null;
+    this.roster = new Map();
+    this.myId = -1;
+    this.lastCardsKey = this.lastPanelKey = this.lastDecisionKey = this.lastMgKey = this.lastVoteKey = this.lastInvKey = '';
+    for (const e of [this.cards, this.prompt, this.panel, this.decision, this.inventory, this.mgTop, this.mgCard, this.voteEl]) e.hidden = true;
+    this.cards.replaceChildren();
+    this.round.textContent = '';
+    this.toasts.replaceChildren();
+    this.big.className = '';
+  }
+
+  /** Ceremony: a place is revealed. */
+  revealPlace(place: number, id: number) {
+    const v = this.view;
+    const p = v?.players.find((x) => x.id === id);
+    if (place === 0) this.bigText(`🏆 ${this.name(id)} gewinnt!`, this.color(id), 'trophy', 4200);
+    else this.bigText(`${place + 1}. ${this.name(id)}`, this.color(id), 'banner', 1300);
+    if (p && place === 0) this.toast(`${p.trophies} 🏆 · ${p.coins} 🪙`, this.color(id));
+  }
 
   name(id: number) { return this.roster.get(id)?.name ?? `#${id}`; }
   color(id: number) { return this.roster.get(id)?.color ?? '#fff'; }
@@ -139,7 +163,7 @@ export class GameUI {
     this.updateVote(v);
 
     // player cards (during a minigame the minigame scoreboard takes their place)
-    const cardsKey = JSON.stringify([v.players, v.activeId, v.phase, v.order]);
+    const cardsKey = JSON.stringify([v.players, v.activeId, v.phase, v.order, [...this.roster.values()].map((r) => r.connected)]);
     if (v.phase === 'minigame') { this.cards.hidden = true; this.lastCardsKey = ''; }
     else if (cardsKey !== this.lastCardsKey) {
       this.cards.hidden = false;
@@ -147,7 +171,7 @@ export class GameUI {
       // cards in turn order, numbered (order = last minigame placement)
       const byOrder = [...v.players].sort((a, b) => v.order.indexOf(a.id) - v.order.indexOf(b.id));
       this.cards.replaceChildren(...byOrder.map((p) => {
-        const c = el('div', 'card' + (p.id === v.activeId ? ' active' : '') + (p.id === me ? ' me' : ''));
+        const c = el('div', 'card' + (p.id === v.activeId ? ' active' : '') + (p.id === me ? ' me' : '') + (this.roster.get(p.id)?.connected === false ? ' offline' : ''));
         c.style.setProperty('--c', this.color(p.id));
         const name = el('div', 'name');
         name.append(el('span', 'pos', `${v.order.indexOf(p.id) + 1}`), this.name(p.id));
@@ -208,7 +232,7 @@ export class GameUI {
     let panelKey = v.phase;
     if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + this.roster.size;
     if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}`;
-    if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId;
+    if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId + this.ceremonyResults;
     if (panelKey !== this.lastPanelKey) {
       this.lastPanelKey = panelKey;
       this.renderPanel(v, t);
@@ -350,7 +374,7 @@ export class GameUI {
   private renderPanel(v: GameView, t: number) {
     const p = this.panel;
     p.replaceChildren();
-    p.hidden = v.phase === 'board' || v.phase === 'minigame';
+    p.hidden = v.phase === 'board' || v.phase === 'minigame' || (v.phase === 'end' && !this.ceremonyResults);
     const isHost = v.hostId === this.myId;
     if (v.phase === 'lobby') {
       p.append(el('h2', '', 'Lobby'));

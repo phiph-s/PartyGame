@@ -7,17 +7,24 @@ export class Hud {
   private overlay = $('overlay');
   private overlayTitle = $('overlay-title');
   private overlayHint = $('overlay-hint');
+  private overlayLeave = $('overlay-leave');
   private stats = $('stats');
   private roster = $('roster');
   private fpsAcc = 0;
   private fpsFrames = 0;
   private fps = 0;
 
-  showOverlay(title: string, hint: string) {
+  /** Pause/connect overlay; `leave` shows the "back to the menu" button. */
+  showOverlay(title: string, hint: string, leave = false) {
     this.overlayTitle.textContent = title;
     this.overlayHint.textContent = hint;
+    this.overlayLeave.hidden = !leave;
     this.overlay.hidden = false;
   }
+  onLeave(fn: () => void) {
+    this.overlayLeave.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
+  }
+  setStatsVisible(on: boolean) { this.stats.hidden = !on; }
   hideOverlay() { this.overlay.hidden = true; }
   get overlayVisible() { return !this.overlay.hidden; }
   onOverlayClick(fn: () => void) { this.overlay.addEventListener('click', fn); }

@@ -128,6 +128,14 @@ export class FirstPersonRig {
     }
   }
 
+  /** Hide hands/guns/held die (menu, ceremony). */
+  setViewmodelVisible(on: boolean) {
+    if (this.hands.isEnabled() === on) return;
+    this.hands.setEnabled(on);
+    for (const [id, g] of this.guns) g.setEnabled(on && id === this.weapon);
+    if (!on) this.heldDie.setEnabled(false);
+  }
+
   /** Show a gun in first person (or none). */
   setWeapon(item: ItemId | null) {
     const next = item && this.guns.has(item) ? item : null;

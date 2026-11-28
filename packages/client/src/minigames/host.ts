@@ -105,29 +105,7 @@ export class MinigameHost {
     this.def = def;
     this.arena = def.buildArena(meta.seed);
     this.colliders = new ArenaColliders(this.world, this.arena);
-    this.meshes = this.arena.objects.map((o, i) => {
-      if (o.visible === false) return null;
-      const m = o.kind === 'box'
-        ? MeshBuilder.CreateBox('arena' + i, { width: o.hx * 2, height: o.hy * 2, depth: o.hz * 2 }, this.scene)
-        : MeshBuilder.CreateCylinder('arena' + i, { diameter: o.hx * 2, height: o.hy * 2, tessellation: o.tess ?? 12 }, this.scene);
-      m.convertToFlatShadedMesh();
-      const c = Color3.FromHexString(o.color);
-      const n = m.getTotalVertices(), col = new Float32Array(n * 4);
-      for (let v = 0; v < n; v++) {
-        // faces facing up a bit brighter, sides darker: reads well from above
-        const k = 0.92 + ((Math.floor(v / 3) * 2654435761) >>> 0) / 4294967296 * 0.12;
-        col.set([c.r * k, c.g * k, c.b * k, 1], v * 4);
-      }
-      m.setVerticesData(VertexBuffer.ColorKind, col);
-      m.material = this.mat;
-      m.position.set(o.x, o.y, o.z);
-      m.rotation.y = o.yaw ?? 0;
-      m.receiveShadows = true;
-      m.isPickable = false;
-      this.shadow.addShadowCaster(m, false);
-      if (!o.kinematic) m.freezeWorldMatrix();
-      return m;
-    });
+    this.meshes = this.buildMeshes(this.arena);
     this.off.clear();
     this.ctx = {
       ...this.base,
@@ -150,6 +128,41 @@ export class MinigameHost {
     this.view = factory ? factory() : {};
     const ctx = this.ctx, view = this.view;
     if (view.mount) safe('mount', () => view.mount!(ctx));
+  }
+
+  private buildMeshes(arena: ArenaDef): (Mesh | null)[] {
+    return arena.objects.map((o, i) => {
+      if (o.visible === false) return null;
+      const m = o.kind === 'box'
+        ? MeshBuilder.CreateBox('arena' + i, { width: o.hx * 2, height: o.hy * 2, depth: o.hz * 2 }, this.scene)
+        : MeshBuilder.CreateCylinder('arena' + i, { diameter: o.hx * 2, height: o.hy * 2, tessellation: o.tess ?? 12 }, this.scene);
+      m.convertToFlatShadedMesh();
+      const c = Color3.FromHexString(o.color);
+      const n = m.getTotalVertices(), col = new Float32Array(n * 4);
+      for (let v = 0; v < n; v++) {
+        // faces facing up a bit brighter, sides darker: reads well from above
+        const k = 0.92 + ((Math.floor(v / 3) * 2654435761) >>> 0) / 4294967296 * 0.12;
+        col.set([c.r * k, c.g * k, c.b * k, 1], v * 4);
+      }
+      m.setVerticesData(VertexBuffer.ColorKind, col);
+      m.material = this.mat;
+      m.position.set(o.x, o.y, o.z);
+      m.rotation.y = o.yaw ?? 0;
+      m.receiveShadows = true;
+      m.isPickable = false;
+      this.shadow.addShadowCaster(m, false);
+      if (!o.kinematic) m.freezeWorldMatrix();
+      return m;
+    });
+  }
+
+  /** Main menu backdrop: just the arena's look (no collision, no game logic). */
+  private previewMeshes: (Mesh | null)[] = [];
+  preview(id: string | null, seed = 1) {
+    for (const m of this.previewMeshes) if (m) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
+    this.previewMeshes = [];
+    const def = id ? getMinigame(id) : null;
+    if (def) this.previewMeshes = this.buildMeshes(def.buildArena(seed));
   }
 
   private syncOff(off: number[]) {

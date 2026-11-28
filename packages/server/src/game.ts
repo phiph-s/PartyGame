@@ -1,7 +1,7 @@
 import { TICK_RATE } from '@party/shared/constants.ts';
 import { LEASH_RADIUS, type BoardDef, type BoardNode } from '@party/shared/board.ts';
 import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
-import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, type CharState } from '@party/shared/movement.ts';
+import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ServerMsg } from '@party/shared/protocol.ts';
 import type { InputFrame } from '@party/shared/input.ts';
 import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
@@ -9,6 +9,8 @@ import { getMinigame, MINIGAMES } from '@party/shared/minigames/index.ts';
 import type { ArenaDef } from '@party/shared/minigames/types.ts';
 import { MINIGAME_SERVERS } from './minigames/index.ts';
 import { MinigameRunner } from './minigames/runner.ts';
+import { podiumSpot } from '@party/shared/ceremony.ts';
+import { spawnPoint } from '@party/shared/level.ts';
 import { coneDir, ITEM_IDS, ITEM_RULES, ITEMS, magnetSteal, randomItem, rayCapsule, type ItemId, type Vec3 } from '@party/shared/items.ts';
 
 /** What the game needs from the room (keeps Game testable and transport-agnostic). */
@@ -361,7 +363,14 @@ export class Game {
     this.runner = null;
     for (const id of this.players.keys()) {
       const c = this.host.char(id);
-      if (c) c.mode = MODE_FREE;
+      if (!c) continue;
+      // back to the island (e.g. from the ceremony stage)
+      const sp = spawnPoint(id);
+      c.mode = MODE_FREE;
+      c.ky = MOVE.killY;
+      c.px = sp.px; c.py = sp.py; c.pz = sp.pz;
+      c.vx = c.vy = c.vz = 0;
+      this.host.syncChar(id);
     }
     this.players.clear();
     this.flow = null;
@@ -399,6 +408,19 @@ export class Game {
     v.ranking = [...this.players.values()]
       .sort((a, b) => b.trophies - a.trophies || b.coins - a.coins)
       .map((p) => p.id);
+    // award ceremony: everyone on the floating podium stage, frozen, facing the camera
+    v.ranking.forEach((id, place) => {
+      const c = this.host.char(id);
+      if (!c) return;
+      const s = podiumSpot(place);
+      c.mode = MODE_SCRIPTED;
+      c.ky = s.y - 30;
+      c.px = s.x; c.py = s.y; c.pz = s.z;
+      c.vx = c.vy = c.vz = 0;
+      c.yaw = 0;
+      c.grounded = true;
+      this.host.syncChar(id);
+    });
     this.sync();
   }
 

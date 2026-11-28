@@ -3,7 +3,7 @@ import type { InputFrame } from '@party/shared/input.ts';
 import type { GameAction } from '@party/shared/game.ts';
 import { SessionStore } from './session.ts';
 
-export type NetStatus = 'connecting' | 'connected' | 'reconnecting' | 'kicked';
+export type NetStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'kicked';
 
 export interface NetHandlers {
   onMessage(msg: ServerMsg): void;
@@ -11,64 +11,104 @@ export interface NetHandlers {
   onStatus(s: NetStatus): void;
 }
 
+/** ?ws=3002 talks to a game server on another port directly (testing a second server) */
+function serverHost(): string {
+  const wsPort = new URLSearchParams(location.search).get('ws');
+  return wsPort && /^\d+$/.test(wsPort) ? `${location.hostname}:${wsPort}` : location.host;
+}
+
+export interface RoomSummary { name: string; players: number; max: number; phase: string; host: string; round: number; rounds: number }
+
+/** Lobby browser: open rooms on the server. */
+export async function listRooms(): Promise<RoomSummary[]> {
+  const res = await fetch(`${location.protocol}//${serverHost()}/api/rooms`, { cache: 'no-store' });
+  if (!res.ok) throw new Error(`rooms: ${res.status}`);
+  return res.json();
+}
+
 export class Net {
   private ws: WebSocket | null = null;
   private backoff = 250;
   private handlers: NetHandlers;
-  private name: string;
-  private room: string;
+  private name = '';
+  room = '';
   private pingTimer = 0;
-  private session: SessionStore;
+  private session: SessionStore | null = null;
   private sentToken: string | undefined;
   private acquired = false;
+  /** bumped on every join/leave so callbacks of an old socket are ignored */
+  private generation = 0;
   rtt = 0;
-  status: NetStatus = 'connecting';
+  status: NetStatus = 'idle';
 
-  constructor(handlers: NetHandlers, name: string, room: string) {
+  constructor(handlers: NetHandlers) {
     this.handlers = handlers;
-    this.name = name;
-    this.room = room;
-    this.session = new SessionStore(room);
   }
 
-  async connect() {
+  /** Join (or switch to) a room. */
+  join(room: string, name: string) {
+    this.leave();
+    this.room = room;
+    this.name = name;
+    this.session = new SessionStore(room);
+    this.acquired = false;
+    this.backoff = 250;
+    this.setStatus('connecting');
+    void this.connect();
+  }
+
+  /** Leave the room (no reconnect). The server keeps the slot for a short grace period. */
+  leave() {
+    this.generation++;
+    clearInterval(this.pingTimer);
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) { ws.onclose = null; ws.onmessage = null; ws.close(); }
+    if (this.status !== 'idle') this.setStatus('idle');
+  }
+
+  private async connect() {
+    const gen = this.generation;
+    const session = this.session!;
     if (!this.acquired) {
       // first connect: find a token to rejoin with (closed tab, browser restart); afterwards keep ours
-      this.sentToken = await this.session.acquire();
+      this.sentToken = await session.acquire();
       this.acquired = true;
     } else {
-      this.sentToken = this.session.token ?? this.sentToken;
+      this.sentToken = session.token ?? this.sentToken;
     }
+    if (gen !== this.generation) return; // left/switched meanwhile
     const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-    // ?ws=3002 talks to a game server on another port directly (testing a second server)
-    const wsPort = new URLSearchParams(location.search).get('ws');
-    const host = wsPort && /^\d+$/.test(wsPort) ? `${location.hostname}:${wsPort}` : location.host;
-    const ws = new WebSocket(`${proto}://${host}/ws`);
+    const ws = new WebSocket(`${proto}://${serverHost()}/ws`);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
 
     ws.onopen = () => {
+      if (gen !== this.generation) return;
       this.backoff = 250;
       this.sendJson({ t: 'hello', name: this.name, token: this.sentToken, room: this.room });
+      clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => this.sendJson({ t: 'ping', c: performance.now() }), 1000);
     };
     ws.onmessage = (e) => {
+      if (gen !== this.generation) return;
       if (e.data instanceof ArrayBuffer) {
         const v = new DataView(e.data);
         if (v.getUint8(0) === MSG_SNAPSHOT) this.handlers.onSnapshot(decodeSnapshot(v));
         return;
       }
       const msg = JSON.parse(e.data) as ServerMsg;
-      if (msg.t === 'welcome') { this.session.confirm(this.sentToken, msg.token); this.setStatus('connected'); }
+      if (msg.t === 'welcome') { session.confirm(this.sentToken, msg.token); this.setStatus('connected'); }
       if (msg.t === 'pong') this.rtt = this.rtt ? this.rtt * 0.8 + (performance.now() - msg.c) * 0.2 : performance.now() - msg.c;
       if (msg.t === 'kicked') this.setStatus('kicked');
       this.handlers.onMessage(msg);
     };
     ws.onclose = () => {
+      if (gen !== this.generation) return;
       clearInterval(this.pingTimer);
-      if (this.status === 'kicked') return;
+      if (this.status === 'kicked' || this.status === 'idle') return;
       this.setStatus('reconnecting');
-      setTimeout(() => void this.connect(), this.backoff);
+      setTimeout(() => { if (gen === this.generation) void this.connect(); }, this.backoff);
       this.backoff = Math.min(this.backoff * 2, 5000);
     };
   }

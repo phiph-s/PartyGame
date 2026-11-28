@@ -1,6 +1,6 @@
-# Party Game
+# Inselparty
 
-First-person party board game in the browser (Pummel-Party-style items on the board, real-time minigames).
+First-person party board game in the browser (Pummel-Party-style items on the board, 21 real-time minigames).
 
 ## Start
 
@@ -9,10 +9,13 @@ npm install
 npm run dev          # game server :3001 + Vite :5173
 ```
 
-Open http://localhost:5173. More players: open a second tab (each tab is its own player).
-Reloading a tab rejoins the same slot (session token in `sessionStorage`).
+Open http://localhost:5173 → main menu: pick a name, join a lobby from the list or create one
+(several lobbies run side by side). More players: open a second tab (each tab is its own player).
+Reloading or reopening a tab rejoins the same slot. In-game: Esc → "Lobby verlassen".
 
-URL parameters: `?room=name`, `?name=Anna`, `?gl` (force WebGL2), `?free` (debug: keyboard without pointer lock).
+URL parameters: `?room=name` (skip the menu and join directly), `?name=Anna`, `?gl` (force WebGL2),
+`?free` (debug: keyboard without pointer lock), `?ws=3002` (talk to a game server on another port).
+F3 toggles the debug stats. Settings (mouse sensitivity, invert Y, volume) live in the menu.
 
 Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headless movement test),
 `node scripts/game-test.ts <rounds> [loop]` (two bots play a full match against the running server).

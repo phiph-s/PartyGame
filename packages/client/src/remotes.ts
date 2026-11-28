@@ -34,6 +34,8 @@ export class RemoteBuffer {
     if (this.snaps.length > BUFFER_SIZE) this.snaps.shift();
   }
 
+  clear() { this.snaps = []; this.offset = null; }
+
   /** Estimated current server tick (no interpolation delay). */
   serverTick(): number {
     return this.offset === null ? 0 : (performance.now() / 1000) * TICK_RATE + this.offset;

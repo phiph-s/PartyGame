@@ -64,6 +64,14 @@ export class Room {
   }
 
   get size() { return this.players.size; }
+
+  /** public summary for the lobby browser */
+  summary() {
+    const v = this.game.snapshotMsg();
+    const g = v.t === 'game' ? v.g : null;
+    const host = g ? this.players.get(g.hostId)?.name ?? '' : '';
+    return { name: this.name, players: this.connectedCount, max: MAX_PLAYERS, phase: this.game.phase, host, round: g?.round ?? 0, rounds: g?.rounds ?? 0 };
+  }
   get connectedCount() { let n = 0; for (const p of this.players.values()) if (p.socket) n++; return n; }
 
   /** Join or rejoin. Returns null if the room is full. */

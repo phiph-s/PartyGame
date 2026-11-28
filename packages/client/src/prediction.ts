@@ -37,6 +37,12 @@ export class LocalPlayer {
     this.respawn = (s) => { if (s.ky <= MOVE.killY + 0.01) fallback(s); };
   }
 
+  /** Remove our collider/controller from the prediction world (leaving a room). */
+  dispose(world: RAPIER.World) {
+    world.removeCharacterController(this.body.controller);
+    world.removeCollider(this.body.collider, false);
+  }
+
   /** One fixed tick with a fresh (already quantized) input. */
   tick(f: InputFrame) {
     copyCharState(this.prev, this.state);

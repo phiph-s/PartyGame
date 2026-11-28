@@ -27,6 +27,11 @@ export class Audio {
     window.addEventListener('keydown', unlock);
   }
 
+  setVolume(v: number) {
+    this.volume = v;
+    if (this.master) this.master.gain.value = v;
+  }
+
   private ensure() {
     if (this.ctx) return;
     try {

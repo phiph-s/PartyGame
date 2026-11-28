@@ -3,7 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Party Game</title>
+    <title>Inselparty</title>
     <link rel="icon" href="data:," />
   </head>
   <body>
@@ -12,7 +12,7 @@
     <div id="pip" hidden><span id="pip-label"></span><span class="pip-hint">V</span></div>
     <div id="scope"></div>
     <div id="crosshair"></div>
-    <pre id="stats"></pre>
+    <pre id="stats" hidden></pre>
     <ul id="roster"></ul>
     <div id="round"></div>
     <div id="cards"></div>
@@ -25,10 +25,31 @@
     <div id="mgtop" hidden></div>
     <div id="mgcard" hidden></div>
     <div id="vote" hidden></div>
+    <div id="menu" hidden>
+      <div class="menu-card">
+        <div class="logo"><span class="logo-icon">🏝️</span><div><h1>Inselparty</h1><p>Brettspiel · Minigames · Chaos</p></div></div>
+        <label class="field"><span>Dein Name</span><input id="menu-name" maxlength="16" autocomplete="off" spellcheck="false" /></label>
+        <div class="section-head"><h2>Lobbys</h2><button id="menu-refresh" class="btn small ghost" title="Aktualisieren">↻</button></div>
+        <div id="menu-rooms" class="rooms"></div>
+        <div class="create">
+          <input id="menu-room" maxlength="24" autocomplete="off" spellcheck="false" />
+          <button id="menu-create" class="btn">Lobby erstellen</button>
+        </div>
+        <p id="menu-msg" class="menu-msg" hidden></p>
+        <details class="settings">
+          <summary>⚙️ Einstellungen</summary>
+          <label class="slider"><span>Maus-Empfindlichkeit</span><input id="set-sens" type="range" min="5" max="80" step="1" /><b id="set-sens-val"></b></label>
+          <label class="slider"><span>Lautstärke</span><input id="set-vol" type="range" min="0" max="100" step="1" /><b id="set-vol-val"></b></label>
+          <label class="check"><input id="set-invert" type="checkbox" /> Y-Achse invertieren</label>
+        </details>
+        <p class="menu-foot">WASD + Maus · Controller · F3 Debug-Anzeige</p>
+      </div>
+    </div>
     <div id="overlay">
       <div class="panel">
         <h1 id="overlay-title"></h1>
         <p id="overlay-hint"></p>
+        <button id="overlay-leave" class="btn ghost" hidden>Lobby verlassen</button>
       </div>
     </div>
     <script type="module" src="/src/main.ts"></script>

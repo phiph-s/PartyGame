@@ -1,0 +1,48 @@
+import { settings } from './input.ts';
+
+/** Player preferences, remembered in this browser (localStorage, best effort). */
+export interface Prefs {
+  name: string;
+  /** mouse sensitivity, rad per pixel */
+  mouseSens: number;
+  invertY: boolean;
+  /** 0..1 */
+  volume: number;
+  /** F3 debug stats */
+  showStats: boolean;
+}
+
+const KEY = 'party.prefs';
+const ANIMALS = ['Otter', 'Fuchs', 'Dachs', 'Igel', 'Luchs', 'Biber', 'Elch', 'Wal', 'Panda', 'Koala'];
+
+function load(): Prefs {
+  const def: Prefs = {
+    name: ANIMALS[Math.floor(Math.random() * ANIMALS.length)],
+    mouseSens: 0.003,
+    invertY: false,
+    volume: 0.5,
+    showStats: false,
+  };
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
+    return {
+      name: typeof raw.name === 'string' && raw.name.trim() ? raw.name.slice(0, 16) : def.name,
+      mouseSens: typeof raw.mouseSens === 'number' && raw.mouseSens > 0 && raw.mouseSens < 0.05 ? raw.mouseSens : def.mouseSens,
+      invertY: typeof raw.invertY === 'boolean' ? raw.invertY : def.invertY,
+      volume: typeof raw.volume === 'number' ? Math.min(1, Math.max(0, raw.volume)) : def.volume,
+      showStats: typeof raw.showStats === 'boolean' ? raw.showStats : def.showStats,
+    };
+  } catch { return def; }
+}
+
+export const prefs: Prefs = load();
+
+export function savePrefs() {
+  settings.mouseSens = prefs.mouseSens;
+  settings.invertY = prefs.invertY;
+  try { localStorage.setItem(KEY, JSON.stringify(prefs)); } catch { /* storage blocked */ }
+}
+
+// apply on load
+settings.mouseSens = prefs.mouseSens;
+settings.invertY = prefs.invertY;
