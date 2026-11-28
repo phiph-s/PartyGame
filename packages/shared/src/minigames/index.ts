@@ -10,9 +10,21 @@ import { colorchaos } from './colorchaos.ts';
 import { memory } from './memory.ts';
 import { parkour } from './parkour.ts';
 import { sumo } from './sumo.ts';
+import { lava } from './lava.ts';
+import { doors } from './doors.ts';
+import { stacker } from './stacker.ts';
+import { simon } from './simon.ts';
+import { snowball } from './snowball.ts';
+import { pairs } from './pairs.ts';
+import { paint } from './paint.ts';
+import { boulders } from './boulders.ts';
+import { soccer } from './soccer.ts';
+import { trampoline } from './trampoline.ts';
 
 /** All minigames. Order = order in the lobby picker. */
-export const MINIGAMES: MinigameDef[] = [crumble, coinrain, hotpotato, sweeper, kingofhill, gallery, quickdraw, colorchaos, memory, parkour, sumo];
+export const MINIGAMES: MinigameDef[] = [crumble, coinrain, hotpotato, sweeper, kingofhill, gallery, quickdraw, colorchaos, memory, parkour, sumo,
+  lava, doors, stacker, simon, snowball, pairs, paint, boulders, soccer, trampoline,
+];
 
 export function getMinigame(id: string): MinigameDef | undefined {
   return MINIGAMES.find((m) => m.info.id === id);

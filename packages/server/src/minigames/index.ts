@@ -10,6 +10,16 @@ import { createColorchaos } from './colorchaos.ts';
 import { createMemory } from './memory.ts';
 import { createParkour } from './parkour.ts';
 import { createSumo } from './sumo.ts';
+import { createLava } from './lava.ts';
+import { createDoors } from './doors.ts';
+import { createStacker } from './stacker.ts';
+import { createSimon } from './simon.ts';
+import { createSnowball } from './snowball.ts';
+import { createPairs } from './pairs.ts';
+import { createPaint } from './paint.ts';
+import { createBoulders } from './boulders.ts';
+import { createSoccer } from './soccer.ts';
+import { createTrampoline } from './trampoline.ts';
 
 /** id -> factory for the server-side rules */
 export const MINIGAME_SERVERS: Record<string, MinigameServerFactory> = {
@@ -24,4 +34,14 @@ export const MINIGAME_SERVERS: Record<string, MinigameServerFactory> = {
   memory: createMemory,
   parkour: createParkour,
   sumo: createSumo,
+  lava: createLava,
+  doors: createDoors,
+  stacker: createStacker,
+  simon: createSimon,
+  snowball: createSnowball,
+  pairs: createPairs,
+  paint: createPaint,
+  boulders: createBoulders,
+  soccer: createSoccer,
+  trampoline: createTrampoline,
 };

@@ -101,3 +101,22 @@ PARTY_SERVER_PORT=3011 node scripts/minigame-test.ts <id> 3
 
 Im Browser: `http://localhost:5173/?ws=3011` → in der Lobby als Host **M** (Minigame wählen) und
 **N** (nur Minigames), **Enter** startet. Während des Spiels **X** = Abbruch-Vote.
+
+## Tipps aus den ersten 11 Minigames
+
+- **Bewegung**: max. 7,5 m/s, Sprunghöhe ~1,4 m, Sprungweite aus vollem Lauf ~4–5 m, Autostep 0,4 m.
+  Spieler-Kapsel: Radius 0,4, Mitte 0,9 m über dem Boden, Augen 0,62 m über der Mitte.
+- `ctx.char(id)` liefert den **echten** Zustand: Für Spezialfälle (z.B. Geschwindigkeit nullen,
+  `coyote`/`jumpBuffer` löschen, Sprungfeld = `vy` setzen) darf man ihn direkt ändern. Für Stöße
+  `knockback` nehmen (setzt auch den Kontrollverlust `kb`).
+- **Eigene Physik** (Ball, Geschosse): eigene Rapier-Welt im Server-Modul erlaubt
+  (`new RAPIER.World(...)` + `new ArenaColliders(world, arena)`), oder einfache Ballistik selbst rechnen.
+  `setState` kommt nur ~10×/s an: Für flüssige Bewegung auf dem Client Startparameter per `emit`
+  schicken und dieselbe Bahn im Client nachrechnen (bzw. zwischen States interpolieren/extrapolieren).
+- **Explosion**: `Boom` aus `client/src/minigames/coinrain.ts` ist wiederverwendbar (import erlaubt).
+- **Unsichtbare Wände** (`visible:false`) halten Spieler in Zonen; nach `setObject(i,false)` sind
+  sie sofort durchlässig (Framework macht den nötigen Physik-Schritt).
+- Startblickrichtung: `arena.spawnYaw` (sonst zur Mitte der Spawns) – wird vom Client übernommen.
+- Das Server-Log zeigt Exceptions aus `tick()`; ein Fehler dort bricht das Spiel ab → testen!
+- Screenshot-Skript, robust gegen Reloads/Last: `scratchpad/pw/mgshot3.mjs` (gleiche Argumente wie
+  `mgshot.mjs`; dreht die Kamera zum Gegner).
