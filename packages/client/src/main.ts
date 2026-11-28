@@ -38,8 +38,17 @@ const canvas = document.getElementById('game') as HTMLCanvasElement;
 const hud = new Hud();
 hud.showOverlay('Lade …', '');
 
+/** WebGPU unless the user picked WebGL2, ?gl is set, or it's Firefox on 'auto' (its WebGPU is young). */
+function wantWebGPU(): boolean {
+  if (params.has('gl')) return false;
+  if (params.has('webgpu')) return true;
+  if (prefs.graphics === 'webgl2') return false;
+  if (prefs.graphics === 'webgpu') return true;
+  return !/firefox/i.test(navigator.userAgent);
+}
+
 async function createEngine(): Promise<AbstractEngine> {
-  if (!params.has('gl') && 'gpu' in navigator && (await WebGPUEngine.IsSupportedAsync)) {
+  if (wantWebGPU() && 'gpu' in navigator && (await WebGPUEngine.IsSupportedAsync)) {
     try {
       const e = new WebGPUEngine(canvas, { antialias: false, adaptToDeviceRatio: true, powerPreference: 'high-performance' });
       await e.initAsync();
@@ -94,7 +103,7 @@ const figures = new Map<number, Figure>();
 const renderPos = { x: 0, y: 0, z: 0 };
 let ownWasGrounded = true;
 const audio = new Audio();
-const menu = new Menu(audio);
+const menu = new Menu(audio, engineName);
 const groundedPrev = new Map<number, boolean>();
 const footsteps = new Footsteps(level, audio);
 let dieOwner = -1;
@@ -320,7 +329,21 @@ window.addEventListener('keydown', (e) => {
 });
 hud.setStatsVisible(prefs.showStats);
 
-window.addEventListener('resize', () => engine.resize());
+/*
+ * Resize: also on fullscreen changes, and cap the internal resolution so huge or
+ * high-DPI fullscreen canvases stay within GPU limits (and fast).
+ */
+const MAX_RENDER_PIXELS = 2560 * 1440;
+function fitResolution() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth * dpr, h = canvas.clientHeight * dpr;
+  const scale = Math.max(1, Math.sqrt((w * h) / MAX_RENDER_PIXELS));
+  engine.setHardwareScalingLevel(scale / dpr);
+  engine.resize();
+}
+window.addEventListener('resize', fitResolution);
+document.addEventListener('fullscreenchange', () => requestAnimationFrame(fitResolution));
+fitResolution();
 
 /** Which fork arrow the local player is looking at (index into choices), or -1. */
 function forkSelection(g: GameView): number {

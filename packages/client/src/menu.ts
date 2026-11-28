@@ -28,7 +28,7 @@ export class Menu {
   private audio: Audio;
   onJoin: (room: string, name: string) => void = () => {};
 
-  constructor(audio: Audio) {
+  constructor(audio: Audio, engineName: string) {
     this.audio = audio;
     this.nameIn.value = prefs.name;
     this.roomIn.placeholder = ROOM_IDEAS[Math.floor(Math.random() * ROOM_IDEAS.length)];
@@ -51,6 +51,16 @@ export class Menu {
     vol.addEventListener('input', () => { prefs.volume = Number(vol.value) / 100; this.audio.setVolume(prefs.volume); show(); savePrefs(); });
     vol.addEventListener('change', () => this.audio.play('coin'));
     inv.addEventListener('change', () => { prefs.invertY = inv.checked; savePrefs(); });
+    // graphics backend (needs a reload)
+    const gfx = $('set-gfx') as HTMLSelectElement;
+    gfx.value = prefs.graphics;
+    $('set-gfx-now').textContent = engineName;
+    gfx.addEventListener('change', () => {
+      prefs.graphics = gfx.value as typeof prefs.graphics;
+      savePrefs();
+      $('set-gfx-hint').hidden = false;
+    });
+    $('set-gfx-reload').addEventListener('click', () => location.reload());
     this.audio.setVolume(prefs.volume);
   }
 

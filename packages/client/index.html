@@ -41,6 +41,13 @@
           <label class="slider"><span>Maus-Empfindlichkeit</span><input id="set-sens" type="range" min="5" max="80" step="1" /><b id="set-sens-val"></b></label>
           <label class="slider"><span>Lautstärke</span><input id="set-vol" type="range" min="0" max="100" step="1" /><b id="set-vol-val"></b></label>
           <label class="check"><input id="set-invert" type="checkbox" /> Y-Achse invertieren</label>
+          <label class="slider select"><span>Grafik</span>
+            <select id="set-gfx">
+              <option value="auto">Automatisch</option>
+              <option value="webgpu">WebGPU</option>
+              <option value="webgl2">WebGL2 (kompatibel)</option>
+            </select><b id="set-gfx-now"></b></label>
+          <p id="set-gfx-hint" class="gfx-hint" hidden>Wird nach dem Neuladen aktiv. <button id="set-gfx-reload" class="btn small">Neu laden</button></p>
         </details>
         <p class="menu-foot">WASD + Maus · Controller · F3 Debug-Anzeige</p>
       </div>

@@ -42,6 +42,15 @@ export class Input {
   private mouseDX = 0;
   private mouseDY = 0;
   private mouseButtons = 0;
+  /*
+   * Presses shorter than a frame would be invisible to the per-tick sampling (the sim ticks
+   * in a burst at frame start). So each press keeps its button "down" for a few ticks:
+   * clicks >= 2 ticks (the server sees a clean edge), jump taps >= 6 ticks (a full hop,
+   * not a variable-height mini jump).
+   */
+  private fireTicks = 0;
+  private altTicks = 0;
+  private jumpTicks = 0;
   private padPrev = 0;
   private padEdges = 0;
   private keyEdges = new Set<string>();
@@ -61,7 +70,13 @@ export class Input {
     this.canvas = canvas;
     window.addEventListener('keydown', (e) => {
       if (KEYMAP[e.code] && this.enabled) e.preventDefault();
-      if (!e.repeat) { this.held.add(e.code); if (this.enabled) this.keyEdges.add(e.code); }
+      if (!e.repeat) {
+        this.held.add(e.code);
+        if (this.enabled) {
+          this.keyEdges.add(e.code);
+          if (KEYMAP[e.code] === 'jump') this.jumpTicks = Math.max(this.jumpTicks, 6);
+        }
+      }
       this.padActive = false;
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
@@ -80,6 +95,8 @@ export class Input {
       const b = bit(e.button);
       if (!(this.mouseButtons & b)) this.mouseEdges |= b;
       this.mouseButtons |= b;
+      if (b === 1) this.fireTicks = Math.max(this.fireTicks, 2);
+      if (b === 2) this.altTicks = Math.max(this.altTicks, 2);
     });
     document.addEventListener('mouseup', (e) => { this.mouseButtons &= ~bit(e.button); });
     document.addEventListener('mousemove', (e) => {
@@ -123,6 +140,9 @@ export class Input {
     if (p) for (let i = 0; i < Math.min(16, p.buttons.length); i++) if (p.buttons[i].pressed) now |= 1 << i;
     this.padEdges = now & ~this.padPrev;
     this.padPrev = now;
+    if (this.padEdges & (1 << 0)) this.jumpTicks = Math.max(this.jumpTicks, 6);
+    if (this.padEdges & ((1 << 5) | (1 << 7))) this.fireTicks = Math.max(this.fireTicks, 2);
+    if (this.padEdges & ((1 << 4) | (1 << 6))) this.altTicks = Math.max(this.altTicks, 2);
   }
 
   /** Controller A/Start pressed this frame (used to start without a mouse). */
@@ -203,7 +223,12 @@ export class Input {
     };
     let moveX = h('right') - h('left');
     let moveY = h('fwd') - h('back');
-    let buttons = (h('jump') ? BTN_JUMP : 0) | (this.mouseButtons & 1 ? BTN_FIRE : 0) | (this.mouseButtons & 2 ? BTN_ALT : 0);
+    let buttons = (h('jump') || this.jumpTicks > 0 ? BTN_JUMP : 0)
+      | (this.mouseButtons & 1 || this.fireTicks > 0 ? BTN_FIRE : 0)
+      | (this.mouseButtons & 2 || this.altTicks > 0 ? BTN_ALT : 0);
+    if (this.jumpTicks > 0) this.jumpTicks--;
+    if (this.fireTicks > 0) this.fireTicks--;
+    if (this.altTicks > 0) this.altTicks--;
 
     const p = this.pad();
     if (p) {

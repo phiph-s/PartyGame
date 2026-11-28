@@ -10,6 +10,8 @@ export interface Prefs {
   volume: number;
   /** F3 debug stats */
   showStats: boolean;
+  /** rendering backend; 'auto' = WebGPU, except Firefox (WebGL2 until its WebGPU matures) */
+  graphics: 'auto' | 'webgpu' | 'webgl2';
 }
 
 const KEY = 'party.prefs';
@@ -22,6 +24,7 @@ function load(): Prefs {
     invertY: false,
     volume: 0.5,
     showStats: false,
+    graphics: 'auto',
   };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
@@ -31,6 +34,7 @@ function load(): Prefs {
       invertY: typeof raw.invertY === 'boolean' ? raw.invertY : def.invertY,
       volume: typeof raw.volume === 'number' ? Math.min(1, Math.max(0, raw.volume)) : def.volume,
       showStats: typeof raw.showStats === 'boolean' ? raw.showStats : def.showStats,
+      graphics: raw.graphics === 'webgpu' || raw.graphics === 'webgl2' ? raw.graphics : 'auto',
     };
   } catch { return def; }
 }
