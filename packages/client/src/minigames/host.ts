@@ -160,6 +160,7 @@ export class MinigameHost {
       m.material = this.mat;
       m.position.set(o.x, o.y, o.z);
       m.rotation.y = o.yaw ?? 0;
+      m.rotation.x = o.pitch ?? 0;
       m.receiveShadows = true;
       m.isPickable = false;
       this.shadow.addShadowCaster(m, false);

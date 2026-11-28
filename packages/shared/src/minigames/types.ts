@@ -33,6 +33,11 @@ export interface ArenaObject {
   hx: number; hy: number; hz: number;
   /** rotation around Y (radians) */
   yaw?: number;
+  /**
+   * tilt around the object's own X axis (radians), applied before the yaw: ramps, slopes,
+   * banked curves. Positive = the +Z end goes down. Same as Babylon's rotation (x = pitch, y = yaw).
+   */
+  pitch?: number;
   /** hex color like '#ff5a5f' */
   color: string;
   /** default true: players stand on / bump into it */

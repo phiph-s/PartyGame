@@ -1,6 +1,12 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import type { ArenaDef } from './types.ts';
 
+/** quaternion of rotation.y = yaw, rotation.x = pitch (Babylon's yaw-pitch order) */
+export function yawPitchQuat(yaw: number, pitch = 0) {
+  const cy = Math.cos(yaw / 2), sy = Math.sin(yaw / 2), cx = Math.cos(pitch / 2), sx = Math.sin(pitch / 2);
+  return { x: cy * sx, y: cx * sy, z: -sy * sx, w: cy * cx };
+}
+
 /** Convex prism with `n` corners, matching Babylon's CreateCylinder(tessellation n). */
 function prismHull(r: number, hh: number, n: number): RAPIER.ColliderDesc {
   const pts = new Float32Array(n * 2 * 3);
@@ -20,19 +26,20 @@ export class ArenaColliders {
   private world: RAPIER.World;
   private colliders: (RAPIER.Collider | null)[] = [];
   private off = new Set<number>();
+  private pitch: number[] = [];
 
   constructor(world: RAPIER.World, def: ArenaDef) {
     this.world = world;
     for (const o of def.objects) {
-      if (o.collide === false) { this.colliders.push(null); continue; }
+      if (o.collide === false) { this.colliders.push(null); this.pitch.push(0); continue; }
       const desc = o.kind === 'box'
         ? RAPIER.ColliderDesc.cuboid(o.hx, o.hy, o.hz)
         : (o.tess ?? 12) <= 12
           ? prismHull(o.hx, o.hy, o.tess ?? 12) // match the low-poly mesh (hexagons collide as hexagons)
           : RAPIER.ColliderDesc.cylinder(o.hy, o.hx);
-      const yaw = o.yaw ?? 0;
-      desc.setTranslation(o.x, o.y, o.z).setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
+      desc.setTranslation(o.x, o.y, o.z).setRotation(yawPitchQuat(o.yaw ?? 0, o.pitch ?? 0));
       this.colliders.push(world.createCollider(desc));
+      this.pitch.push(o.pitch ?? 0);
     }
     world.step(); // refresh the broad phase so scene queries see the new statics
   }
@@ -56,7 +63,7 @@ export class ArenaColliders {
     const c = this.colliders[index];
     if (!c) return;
     c.setTranslation({ x, y, z });
-    c.setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) });
+    c.setRotation(yawPitchQuat(yaw, this.pitch[index]));
   }
 
   /** Call after moving kinematic objects so queries (character controller, rays) see them. */
