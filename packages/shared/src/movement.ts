@@ -27,6 +27,9 @@ export interface CharState {
 export const MODE_FREE = 0;
 export const MODE_LEASHED = 1;
 export const MODE_SCRIPTED = 2;
+/** spectator: invisible to others, no collision, flies freely (late joiners, eliminated players) */
+export const MODE_SPECTATE = 3;
+const SPECTATE_SPEED = 14;
 
 /*
  * Tuning. Goal: snappy, not floaty.
@@ -114,6 +117,28 @@ export function syncBody(body: CharacterBody, s: CharState) {
 const desired = { x: 0, y: 0, z: 0 };
 const fr = Math.fround;
 
+/** Free-fly camera for spectators: along the look direction, Space rises, no collision. */
+function flySpectator(body: CharacterBody, s: CharState, input: InputFrame, dt: number) {
+  let mx = input.moveX, my = input.moveY;
+  const ml = Math.hypot(mx, my);
+  if (ml > 1) { mx /= ml; my /= ml; }
+  const cp = Math.cos(s.pitch), sy = Math.sin(s.yaw), cy = Math.cos(s.yaw);
+  const up = (input.buttons & BTN_JUMP) !== 0 ? 1 : 0;
+  // target velocity, eased in for a smooth camera
+  const tx = (sy * cp * my + cy * mx) * SPECTATE_SPEED;
+  const ty = (-Math.sin(s.pitch) * my + up) * SPECTATE_SPEED;
+  const tz = (cy * cp * my - sy * mx) * SPECTATE_SPEED;
+  const k = Math.min(1, dt * 8);
+  s.vx += (tx - s.vx) * k; s.vy += (ty - s.vy) * k; s.vz += (tz - s.vz) * k;
+  s.px = fr(Math.max(-220, Math.min(220, s.px + s.vx * dt)));
+  s.py = fr(Math.max(-5, Math.min(160, s.py + s.vy * dt)));
+  s.pz = fr(Math.max(-220, Math.min(220, s.pz + s.vz * dt)));
+  s.vx = fr(s.vx); s.vy = fr(s.vy); s.vz = fr(s.vz);
+  s.grounded = false; s.coyote = 0; s.jumpBuffer = 0; s.kb = 0;
+  s.jumpHeld = (input.buttons & BTN_JUMP) !== 0;
+  syncBody(body, s);
+}
+
 /** Keep the next position within the leash circle (never pushes outward if already outside). */
 function clampToLeash(s: CharState) {
   const nx = s.px + desired.x - s.ax, nz = s.pz + desired.z - s.az;
@@ -141,6 +166,7 @@ export function stepCharacter(
   s.yaw = input.yaw;
   s.pitch = input.pitch;
   if (s.mode === MODE_SCRIPTED) return; // position is driven by the server (board hops)
+  if (s.mode === MODE_SPECTATE) { flySpectator(body, s, input, dt); return; }
 
   // --- horizontal intent, camera-relative ---
   let mx = input.moveX, my = input.moveY;

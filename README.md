@@ -28,7 +28,7 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 | Jump | Space | A |
 | Action (roll, choose path, buy) | Left click / E | X / RB / RT |
 | Cancel (decline purchase, put item away) | Right click / Q | B |
-| Arm item 1 / 2 / 3 (before rolling) | 1 / 2 / 3 | D-pad left / up / right |
+| Arm item 1–4 (before rolling) | 1 / 2 / 3 / 4 | D-pad left / up / right / down |
 | Item shop: browse | A / D, arrows | D-pad left / right |
 | Lobby: start · rounds | Enter · R | Start · Y |
 

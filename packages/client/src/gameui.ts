@@ -41,6 +41,11 @@ export class GameUI {
   aimInfo = '';
   /** extra line from the running minigame's view */
   mgHud = '';
+  /** moves from my tile to the trophy (0 = unknown / there) */
+  trophySteps = 0;
+  /** we are an invisible flying spectator */
+  spectating = false;
+  private specEl = $('spectate');
   private mgTop = $('mgtop');
   private mgCard = $('mgcard');
   private voteEl = $('vote');
@@ -104,7 +109,11 @@ export class GameUI {
     for (const e of evs) {
       switch (e.k) {
         case 'roll': break; // revealed when the physical die settles (see reveal())
-        case 'item': this.toast(`${this.name(e.id)} ${e.from === 'shop' ? 'kauft' : 'findet'} ${ITEMS[e.item].icon} ${ITEMS[e.item].name}`, this.color(e.id)); break;
+        case 'item': {
+          const verb = e.from === 'shop' ? 'kauft' : e.from === 'minigame' ? 'gewinnt' : e.from === 'special' ? 'erhält das Spezial-Item' : 'findet';
+          this.toast(`${this.name(e.id)} ${verb} ${ITEMS[e.item].icon} ${ITEMS[e.item].name}`, this.color(e.id));
+          break;
+        }
         case 'itemLost': this.toast(`${this.name(e.id)}: Inventar voll – ${ITEMS[e.item].name} verfällt`, this.color(e.id)); break;
         case 'itemUse': if (e.id !== this.myId) this.toast(`${this.name(e.id)} benutzt ${ITEMS[e.item].icon} ${ITEMS[e.item].name}`, this.color(e.id)); break;
         case 'steal': this.bigText(`🧲 ${this.name(e.to)} klaut ${e.amount} 🪙`, this.color(e.to)); break;
@@ -161,6 +170,7 @@ export class GameUI {
 
     this.updateMinigame(v);
     this.updateVote(v);
+    if (this.specEl.hidden === this.spectating) this.specEl.hidden = !this.spectating;
 
     // player cards (during a minigame the minigame scoreboard takes their place)
     const cardsKey = JSON.stringify([v.players, v.activeId, v.phase, v.order, [...this.roster.values()].map((r) => r.connected)]);
@@ -185,7 +195,9 @@ export class GameUI {
         return c;
       }));
     }
-    this.round.textContent = v.phase === 'board' || v.phase === 'minigame' ? `Runde ${v.round} / ${v.rounds}` : '';
+    const roundText = v.phase === 'board' || v.phase === 'minigame' ? `Runde ${v.round} / ${v.rounds}` : '';
+    const trophyText = v.phase === 'board' && this.trophySteps > 0 ? ` · 🏆 in ${this.trophySteps} ${this.trophySteps === 1 ? 'Feld' : 'Feldern'}` : '';
+    if (this.round.textContent !== roundText + trophyText) this.round.textContent = roundText + trophyText;
 
     // my decisions: big card with key badges + timer bar; everything else: small status line
     const t = this.timeLeft();
@@ -268,7 +280,7 @@ export class GameUI {
     if (step === 'roll') {
       d.append(el('div', 'icon', '🎲'), el('div', 'title', 'Würfeln!'), el('div', 'sub', 'Wirf den Würfel in Blickrichtung'));
       opts.append(opt('Klick / E', 'Werfen', 'primary'));
-      if (arg === 'true') opts.append(opt('1 – 3', 'Item benutzen'));
+      if (arg === 'true') opts.append(opt('1 – 4', 'Item benutzen'));
     } else if (step === 'aim') {
       const def = ITEMS[arg as ItemId];
       const verb = def.aim === 'ray' ? 'Schießen' : def.aim === 'tile' ? 'Falle legen' : 'Benutzen';

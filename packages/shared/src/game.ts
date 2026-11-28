@@ -114,7 +114,7 @@ export function makeThrow(eye: { x: number; y: number; z: number }, yaw: number,
 
 export type GameEvent =
   | { k: 'roll'; id: number; values: number[]; thrs: DiceThrow[] }
-  | { k: 'item'; id: number; item: ItemId; from: 'tile' | 'shop' }
+  | { k: 'item'; id: number; item: ItemId; from: 'tile' | 'shop' | 'minigame' | 'special' }
   | { k: 'itemLost'; id: number; item: ItemId }
   | { k: 'itemUse'; id: number; item: ItemId }
   | { k: 'shot'; id: number; item: ItemId; o: Vec3; rays: ShotRay[] }

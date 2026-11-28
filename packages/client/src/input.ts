@@ -155,7 +155,7 @@ export class Input {
    * Menu/turn actions since the last call (edge-triggered).
    * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click
    * start: Enter / pad Start                 option: R / pad Y
-   * slot: 1/2/3 / D-pad left/up/right        nav: A/D, arrows / D-pad left/right
+   * slot: 1/2/3/4 / D-pad left/up/right/down  nav: A/D, arrows / D-pad left/right
    */
   consumeEdges() {
     const k = this.keyEdges, m = this.mouseEdges, p = this.enabled ? this.padEdges : 0;
@@ -164,6 +164,7 @@ export class Input {
     if (k.has('Digit1') || k.has('Numpad1') || p & (1 << 14)) slot = 0;
     if (k.has('Digit2') || k.has('Numpad2') || p & (1 << 12)) slot = 1;
     if (k.has('Digit3') || k.has('Numpad3') || p & (1 << 15)) slot = 2;
+    if (k.has('Digit4') || k.has('Numpad4') || p & (1 << 13)) slot = 3;
     const nav = (k.has('KeyD') || k.has('ArrowRight') || p & (1 << 15) ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || p & (1 << 14) ? 1 : 0);
     const e = {
       action: !!(m & 1) || k.has('KeyE') || !!(p & ((1 << 2) | (1 << 5) | (1 << 7))),

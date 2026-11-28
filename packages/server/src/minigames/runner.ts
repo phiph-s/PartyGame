@@ -1,7 +1,7 @@
 import { TICK_DT } from '@party/shared/constants.ts';
 import type { InputFrame } from '@party/shared/input.ts';
 import { rayCapsule, type Vec3 } from '@party/shared/items.ts';
-import { MODE_FREE, MODE_SCRIPTED, MOVE, type CharState } from '@party/shared/movement.ts';
+import { MODE_FREE, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
 import { seeded, type ArenaDef, type MinigameDef, type MinigameMeta } from '@party/shared/minigames/types.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
@@ -118,6 +118,9 @@ export class MinigameRunner {
     this.metaDirty = true;
     this.events.push({ k: 'out', id });
     this.teleport(id, this.arena.spectator);
+    // out players watch as invisible free-flying spectators (can't walk onto the field)
+    const c = this.host.char(id);
+    if (c) c.mode = MODE_SPECTATE;
   }
 
   /** Intro: everyone on their spawn, frozen, falling into the void respawns into the arena. */

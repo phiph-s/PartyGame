@@ -1,7 +1,7 @@
 import { TICK_RATE } from '@party/shared/constants.ts';
 import { LEASH_RADIUS, type BoardDef, type BoardNode } from '@party/shared/board.ts';
 import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
-import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MOVE, type CharState } from '@party/shared/movement.ts';
+import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ServerMsg } from '@party/shared/protocol.ts';
 import type { InputFrame } from '@party/shared/input.ts';
 import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
@@ -114,7 +114,13 @@ export class Game {
   /** A newly joined player: in the lobby they roam; mid-match they spectate. */
   placeNewPlayer(id: number) {
     const c = this.host.char(id);
-    if (c && !this.players.has(id)) c.mode = MODE_FREE;
+    if (!c || this.players.has(id)) return;
+    if (this.view.phase === 'lobby') { c.mode = MODE_FREE; return; }
+    // joined during a match: watch as an invisible flying spectator, high above the island
+    c.mode = MODE_SPECTATE;
+    c.px = 0; c.py = 40; c.pz = -45; c.yaw = 0; c.pitch = 0.45;
+    c.vx = c.vy = c.vz = 0;
+    this.host.syncChar(id);
   }
 
   handle(id: number, act: GameAction) {
@@ -361,7 +367,8 @@ export class Game {
   private toLobby() {
     this.runner?.dispose();
     this.runner = null;
-    for (const id of this.players.keys()) {
+    // everyone (players and spectators) back to the island, walking
+    for (const id of new Set([...this.players.keys(), ...this.host.connectedIds()])) {
       const c = this.host.char(id);
       if (!c) continue;
       // back to the island (e.g. from the ceremony stage)
@@ -582,6 +589,7 @@ export class Game {
       case 'heal': hp(RULES.heal); break;
       case 'item': this.giveItem(p, randomItem(Math.random), 'tile'); break;
       case 'start': case 'graveyard': case 'shop': break;
+      case 'special': break; // TODO(items agent): hand out this tile's special item
     }
   }
 
@@ -597,7 +605,7 @@ export class Game {
     if (p.hp !== before) this.emit({ k: 'hp', id: p.id, delta: p.hp - before });
   }
 
-  private giveItem(p: BoardPlayer, item: ItemId, from: 'tile' | 'shop') {
+  private giveItem(p: BoardPlayer, item: ItemId, from: 'tile' | 'shop' | 'minigame' | 'special') {
     if (p.items.length >= ITEM_RULES.maxItems) { this.emit({ k: 'itemLost', id: p.id, item }); return; }
     p.items.push(item);
     this.emit({ k: 'item', id: p.id, item, from });
@@ -790,6 +798,11 @@ export class Game {
           if (p && reward) this.addCoins(p, reward);
         }
         place += group.length;
+      }
+      // the winners also get an item
+      for (const id of ranking[0] ?? []) {
+        const p = this.players.get(id);
+        if (p) this.giveItem(p, randomItem(Math.random), 'minigame');
       }
       this.emit({ k: 'minigame', ranking });
       // next round: winners roll first (ties in random order)

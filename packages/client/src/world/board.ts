@@ -1,7 +1,7 @@
 import {
   Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode, VertexBuffer, type Scene, type ShadowGenerator,
 } from '@babylonjs/core';
-import { STALL, stallPose, TILE_RADIUS, tileOutward, type BoardDef, type BoardNode, type TileType } from '@party/shared/board.ts';
+import { shortestPath, STALL, stallPose, TILE_RADIUS, tileOutward, type BoardDef, type BoardNode, type TileType } from '@party/shared/board.ts';
 import { terrainHeight } from '@party/shared/terrain.ts';
 import { damp, Spring } from '@party/shared/spring.ts';
 import { createDieMesh } from './dice.ts';
@@ -16,6 +16,7 @@ export const TILE_COLORS: Record<TileType, Color3> = {
   graveyard: hex('#7a5aa8'),
   item: hex('#2fd4c4'),
   shop: hex('#e05cff'),
+  special: hex('#ff4fd8'),
 };
 const STONE = hex('#b8b2a6');
 const STONE_DARK = hex('#8e877b');
@@ -271,6 +272,11 @@ export class BoardView {
   private arrowMat: StandardMaterial;
   private arrowHiMat: StandardMaterial;
   private t = 0;
+  /** fastest route to the trophy: pooled golden arrows */
+  private pathArrows: Mesh[] = [];
+  private pathMat: StandardMaterial;
+  private pathKey = '';
+  private pathLen = 0;
 
   constructor(scene: Scene, board: BoardDef, shadow: ShadowGenerator, staticMat: StandardMaterial) {
     this.board = board;
@@ -300,9 +306,40 @@ export class BoardView {
     this.arrowHiMat.emissiveColor = hex('#806010');
     for (let i = 0; i < 3; i++) { const a = makeArrow(scene, this.arrowMat); a.setEnabled(false); this.arrows.push(a); }
 
+    this.pathMat = new StandardMaterial('pathArrow', scene);
+    this.pathMat.diffuseColor = hex('#ffd34d');
+    this.pathMat.emissiveColor = hex('#c48a00');
+    this.pathMat.specularColor = Color3.Black();
+    this.pathMat.alpha = 0.92;
+
   }
 
   node(id: number): BoardNode { return this.board.nodes[id]; }
+
+  /** Highlight the fastest way from `from` to the trophy. Returns the number of moves (0 = none). */
+  setTrophyPath(from: number, to: number): number {
+    const key = `${from}>${to}`;
+    if (key === this.pathKey) return this.pathLen;
+    this.pathKey = key;
+    const path = from >= 0 && to >= 0 && from !== to ? shortestPath(this.board, from, to) : [];
+    this.pathLen = Math.max(0, path.length - 1);
+    // one arrow on each tile of the route (except the goal), at the edge towards the next tile
+    const need = Math.max(0, path.length - 1);
+    while (this.pathArrows.length < need) {
+      const a = makeArrow(this.trophy.getScene(), this.pathMat);
+      a.scaling.setAll(0.75);
+      this.pathArrows.push(a);
+    }
+    this.pathArrows.forEach((a, i) => {
+      a.setEnabled(i < need);
+      if (i >= need) return;
+      const n = this.board.nodes[path[i]], o = this.board.nodes[path[i + 1]];
+      const dx = o.x - n.x, dz = o.z - n.z, l = Math.hypot(dx, dz) || 1;
+      a.position.set(n.x + (dx / l) * 0.62, n.y + 0.12, n.z + (dz / l) * 0.62);
+      a.rotation.y = Math.atan2(dx, dz);
+    });
+    return this.pathLen;
+  }
 
   setTrophyTile(tile: number) {
     if (tile === this.trophyTile) return;
@@ -339,6 +376,13 @@ export class BoardView {
     selected: number; // index or -1
   }) {
     this.t += dt;
+    // a pulse runs along the route towards the trophy
+    for (let i = 0; i < this.pathArrows.length; i++) {
+      const a = this.pathArrows[i];
+      if (!a.isEnabled()) break;
+      const wave = Math.max(0, Math.sin(this.t * 4 - i * 0.7));
+      a.scaling.setAll(0.7 + wave * 0.25);
+    }
     if (this.trophyTile >= 0) {
       const pop = this.trophyPop.update(dt);
       this.trophy.position.set(this.trophyPos.x, this.trophyPos.y + Math.sin(this.t * 2) * 0.12, this.trophyPos.z);

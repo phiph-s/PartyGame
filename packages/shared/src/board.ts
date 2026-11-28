@@ -6,7 +6,11 @@ import { terrainHeight } from './terrain.ts';
  * exported from Blender empties; the test board is generated in code.
  */
 
-export type TileType = 'start' | 'coins' | 'bad' | 'damage' | 'heal' | 'graveyard' | 'item' | 'shop';
+/**
+ * 'special': a unique tile that hands out one specific special item (see `BoardNode.special`)
+ * that can't be found anywhere else. Every map has a few of these.
+ */
+export type TileType = 'start' | 'coins' | 'bad' | 'damage' | 'heal' | 'graveyard' | 'item' | 'shop' | 'special';
 
 export interface BoardNode {
   id: number;
@@ -18,6 +22,8 @@ export interface BoardNode {
   baseY: number;
   type: TileType;
   next: number[];
+  /** only for type 'special': id of the special item this tile gives */
+  special?: string;
 }
 
 export interface BoardDef {
@@ -108,4 +114,22 @@ export function stallPose(n: BoardNode): { x: number; y: number; z: number; yaw:
   const x = n.x + o.x * STALL.dist, z = n.z + o.z * STALL.dist;
   // local +Z of the stall faces the tile
   return { x, y: terrainHeight(x, z), z, yaw: Math.atan2(-o.x, -o.z) };
+}
+
+/** Shortest path (fewest moves) from one tile to another over the directed board graph, incl. both ends. */
+export function shortestPath(board: { nodes: BoardNode[] }, from: number, to: number): number[] {
+  if (from < 0 || to < 0) return [];
+  const prev = new Map<number, number>([[from, -1]]);
+  const queue = [from];
+  while (queue.length) {
+    const cur = queue.shift()!;
+    if (cur === to) break;
+    for (const n of board.nodes[cur].next) {
+      if (!prev.has(n)) { prev.set(n, cur); queue.push(n); }
+    }
+  }
+  if (!prev.has(to)) return [];
+  const path: number[] = [];
+  for (let c = to; c !== -1; c = prev.get(c)!) path.unshift(c);
+  return path;
 }

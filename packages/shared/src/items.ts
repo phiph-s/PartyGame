@@ -27,7 +27,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
 export const ITEM_IDS = Object.keys(ITEMS) as ItemId[];
 
 export const ITEM_RULES = {
-  maxItems: 3,
+  maxItems: 4,
   shotgun: { pellets: 6, spreadRad: 0.085, range: 22, damagePerPellet: 5 }, // 6 x 5 = 30 = full HP
   rifle: { range: 300, damage: 15 },
   magnet: { range: 200, maxSteal: 12, falloffDist: 70 }, // steal = maxSteal * (1 - d / falloffDist), at least 1

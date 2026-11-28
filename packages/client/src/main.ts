@@ -5,7 +5,7 @@ import { TILE_RADIUS } from '@party/shared/board.ts';
 import { PLAYER_COLORS, TICK_DT } from '@party/shared/constants.ts';
 import { quantizeInput } from '@party/shared/input.ts';
 import { makeThrow, RULES, type GameEvent, type GameView } from '@party/shared/game.ts';
-import { MODE_SCRIPTED } from '@party/shared/movement.ts';
+import { MODE_SCRIPTED, MODE_SPECTATE } from '@party/shared/movement.ts';
 import { buildLevel, createLevelWorld, initPhysics } from '@party/shared/level.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 import { Figure } from './figure.ts';
@@ -353,7 +353,7 @@ function forkSelection(g: GameView): number {
 }
 
 /**
- * Before rolling: 1-3 arms an item, action uses it, cancel puts it away.
+ * Before rolling: 1-4 arms an item, action uses it, cancel puts it away.
  * Returns true if the input was consumed (so it doesn't also roll).
  */
 function handleItemInput(g: GameView, e: ReturnType<typeof input.consumeEdges>): boolean {
@@ -588,6 +588,7 @@ engine.runRenderLoop(() => {
 
   for (const [id, v] of views) {
     if (id === myId && !ceremony.active) continue;
+    if (v.mode === MODE_SPECTATE) continue; // spectators are invisible
     const prevG = groundedPrev.get(id) ?? true;
     if (v.mode === MODE_SCRIPTED) { // board hops only, not players jumping around
       if (prevG && !v.grounded) audio.play('hop', { at: v, gain: 0.5 });
@@ -601,7 +602,10 @@ engine.runRenderLoop(() => {
     fig.setName(info?.name ?? `Spieler ${id + 1}`, v.connected);
     fig.update(v, dt);
   }
-  for (const [id, fig] of figures) if (!views.has(id) || (id === myId && !ceremony.active)) { fig.dispose(); figures.delete(id); footsteps.forget(id); }
+  for (const [id, fig] of figures) {
+    if (views.has(id) && views.get(id)!.mode !== MODE_SPECTATE && (id !== myId || ceremony.active)) continue;
+    fig.dispose(); figures.delete(id); footsteps.forget(id);
+  }
 
   const g = game;
   // turn-step transitions: die in hand, dismiss thrown die once hopping starts
@@ -630,8 +634,12 @@ engine.runRenderLoop(() => {
   effects.update(dt);
   minigames.update(dt);
   ui.mgHud = minigames.hudLine;
+  ui.spectating = me?.state.mode === MODE_SPECTATE;
   audio.listener = rig.camera.position;
 
+  // fastest route from my tile to the trophy (board phase only)
+  const myTile = g && g.phase === 'board' ? g.players.find((p) => p.id === myId)?.tile ?? -1 : -1;
+  ui.trophySteps = env.board.setTrophyPath(myTile, g && g.phase === 'board' ? g.trophyTile : -1);
   const onBoard = g?.phase === 'board' && g.activeId >= 0;
   const activePos = !onBoard ? null : g!.activeId === myId ? renderPos : views.get(g!.activeId) ?? null;
   const forkFrom = g && g.step === 'choosePath' ? g.players.find((p) => p.id === g.activeId)?.tile ?? -1 : -1;
