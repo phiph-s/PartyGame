@@ -1,7 +1,11 @@
 # Minigames – Entwickler-Guide
 
-Ein Minigame besteht aus **drei Dateien mit derselben id**. Die Registries (`index.ts`) sind schon
-eingetragen; man füllt nur die drei Dateien.
+Ein Minigame besteht aus **drei Dateien mit derselben id**, eingetragen in den drei Registries
+(`packages/*/src/minigames/index.ts`).
+
+Aktuell 11 Minigames: crumble (Bröckelboden), coinrain (Münzregen), hotpotato (Bombenpost),
+sweeper (Balken-Karussell), kingofhill (Hügelkönig), gallery (Schießbude), quickdraw (Reaktionsduell),
+colorchaos (Farbchaos), memory (Merk-Pfad), parkour (Parkour-Rennen), sumo (Sumo-Ring).
 
 | Datei | Inhalt | läuft auf |
 |---|---|---|
@@ -31,6 +35,7 @@ Wer die Verbindung verliert, scheidet aus.
 - Objekte sind Boxen (`kind:'box'`, Halbmaße `hx/hy/hz`) oder vertikale Zylinder (`kind:'cyl'`,
   `hx` = Radius, `hy` = halbe Höhe, `tess` = Ecken, 6 = Sechseck). `yaw` dreht um Y.
 - `collide:false` = nur Deko, `visible:false` = unsichtbare Wand, `tag` = eigene Markierung.
+- Zylinder mit `tess` ≤ 12 kollidieren als echtes Prisma (Sechseck = Sechseck), sonst rund.
 - Der **Index** im `objects`-Array ist die id eines Objekts (für `ctx.setObject(i, on)` und `animate`).
 - `spawns`: mind. 8 Punkte (Spielerposition = Kapselmitte, also ca. 1–1.5 m **über** dem Boden).
 - `spectator`: Punkt auf einer eigenen Plattform (in `objects`!), von der man zuschauen kann.

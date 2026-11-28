@@ -81,6 +81,10 @@ export function createCharacterBody(world: RAPIER.World, s: CharState): Characte
   controller.setMaxSlopeClimbAngle((50 * Math.PI) / 180);
   controller.setMinSlopeSlideAngle((55 * Math.PI) / 180);
   controller.setApplyImpulsesToDynamicBodies(false);
+  // Without a small normal nudge the controller sometimes reports zero horizontal movement
+  // for a tick while walking on flat ground (speed collapses, then re-accelerates: a stutter).
+  // 0.01 removes nearly all of it (measured with scripts/flatbox-check.ts).
+  controller.setNormalNudgeFactor(0.01);
   return { collider, controller };
 }
 

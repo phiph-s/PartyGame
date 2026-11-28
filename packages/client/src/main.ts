@@ -120,6 +120,7 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   color: (id) => ui.color(id),
   audio, effects,
 }, () => remotes.serverTick());
+minigames.onEnter = (y) => { yaw = y; pitch = 0.12; };
 const hurtEl = document.getElementById('hurt')!;
 function hurtFlash(strength: number) {
   hurtEl.style.transition = 'none';

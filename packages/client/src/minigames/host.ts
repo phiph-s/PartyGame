@@ -44,6 +44,9 @@ export class MinigameHost {
     this.mat.specularColor = new Color3(0.08, 0.08, 0.08);
   }
 
+  /** called when we enter a new minigame with the yaw our spawn faces */
+  onEnter: (yaw: number) => void = () => {};
+
   get active() { return !!this.view; }
   get hudLine(): string { return this.ctx && this.view?.hud ? this.view.hud(this.ctx) : ''; }
 
@@ -117,6 +120,15 @@ export class MinigameHost {
       meta: () => this.meta!,
       playTime: () => this.playTime(),
     };
+    // face the arena like the server's spawn yaw (the client owns the camera direction)
+    const a = this.arena;
+    const idx = meta.participants.indexOf(this.base.myId);
+    if (idx >= 0 && a.spawns.length) {
+      const s = a.spawns[idx % a.spawns.length];
+      const cx = a.spawns.reduce((acc, p) => acc + p.x, 0) / a.spawns.length;
+      const cz = a.spawns.reduce((acc, p) => acc + p.z, 0) / a.spawns.length;
+      this.onEnter(a.spawnYaw ?? Math.atan2(cx - s.x, cz - s.z));
+    }
     const factory = MINIGAME_VIEWS[def.info.id];
     this.view = factory ? factory() : {};
     this.view.mount?.(this.ctx);

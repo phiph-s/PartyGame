@@ -52,6 +52,7 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 ## Tests & dev tools
 
 - `npm run test:sim` – movement sim; `npm run test:dice` – the physical dice always show the server's value
+- `node scripts/minigame-test.ts <id> [bots]` – bots play 3 rounds of one minigame (see MINIGAMES.md); `node scripts/flatbox-check.ts` – movement stutter check
 - `node scripts/items-test.ts` – every item against a fake host; `node scripts/game-test.ts <rounds> [loop]` – bots vs. running server
 - Second server for experiments: `PARTY_SERVER_PORT=3002 PARTY_START_ITEMS=shotgun,magnet,trap node packages/server/src/main.ts`,
   then open the client with `?ws=3002`.

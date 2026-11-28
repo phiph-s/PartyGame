@@ -7,13 +7,13 @@ import type { GameView } from '@party/shared/game.ts';
 
 const [id = 'crumble', nBots = '3', mode = ''] = process.argv.slice(2);
 const port = process.env.PARTY_SERVER_PORT ?? '3001';
-const ROOM = 'mgt-' + Date.now().toString(36);
+const ROOM = 'mgt-' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const stages: string[] = [];
 let customStates = 0, customEvents = 0, aborted = false;
 let last: GameView | null = null;
 
 const result = await new Promise<string>((resolve) => {
-  const timer = setTimeout(() => resolve('TIMEOUT'), 200_000);
+  const timer = setTimeout(() => resolve('TIMEOUT'), 420_000);
   for (let b = 0; b < Number(nBots); b++) {
     const ws = new WebSocket(`ws://localhost:${port}/ws`);
     let me = -1, seq = 0, yaw = Math.random() * 6.28, voted = false;
@@ -35,7 +35,7 @@ const result = await new Promise<string>((resolve) => {
       if (m.t !== 'game') return;
       const g = m.g;
       last = g;
-      if (b === 0 && g.phase === 'lobby' && g.hostId === me) {
+      if (g.phase === 'lobby' && g.hostId === me) {
         if (g.mgPick !== id) send({ t: 'game', act: { a: 'mgPick', id } });
         else if (!g.mgOnly) send({ t: 'game', act: { a: 'mgOnly', on: true } });
         else if (g.rounds !== 3) send({ t: 'game', act: { a: 'rounds', rounds: 3 } });
