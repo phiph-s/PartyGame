@@ -3,7 +3,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import { ITEMS, ITEM_RULES, magnetSteal, rayCapsule, type ItemId, type Vec3 } from '@party/shared/items.ts';
 import { TILE_RADIUS } from '@party/shared/board.ts';
 import { PLAYER_COLORS, TICK_DT } from '@party/shared/constants.ts';
-import { quantizeInput } from '@party/shared/input.ts';
+import { BTN_FIRE, quantizeInput } from '@party/shared/input.ts';
 import { makeThrow, RULES, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { MODE_SCRIPTED, MODE_SPECTATE } from '@party/shared/movement.ts';
 import { buildLevel, createLevelWorld, initPhysics } from '@party/shared/level.ts';
@@ -517,6 +517,7 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
 }
 
 let menuT = 0;
+let clicksLocal = 0, clicksSent = 0, lastSentButtons = 0;
 ceremony.onReveal = (place) => {
   const id = game?.ranking[place];
   if (id === undefined) return;
@@ -550,6 +551,7 @@ engine.runRenderLoop(() => {
   yaw += look.yaw;
   pitch = Math.max(-1.54, Math.min(1.54, pitch + look.pitch));
   const edges = input.consumeEdges();
+  if (edges.action) clicksLocal++;
   if (edges.view) { pip.enabled = !pip.enabled; audio.play('click'); }
   if (edges.action && armed < 0) rig.fire();
   handleActions(edges);
@@ -561,6 +563,9 @@ engine.runRenderLoop(() => {
     let n = 0;
     while (acc >= TICK_DT && n++ < 8) {
       const f = quantizeInput({ seq: ++seq, ...input.sampleTick(), yaw, pitch });
+      // diagnostics (F3): clicks that actually went out in an input frame
+      if (f.buttons & BTN_FIRE && !(lastSentButtons & BTN_FIRE)) clicksSent++;
+      lastSentButtons = f.buttons;
       const wasGrounded = me.state.grounded, vy = me.state.vy;
       me.tick(f);
       net.sendInput(f);
@@ -680,7 +685,7 @@ engine.runRenderLoop(() => {
   env.update(dt);
   ui.update();
   hud.update(dt, { status: net.status, rtt: net.rtt, engine: engineName, pending: me?.pendingCount ?? 0, correction: me?.lastCorrection ?? 0,
-    mouse: `dpr ${devicePixelRatio} · raw ${input.rawMouse === null ? '?' : input.rawMouse ? 'ja' : 'nein'} · min Δ ${input.minDelta === Infinity ? '-' : input.minDelta.toFixed(2)}`,
+    mouse: `Klicks ${clicksLocal} · gesendet ${clicksSent}\ndpr ${devicePixelRatio} · raw ${input.rawMouse === null ? '?' : input.rawMouse ? 'ja' : 'nein'} · min Δ ${input.minDelta === Infinity ? '-' : input.minDelta.toFixed(2)}`,
   });
   scene.render();
 });
