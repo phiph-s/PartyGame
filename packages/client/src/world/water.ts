@@ -1,5 +1,4 @@
 import { Color3, MeshBuilder, ShaderLanguage, ShaderMaterial, Vector2, VertexBuffer, type Scene, type Vector3 } from '@babylonjs/core';
-import { terrainHeight } from '@party/shared/level.ts';
 
 /*
  * Low-poly water:
@@ -136,6 +135,8 @@ export interface WaterOptions {
   fog: Color3;
   fogStart: number;
   fogEnd: number;
+  /** ground height (shore depth = how far below y = 0 it is) */
+  ground: (x: number, z: number) => number;
 }
 
 export function createWater(scene: Scene, o: WaterOptions) {
@@ -143,10 +144,11 @@ export function createWater(scene: Scene, o: WaterOptions) {
   const mesh = MeshBuilder.CreateGround('water', { width: size, height: size, subdivisions: subdiv, updatable: false }, scene);
   const pos = mesh.getVerticesData(VertexBuffer.PositionKind)!;
   const depth = new Float32Array(pos.length / 3);
-  for (let i = 0; i < depth.length; i++) {
-    depth[i] = Math.max(0, -terrainHeight(pos[i * 3], pos[i * 3 + 2]));
-  }
-  mesh.setVerticesData('shoreDepth', depth, false, 1);
+  const bake = (ground: WaterOptions['ground']) => {
+    for (let i = 0; i < depth.length; i++) depth[i] = Math.max(0, -ground(pos[i * 3], pos[i * 3 + 2]));
+    mesh.setVerticesData('shoreDepth', depth, true, 1);
+  };
+  bake(o.ground);
 
   const wgsl = scene.getEngine().isWebGPU;
   const uniforms = ['time', 'sunDir', 'shallowColor', 'deepColor', 'skyColor', 'fogColor', 'fogRange'];
@@ -159,12 +161,15 @@ export function createWater(scene: Scene, o: WaterOptions) {
       : { attributes: ['position', 'shoreDepth'], uniforms: ['world', 'viewProjection', 'cameraPosition', ...uniforms], needAlphaBlending: true },
   );
   mat.backFaceCulling = false;
-  mat.setVector3('sunDir', o.sunDir);
-  mat.setColor3('shallowColor', o.shallow);
-  mat.setColor3('deepColor', o.deep);
-  mat.setColor3('skyColor', o.sky);
-  mat.setColor3('fogColor', o.fog);
-  mat.setVector2('fogRange', new Vector2(o.fogStart, o.fogEnd));
+  const apply = (o: WaterOptions) => {
+    mat.setVector3('sunDir', o.sunDir);
+    mat.setColor3('shallowColor', o.shallow);
+    mat.setColor3('deepColor', o.deep);
+    mat.setColor3('skyColor', o.sky);
+    mat.setColor3('fogColor', o.fog);
+    mat.setVector2('fogRange', new Vector2(o.fogStart, o.fogEnd));
+  };
+  apply(o);
   mat.setFloat('time', 0);
   mesh.material = mat;
   mesh.isPickable = false;
@@ -174,6 +179,8 @@ export function createWater(scene: Scene, o: WaterOptions) {
   let t = 0;
   return {
     mesh,
+    /** new map: shore depth from its ground + its colors */
+    configure(o: WaterOptions) { bake(o.ground); apply(o); },
     update(dt: number) {
       t += dt;
       mat.setFloat('time', t);

@@ -110,7 +110,7 @@ export class Menu {
       const full = r.players >= r.max;
       card.disabled = full;
       const left = el('div', 'info');
-      left.append(el('div', 'rname', r.name), el('div', 'rmeta', r.host ? `Host: ${r.host}` : ''));
+      left.append(el('div', 'rname', r.name), el('div', 'rmeta', [r.host ? `Host: ${r.host}` : '', r.map ? `🗺️ ${r.map}` : ''].filter(Boolean).join(' · ')));
       const right = el('div', 'side');
       right.append(
         el('div', 'count', `${r.players}/${r.max}`),

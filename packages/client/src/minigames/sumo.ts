@@ -85,6 +85,7 @@ export function createSumoView(): MinigameView {
         if (m.material !== want) m.material = want;
       }
       hitFlash = Math.max(0, hitFlash - dt * 1.2);
+      if (!isOut(ctx, ctx.myId)) ctx.cooldown(Math.max(0, 1 - (ctx.playTime() - punchAt) / SUMO.punch.cooldown));
     },
 
     hud(ctx) {

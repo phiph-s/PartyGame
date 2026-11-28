@@ -1,7 +1,7 @@
 import { TICK_DT } from '@party/shared/constants.ts';
 import type { InputFrame } from '@party/shared/input.ts';
 import { rayCapsule, type Vec3 } from '@party/shared/items.ts';
-import { MODE_FREE, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
+import { MODE_FREE, MODE_SCRIPTED, MODE_SPECTATE, MODE_VEHICLE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
 import { seeded, type ArenaDef, type MinigameDef, type MinigameMeta } from '@party/shared/minigames/types.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
@@ -83,6 +83,18 @@ export class MinigameRunner {
         c.kb = Math.max(c.kb, stun);
         c.grounded = false;
       },
+      vehicle: (id, kind, heading) => {
+        const c = host.char(id);
+        if (!c || m.out.includes(id)) return;
+        c.vc = kind;
+        c.bt = 0; c.jumpBuffer = 0;
+        if (kind) { c.mode = MODE_VEHICLE; c.hd = heading ?? c.yaw; c.vx = c.vz = 0; }
+        else if (c.mode === MODE_VEHICLE) c.mode = MODE_FREE;
+      },
+      boost: (id, seconds) => {
+        const c = host.char(id);
+        if (c && c.mode === MODE_VEHICLE) c.bt = Math.max(c.bt, seconds);
+      },
       raycastPlayers: (o, d, maxDist, exclude) => {
         let best = host.blockedDistance(o, d, maxDist), hit = -1;
         for (const id of m.participants) {
@@ -107,7 +119,7 @@ export class MinigameRunner {
     c.px = p.x; c.py = p.y; c.pz = p.z;
     c.vx = c.vy = c.vz = 0;
     c.grounded = false; c.kb = 0;
-    if (yaw !== undefined) c.yaw = yaw;
+    if (yaw !== undefined) { c.yaw = yaw; c.hd = yaw; }
     this.host.syncChar(id);
   }
 
@@ -120,7 +132,7 @@ export class MinigameRunner {
     this.teleport(id, this.arena.spectator);
     // out players watch as invisible free-flying spectators (can't walk onto the field)
     const c = this.host.char(id);
-    if (c) c.mode = MODE_SPECTATE;
+    if (c) { c.mode = MODE_SPECTATE; c.vc = 0; c.bt = 0; }
   }
 
   /** Intro: everyone on their spawn, frozen, falling into the void respawns into the arena. */
@@ -143,7 +155,7 @@ export class MinigameRunner {
     this.meta.playTick = playTick;
     for (const id of this.meta.participants) {
       const c = this.host.char(id);
-      if (c) c.mode = MODE_FREE;
+      if (c) { c.mode = MODE_FREE; c.vc = 0; }
       // disconnected players can't play: they count as out from the start
       if (!this.host.isConnected(id)) this.eliminate(id);
     }
@@ -226,7 +238,7 @@ export class MinigameRunner {
     this.colliders.dispose();
     for (const id of this.meta.participants) {
       const c = this.host.char(id);
-      if (c) { c.ky = MOVE.killY; c.kb = 0; }
+      if (c) { c.ky = MOVE.killY; c.kb = 0; c.vc = 0; c.bt = 0; if (c.mode === MODE_VEHICLE) c.mode = MODE_SCRIPTED; }
     }
   }
 }

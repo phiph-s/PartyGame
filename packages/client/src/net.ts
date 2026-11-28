@@ -17,7 +17,7 @@ function serverHost(): string {
   return wsPort && /^\d+$/.test(wsPort) ? `${location.hostname}:${wsPort}` : location.host;
 }
 
-export interface RoomSummary { name: string; players: number; max: number; phase: string; host: string; round: number; rounds: number }
+export interface RoomSummary { name: string; players: number; max: number; phase: string; host: string; round: number; rounds: number; map?: string }
 
 /** Lobby browser: open rooms on the server. */
 export async function listRooms(): Promise<RoomSummary[]> {

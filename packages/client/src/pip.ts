@@ -1,14 +1,18 @@
-import { Camera, UniversalCamera, Vector3, Viewport, type Scene } from '@babylonjs/core';
+import { Camera, UniversalCamera, Vector3, Viewport, type Mesh, type Scene } from '@babylonjs/core';
+import type { ItemId } from '@party/shared/items.ts';
+import { EYE_OFFSET } from '@party/shared/movement.ts';
+import { createHeldItemModel, PIP_CAMERA_MASK, PIP_GUN_LAYER } from './rig.ts';
 import { damp } from '@party/shared/spring.ts';
 import type { RemoteView } from './remotes.ts';
 
 /*
- * Picture-in-picture spectator camera: while someone else is on the move, a small
- * over-the-shoulder view follows them (walking, hopping, aiming items).
+ * Picture-in-picture spectator camera: while someone else is on the move, a small window
+ * shows THEIR first-person view (incl. the item in their hands, zoom and rifle scope).
  * Rendered as a second active camera into a corner viewport.
  */
 
 const WIDTH_FRAC = 0.3, MAX_W = 440, MARGIN = 16, BOTTOM = 18;
+const BASE_FOV = 1.6; // horizontal, a bit wider than the main view: small window
 
 export class PipCamera {
   readonly camera: UniversalCamera;
@@ -16,9 +20,12 @@ export class PipCamera {
   private main: Camera;
   private frame: HTMLElement;
   private label: HTMLElement;
-  private target = new Vector3();
   private shown = false;
   private targetId = -1;
+  private guns = new Map<ItemId, Mesh | null>();
+  private gun: Mesh | null = null;
+  private zoom = 0;
+  private scopeEl: HTMLElement;
   enabled = true;
 
   constructor(scene: Scene, main: Camera) {
@@ -29,11 +36,12 @@ export class PipCamera {
     cam.minZ = 0.1;
     cam.maxZ = 600;
     cam.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED;
-    cam.fov = 1.35;
-    cam.layerMask = 0x0fffffff; // world only, no first-person viewmodel
+    cam.fov = BASE_FOV;
+    cam.layerMask = PIP_CAMERA_MASK; // world (minus the watched figure) + PiP gun
     this.camera = cam;
     this.frame = document.getElementById('pip')!;
     this.label = document.getElementById('pip-label')!;
+    this.scopeEl = document.getElementById('pip-scope')!;
     this.layout();
     window.addEventListener('resize', () => this.layout());
   }
@@ -47,30 +55,58 @@ export class PipCamera {
   }
 
   /** Follow `v` (another player's interpolated state); null hides the view. */
-  update(dt: number, id: number, v: RemoteView | undefined, name: string, color: string) {
+  update(dt: number, id: number, v: RemoteView | undefined, name: string, color: string, aim: { item: ItemId | null; ads: boolean } | null) {
     const show = this.enabled && !!v;
     if (show !== this.shown) {
       this.shown = show;
       this.scene.activeCameras = show ? [this.main, this.camera] : [this.main];
       this.frame.hidden = !show;
     }
-    if (!show || !v) { this.targetId = -1; return; }
+    if (!show || !v) {
+      this.targetId = -1;
+      this.gun?.setEnabled(false); this.gun = null;
+      this.scopeEl.hidden = true;
+      return;
+    }
     if (id !== this.targetId) {
       this.label.textContent = `📺 ${name}`;
       this.frame.style.setProperty('--c', color);
     }
-    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
-    // over the right shoulder, a bit above, looking where they look
-    const want = new Vector3(v.x - fx * 3.4 + fz * 0.7, v.y + 1.7, v.z - fz * 3.4 - fx * 0.7);
-    const look = new Vector3(v.x + fx * 6, v.y + 0.9 - Math.sin(v.pitch) * 6, v.z + fz * 6);
-    const snap = id !== this.targetId;
     this.targetId = id;
+    // first person: their eye, their look direction (interpolated like their figure)
     const cam = this.camera;
-    if (snap) { cam.position.copyFrom(want); this.target.copyFrom(look); }
-    else {
-      cam.position.set(damp(cam.position.x, want.x, 7, dt), damp(cam.position.y, want.y, 7, dt), damp(cam.position.z, want.z, 7, dt));
-      this.target.set(damp(this.target.x, look.x, 9, dt), damp(this.target.y, look.y, 9, dt), damp(this.target.z, look.z, 9, dt));
+    cam.position.set(v.x, v.y + EYE_OFFSET, v.z);
+    cam.rotation.set(v.pitch, v.yaw, 0);
+    // held item + aim-down-sights
+    const item = aim?.item ?? null;
+    const want = item ? this.gunFor(item) : null;
+    if (want !== this.gun) { this.gun?.setEnabled(false); this.gun = want; this.gun?.setEnabled(true); }
+    const adsTarget = aim?.ads ? 1 : 0;
+    this.zoom = damp(this.zoom, adsTarget, 14, dt);
+    const zoomFov = item === 'rifle' ? 0.32 : item === 'magnet' ? 0.73 : 1.33;
+    cam.fov = BASE_FOV + (zoomFov - BASE_FOV) * this.zoom;
+    const scoped = item === 'rifle' && this.zoom > 0.75;
+    this.scopeEl.hidden = !scoped;
+    if (this.gun) {
+      this.gun.isVisible = !scoped;
+      const z = this.zoom;
+      this.gun.position.set(0.2 * (1 - z), -0.19 * (1 - z) - 0.115 * z, 0.38 - z * 0.06);
+      this.gun.rotation.set(0, -0.06 * (1 - z), 0);
     }
-    cam.setTarget(this.target);
+  }
+
+  private gunFor(item: ItemId): Mesh | null {
+    if (!this.guns.has(item)) {
+      const m = createHeldItemModel(this.scene, item);
+      if (m) {
+        m.parent = this.camera;
+        m.layerMask = PIP_GUN_LAYER;
+        m.renderingGroupId = 1;
+        m.isPickable = false;
+        m.setEnabled(false);
+      }
+      this.guns.set(item, m);
+    }
+    return this.guns.get(item)!;
   }
 }

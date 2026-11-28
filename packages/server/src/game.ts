@@ -1,5 +1,6 @@
 import { TICK_RATE } from '@party/shared/constants.ts';
-import { LEASH_RADIUS, type BoardDef, type BoardNode } from '@party/shared/board.ts';
+import { LEASH_RADIUS, usableNext, type BoardDef, type BoardNode } from '@party/shared/board.ts';
+import { DEFAULT_MAP, getMap, isMapId } from '@party/shared/maps/index.ts';
 import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ServerMsg } from '@party/shared/protocol.ts';
@@ -11,7 +12,7 @@ import { MINIGAME_SERVERS } from './minigames/index.ts';
 import { MinigameRunner } from './minigames/runner.ts';
 import { podiumSpot } from '@party/shared/ceremony.ts';
 import { spawnPoint } from '@party/shared/level.ts';
-import { coneDir, ITEM_IDS, ITEM_RULES, ITEMS, magnetSteal, randomItem, rayCapsule, type ItemId, type Vec3 } from '@party/shared/items.ts';
+import { coneDir, grenadeDamage, isSpecialItem, ITEM_IDS, ITEM_RULES, itemRange, ITEMS, magnetSteal, randomItem, rayCapsule, throwArc, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
 
 /** What the game needs from the room (keeps Game testable and transport-agnostic). */
 export interface GameHost {
@@ -25,6 +26,12 @@ export interface GameHost {
   blockedDistance(o: Vec3, d: Vec3, maxDist: number): number;
   /** add minigame arena colliders to the room's physics world */
   addArena(def: ArenaDef): ArenaColliders;
+  /** lobby spawn (capsule center) of a player slot on the current map */
+  spawn?(id: number): { px: number; py: number; pz: number };
+  /** switch the room to another map (rebuild static world, move players); returns the new board */
+  loadMap?(id: string): BoardDef;
+  /** map gates closed (drawbridge raised, ...): toggle their colliders */
+  setGates?(blocked: readonly string[]): void;
 }
 
 interface UseRequest { slot: number; aim?: { o: Vec3; d: Vec3 }; tile?: number }
@@ -40,6 +47,7 @@ type Flow = Generator<Wait, void, void>;
 
 const STAND_HEIGHT = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS + 0.02;
 const HOP_TICKS = 16; // ~0.27 s per tile: rhythmic, not floaty
+const hopTicks = (dist: number) => Math.max(HOP_TICKS, Math.round(dist * 2.6)); // long hops (bridges) take a bit longer
 const sec = (s: number) => Math.round(s * TICK_RATE);
 
 /** Dev convenience: PARTY_START_ITEMS=shotgun,trap gives every player these items at match start. */
@@ -93,8 +101,9 @@ export class Game {
     return {
       phase: 'lobby', hostId: -1, rounds, round: 0, order: [], activeId: -1, step: 'none', timeLeftMs: 0,
       dice: 0, movesLeft: 0, trophyTile: -1, choices: [], players: [], ranking: [],
-      itemUsed: false, diceCount: 1, traps: [], shopOffers: [],
-      mg: null, vote: null, mgPick: '', mgOnly: false,
+      itemUsed: false, diceCount: 1, bonusMoves: 0, traps: [], shopOffers: [],
+      mg: null, vote: null, mgPick: '', mgOnly: false, aim: null,
+      mapId: this.view?.mapId ?? DEFAULT_MAP, blocked: [],
     };
   }
 
@@ -144,6 +153,23 @@ export class Game {
       case 'mgOnly':
         if (v.phase === 'lobby' && id === v.hostId) { v.mgOnly = !!act.on; this.sync(); }
         break;
+      case 'map':
+        if (v.phase === 'lobby' && id === v.hostId && isMapId(act.id) && act.id !== v.mapId && this.host.loadMap) {
+          this.setBoard(this.host.loadMap(act.id));
+          v.mapId = act.id;
+          v.blocked = [];
+          this.sync();
+        }
+        break;
+      case 'aim': {
+        // the active player's held item + aiming, so spectators can see it in first person
+        if (v.phase !== 'board' || id !== v.activeId) break;
+        const holder = this.players.get(id);
+        const item = act.item && holder?.items.includes(act.item) ? act.item : null;
+        const ads = !!act.ads && !!item;
+        if (v.aim?.item !== item || v.aim?.ads !== ads) { v.aim = item ? { item, ads } : null; this.sync(); }
+        break;
+      }
       case 'vote':
         this.vote(id);
         break;
@@ -265,7 +291,7 @@ export class Game {
 
   /** Accept the client's cosmetic throws if sane (one per die), otherwise the server makes them. */
   private validThrows(id: number, arr: DiceThrow[] | undefined): DiceThrow[] | undefined {
-    if (!Array.isArray(arr) || arr.length < 1 || arr.length > 2) return undefined;
+    if (!Array.isArray(arr) || arr.length < 1 || arr.length > 3) return undefined;
     const out: DiceThrow[] = [];
     for (const t of arr) { const ok = this.validThrow(id, t); if (!ok) return undefined; out.push(ok); }
     return out;
@@ -348,7 +374,7 @@ export class Game {
     if (ids.length === 0) return;
     this.players.clear();
     for (const id of ids) {
-      this.players.set(id, { id, coins: RULES.startCoins, trophies: 0, hp: RULES.maxHp, tile: this.board.start, items: [...START_ITEMS] });
+      this.players.set(id, { id, coins: RULES.startCoins, trophies: 0, hp: RULES.maxHp, tile: this.board.start, items: [...START_ITEMS], shield: false });
       this.anchorTo(id, this.board.start, true);
     }
     const v = this.view;
@@ -372,7 +398,7 @@ export class Game {
       const c = this.host.char(id);
       if (!c) continue;
       // back to the island (e.g. from the ceremony stage)
-      const sp = spawnPoint(id);
+      const sp = this.host.spawn?.(id) ?? spawnPoint(id);
       c.mode = MODE_FREE;
       c.ky = MOVE.killY;
       c.px = sp.px; c.py = sp.py; c.pz = sp.pz;
@@ -384,6 +410,7 @@ export class Game {
     this.wait = null;
     const { rounds, mgPick, mgOnly } = this.view;
     this.view = this.lobbyView(rounds);
+    this.host.setGates?.([]);
     this.view.mgPick = mgPick;
     this.view.mgOnly = mgOnly;
     this.onRosterChanged();
@@ -402,6 +429,7 @@ export class Game {
       this.emit({ k: 'round', round: r });
       this.sync();
       yield { ticks: sec(1.2) };
+      yield* this.mapRound(r);
       if (!v.mgOnly) {
         for (const id of v.order) {
           if (this.players.has(id)) yield* this.abortable(this.turn(id), 'turn');
@@ -440,7 +468,7 @@ export class Game {
       const c = this.host.char(id);
       this.anchorTo(id, p.tile, c?.mode === MODE_SCRIPTED);
       const v = this.view;
-      v.step = 'none'; v.activeId = -1; v.choices = []; v.shopOffers = [];
+      v.step = 'none'; v.activeId = -1; v.choices = []; v.shopOffers = []; v.aim = null;
       this.sync();
     }
   }
@@ -453,8 +481,10 @@ export class Game {
     v.step = 'roll';
     v.itemUsed = false;
     v.diceCount = 1;
+    v.bonusMoves = 0;
     this.pending = {};
     this.emit({ k: 'turn', id });
+    if (p.shield) { p.shield = false; this.emit({ k: 'shield', id, on: false }); } // lasts until your next turn
     this.sync();
     // Before rolling, the player may use one item (aiming happens client-side, resolution here).
     for (;;) {
@@ -469,26 +499,26 @@ export class Game {
     }
 
     const values = Array.from({ length: v.diceCount }, () => 1 + Math.floor(Math.random() * RULES.diceSides));
-    v.dice = values.reduce((a, b) => a + b, 0);
+    v.dice = values.reduce((a, b) => a + b, 0) + v.bonusMoves;
     v.movesLeft = v.dice;
     v.step = 'rolling';
     const thrs = this.pending.thr?.length === values.length ? this.pending.thr : values.map(() => this.serverThrow(id));
-    this.emit({ k: 'roll', id, values, thrs });
+    this.emit({ k: 'roll', id, values, thrs, ...(v.bonusMoves ? { bonus: v.bonusMoves } : {}) });
     this.sync();
     yield { ticks: sec(TIMEOUTS.diceSettle) };
     v.step = 'moving';
     this.sync();
 
     while (v.movesLeft > 0) {
-      const node = this.nodes[p.tile];
-      let nextId = node.next[0];
-      if (node.next.length > 1) {
+      const next = usableNext(this.board, p.tile, v.blocked); // map gates (drawbridge, ...) may close edges
+      let nextId = next[0];
+      if (next.length > 1) {
         v.step = 'choosePath';
-        v.choices = [...node.next];
+        v.choices = [...next];
         this.pending.choose = undefined;
         this.sync();
         yield this.waitFor(() => this.pending.choose !== undefined, TIMEOUTS.choosePath, id);
-        nextId = this.pending.choose ?? node.next[0];
+        nextId = this.pending.choose !== undefined && next.includes(this.pending.choose) ? this.pending.choose : next[0];
         v.choices = [];
         v.step = 'moving';
         this.sync();
@@ -504,14 +534,15 @@ export class Game {
     v.step = 'landed';
     this.sync();
     yield { ticks: sec(0.25) };
+    if (this.nodes[p.tile].type === 'cannon') yield* this.fireCannon(p);
     this.applyTile(p);
     const trapOwner = this.traps.get(p.tile);
     if (trapOwner !== undefined && trapOwner !== p.id) {
       this.traps.delete(p.tile);
       this.emit({ k: 'trapHit', tile: p.tile, id: p.id, owner: trapOwner });
-      this.damage(p, ITEM_RULES.trap.damage);
+      this.damage(p, ITEM_RULES.trap.damage); // the shield absorbs it (and the owner gets nothing)
       const owner = this.players.get(trapOwner);
-      if (owner) this.addCoins(owner, ITEM_RULES.trap.ownerReward);
+      if (owner && !p.shield) this.addCoins(owner, ITEM_RULES.trap.ownerReward);
     }
     this.sync();
     yield { ticks: sec(1.1) };
@@ -531,9 +562,10 @@ export class Game {
     const sx = c.px, sy = c.py, sz = c.pz;
     const ex = to.x, ey = to.y + STAND_HEIGHT, ez = to.z;
     const arc = 0.8 + Math.max(0, ey - sy);
-    const dur = HOP_TICKS / TICK_RATE;
-    for (let t = 1; t <= HOP_TICKS; t++) {
-      const u = t / HOP_TICKS;
+    const ticks = hopTicks(Math.hypot(ex - sx, ez - sz));
+    const dur = ticks / TICK_RATE;
+    for (let t = 1; t <= ticks; t++) {
+      const u = t / ticks;
       c.px = sx + (ex - sx) * u;
       c.pz = sz + (ez - sz) * u;
       c.py = sy + (ey - sy) * u + 4 * arc * u * (1 - u);
@@ -549,6 +581,94 @@ export class Game {
     // keep the anchor in sync so a leash/respawn would use the right tile
     c.ax = to.x; c.ay = to.y; c.az = to.z;
     yield { ticks: 3 };
+  }
+
+  // ---------------- map specials (see shared/src/maps) ----------------
+
+  /** New board after a map switch (lobby only). */
+  private setBoard(board: BoardDef) {
+    this.board = board;
+    this.nodes = board.nodes;
+  }
+
+  /** Start of a round: the map may close/open gates (drawbridge, walkway) or blow a wind gust. */
+  private *mapRound(round: number): Flow {
+    const v = this.view;
+    const map = getMap(v.mapId);
+    if (!map.onRound) return;
+    const fx = map.onRound(round, v.blocked, Math.random);
+    const gates = this.board.gates ?? [];
+    const blocked = fx.blocked.filter((g) => gates.some((x) => x.id === g));
+    const changed = gates.filter((g) => blocked.includes(g.id) !== v.blocked.includes(g.id));
+    if (changed.length) {
+      v.blocked = blocked;
+      this.host.setGates?.(blocked);
+      for (const g of changed) this.emit({ k: 'mapFx', fx: blocked.includes(g.id) ? 'gateClosed' : 'gateOpen', gate: g.id });
+      this.sync();
+      yield { ticks: sec(1.6) };
+    }
+    if (fx.wind && this.players.size) {
+      this.emit({ k: 'mapFx', fx: 'wind' });
+      this.sync();
+      yield { ticks: sec(0.9) };
+      // everyone gets pushed one tile forward at the same time (random branch at forks)
+      const hops: Flow[] = [];
+      for (const p of this.players.values()) {
+        if (!this.host.isConnected(p.id)) continue;
+        const next = usableNext(this.board, p.tile, v.blocked);
+        const to = next[Math.floor(Math.random() * next.length)];
+        if (to === undefined) continue;
+        p.tile = to;
+        hops.push(this.hop(p.id, this.nodes[to]));
+      }
+      while (hops.length) {
+        for (let i = hops.length - 1; i >= 0; i--) if (hops[i].next().done) hops.splice(i, 1);
+        if (hops.length) yield { ticks: 1 };
+      }
+      for (const p of this.players.values()) this.anchorTo(p.id, p.tile, false);
+      this.sync();
+      yield { ticks: sec(0.6) };
+    }
+  }
+
+  /** Cannon tile: a big scripted flight in a high arc to the cannon's target tile. */
+  private *fireCannon(p: BoardPlayer): Flow {
+    const from = this.nodes[p.tile];
+    const to = from.cannon !== undefined ? this.nodes[from.cannon] : undefined;
+    const c = this.host.char(p.id);
+    if (!to || !c) return;
+    this.emit({ k: 'mapFx', fx: 'cannon', id: p.id, from: from.id, to: to.id });
+    this.sync();
+    yield { ticks: sec(0.9) }; // fuse
+    c.mode = MODE_SCRIPTED;
+    const sx = c.px, sy = c.py, sz = c.pz;
+    const ex = to.x, ey = to.y + STAND_HEIGHT, ez = to.z;
+    const dist = Math.hypot(ex - sx, ez - sz);
+    const apex = Math.max(sy, ey) + 12 + dist * 0.25;
+    const ticks = Math.round(sec(1.1 + dist * 0.025));
+    // parabola through start, apex and end: y(u) = a u^2 + b u + sy
+    const peakU = 0.5;
+    const b = (apex - sy - (ey - sy) * peakU * peakU) / (peakU - peakU * peakU);
+    const a = ey - sy - b;
+    for (let t = 1; t <= ticks; t++) {
+      const u = t / ticks, dur = ticks / TICK_RATE;
+      c.px = sx + (ex - sx) * u;
+      c.pz = sz + (ez - sz) * u;
+      c.py = sy + a * u * u + b * u;
+      c.vx = (ex - sx) / dur; c.vz = (ez - sz) / dur; c.vy = (2 * a * u + b) / dur;
+      c.grounded = false;
+      this.host.syncChar(p.id);
+      yield { ticks: 1 };
+    }
+    c.vx = c.vy = c.vz = 0;
+    c.grounded = true;
+    p.tile = to.id;
+    this.anchorTo(p.id, to.id, false);
+    this.sync();
+    yield { ticks: sec(0.4) };
+    if (to.id === this.view.trophyTile) yield* this.shop(p);
+    this.view.step = 'landed';
+    this.sync();
   }
 
   private *shop(p: BoardPlayer): Flow {
@@ -578,6 +698,7 @@ export class Game {
       if (p.coins !== before) this.emit({ k: 'coins', id: p.id, delta: p.coins - before });
     };
     const hp = (d: number) => {
+      if (d < 0 && p.shield) { this.emit({ k: 'blocked', id: p.id }); return; }
       const before = p.hp;
       p.hp = Math.max(0, Math.min(RULES.maxHp, p.hp + d));
       if (p.hp !== before) this.emit({ k: 'hp', id: p.id, delta: p.hp - before });
@@ -589,7 +710,11 @@ export class Game {
       case 'heal': hp(RULES.heal); break;
       case 'item': this.giveItem(p, randomItem(Math.random), 'tile'); break;
       case 'start': case 'graveyard': case 'shop': break;
-      case 'special': break; // TODO(items agent): hand out this tile's special item
+      case 'special': {
+        const it = this.nodes[p.tile].special;
+        if (isSpecialItem(it)) this.giveItem(p, it, 'special');
+        break;
+      }
     }
   }
 
@@ -600,6 +725,7 @@ export class Game {
   }
 
   private damage(p: BoardPlayer, dmg: number) {
+    if (dmg > 0 && p.shield) { this.emit({ k: 'blocked', id: p.id }); return; }
     const before = p.hp;
     p.hp = Math.max(0, p.hp - dmg);
     if (p.hp !== before) this.emit({ k: 'hp', id: p.id, delta: p.hp - before });
@@ -642,64 +768,221 @@ export class Game {
     if (!c) return;
     const eye = { x: c.px, y: c.py + EYE_OFFSET, z: c.pz };
     const def = ITEMS[item];
+    const range = itemRange(item);
+    /** usable in principle, but nothing would happen: tell the player, keep the item */
+    const fizzle = () => { this.emit({ k: 'fizzle', id: p.id, item }); this.sync(); };
 
     let aim: { o: Vec3; d: Vec3 } | null = null;
     if (def.aim === 'ray') {
       const a = use.aim;
-      if (!a || ![a.o.x, a.o.y, a.o.z, a.d.x, a.d.y, a.d.z].every((n) => typeof n === 'number' && Number.isFinite(n))) return;
+      if (!a || !a.o || !a.d || ![a.o.x, a.o.y, a.o.z, a.d.x, a.d.y, a.d.z].every((n) => typeof n === 'number' && Number.isFinite(n))) return;
       const dl = Math.hypot(a.d.x, a.d.y, a.d.z);
       if (dl < 1e-3 || Math.hypot(a.o.x - eye.x, a.o.y - eye.y, a.o.z - eye.z) > 2.5) return;
-      aim = { o: { ...a.o }, d: { x: a.d.x / dl, y: a.d.y / dl, z: a.d.z / dl } };
+      aim = { o: { x: a.o.x, y: a.o.y, z: a.o.z }, d: { x: a.d.x / dl, y: a.d.y / dl, z: a.d.z / dl } };
     }
+    let tile: BoardNode | undefined;
     if (def.aim === 'tile') {
-      const n = typeof use.tile === 'number' ? this.nodes[use.tile] : undefined;
-      if (!n || n.type === 'start' || n.type === 'graveyard' || this.traps.has(n.id)) return;
-      if (Math.hypot(n.x - eye.x, n.y - eye.y, n.z - eye.z) > ITEM_RULES.trap.range) return;
+      tile = typeof use.tile === 'number' ? this.nodes[use.tile] : undefined;
+      if (!tile || tile.type === 'graveyard') return;
+      if (item === 'trap' && (tile.type === 'start' || this.traps.has(tile.id))) return;
+      if (Math.hypot(tile.x - eye.x, tile.y - eye.y, tile.z - eye.z) > range) return;
+    }
+
+    // checks that keep the item when it would be wasted
+    let target: BoardPlayer | undefined;
+    let warpTo = -1;
+    if (item === 'medkit' && p.hp >= RULES.maxHp) return fizzle();
+    if (item === 'tornado' && this.board.trophyCandidates.filter((t) => t !== v.trophyTile).length === 0) return fizzle();
+    if (item === 'shield' && p.shield) return fizzle();
+    if (item === 'trophyWarp') {
+      warpTo = this.trophyApproach(p.tile);
+      if (warpTo < 0) return fizzle();
+    }
+    if ((item === 'swapper' || item === 'thief') && aim) {
+      const r = this.traceShot(p.id, aim.o, aim.d, range);
+      target = this.players.get(r.hit);
+      if (!target) return fizzle();
+      if (item === 'thief' && !target.shield && target.items.length === 0) return fizzle();
+      if (item === 'swapper' && !target.shield && target.tile === p.tile) return fizzle();
     }
 
     p.items.splice(use.slot, 1);
     v.itemUsed = true;
     this.emit({ k: 'itemUse', id: p.id, item });
-    const killed: BoardPlayer[] = [];
+    this.sync();
+    const killed = new Set<BoardPlayer>();
+    const hurt = (t: BoardPlayer, dmg: number) => {
+      this.damage(t, dmg);
+      if (t.hp <= 0) killed.add(t);
+    };
+    let pause = 1.2;
 
-    if (item === 'doubleDice') {
-      v.diceCount = 2;
-    } else if (item === 'trap') {
-      this.traps.set(use.tile!, p.id);
-      this.emit({ k: 'trapSet', tile: use.tile!, owner: p.id });
-    } else if (aim) {
-      const range = item === 'shotgun' ? ITEM_RULES.shotgun.range : item === 'rifle' ? ITEM_RULES.rifle.range : ITEM_RULES.magnet.range;
-      const dirs = item === 'shotgun'
-        ? Array.from({ length: ITEM_RULES.shotgun.pellets }, () => coneDir(aim!.d, ITEM_RULES.shotgun.spreadRad, Math.random))
-        : [aim.d];
-      const rays = dirs.map((d) => this.traceShot(p.id, aim!.o, d, range));
-      this.emit({ k: 'shot', id: p.id, item, o: aim.o, rays });
-      // apply effects per target
-      const hitsBy = new Map<number, { count: number; dist: number }>();
-      for (const r of rays) if (r.hit >= 0) {
-        const h = hitsBy.get(r.hit) ?? { count: 0, dist: r.len };
-        h.count++; h.dist = Math.min(h.dist, r.len);
-        hitsBy.set(r.hit, h);
+    switch (item) {
+      case 'doubleDice': v.diceCount = Math.max(v.diceCount, 2); pause = 0.6; break;
+      case 'tripleDice': v.diceCount = 3; pause = 0.6; break;
+      case 'turbo': v.bonusMoves += ITEM_RULES.turbo.bonus; pause = 0.6; break;
+      case 'medkit': {
+        const before = p.hp;
+        p.hp = Math.min(RULES.maxHp, p.hp + ITEM_RULES.medkit.heal);
+        this.emit({ k: 'hp', id: p.id, delta: p.hp - before });
+        pause = 0.8;
+        break;
       }
-      for (const [tid, h] of hitsBy) {
-        const t = this.players.get(tid);
-        if (!t) continue;
-        if (item === 'magnet') {
-          const amount = Math.min(t.coins, magnetSteal(h.dist));
-          if (amount > 0) {
-            this.emit({ k: 'steal', from: tid, to: p.id, amount });
+      case 'shield': p.shield = true; this.emit({ k: 'shield', id: p.id, on: true }); pause = 0.8; break;
+      case 'tornado': {
+        const from = v.trophyTile;
+        v.trophyTile = this.pickTrophyTile(from);
+        this.emit({ k: 'tornado', from, to: v.trophyTile });
+        this.emit({ k: 'trophyMoved', tile: v.trophyTile });
+        pause = 1.8;
+        break;
+      }
+      case 'trophyWarp': {
+        this.emit({ k: 'warp', id: p.id, from: p.tile, to: warpTo });
+        this.sync();
+        yield { ticks: sec(0.45) };
+        p.tile = warpTo;
+        this.anchorTo(p.id, warpTo, true);
+        pause = 0.9;
+        break;
+      }
+      case 'trap':
+        this.traps.set(tile!.id, p.id);
+        this.emit({ k: 'trapSet', tile: tile!.id, owner: p.id });
+        break;
+      case 'grenade': {
+        const to = { x: tile!.x, y: tile!.y + 0.1, z: tile!.z };
+        const from = { x: eye.x, y: eye.y - 0.15, z: eye.z };
+        const arc = throwArc(from, to);
+        this.emit({ k: 'throw', id: p.id, item, o: from, to, dur: arc.dur });
+        this.sync();
+        yield { ticks: sec(arc.dur) };
+        const hits: [BoardPlayer, number][] = [];
+        for (const t of this.players.values()) {
+          const tc = this.host.char(t.id);
+          if (!tc) continue;
+          const dh = Math.hypot(tc.px - to.x, tc.pz - to.z);
+          if (Math.abs(tc.py - to.y) > 3.5) continue;
+          const dmg = grenadeDamage(dh);
+          if (dmg > 0) hits.push([t, dmg]);
+        }
+        this.emit({ k: 'blast', item, at: to, radius: ITEM_RULES.grenade.radius, hits: hits.map(([t]) => t.id) });
+        for (const [t, dmg] of hits) hurt(t, dmg);
+        pause = 1.1;
+        break;
+      }
+      case 'meteor': {
+        const m = ITEM_RULES.meteor;
+        const tiles = [tile!.id, ...tileNeighbours(this.board, tile!.id)];
+        this.emit({ k: 'meteor', id: p.id, tiles, dur: m.fall });
+        this.sync();
+        yield { ticks: sec(m.fall) };
+        tiles.forEach((tid, i) => {
+          const n = this.nodes[tid];
+          const on = [...this.players.values()].filter((t) => t.tile === tid);
+          this.emit({ k: 'blast', item, at: { x: n.x, y: n.y + 0.1, z: n.z }, radius: 2.2, hits: on.map((t) => t.id) });
+          for (const t of on) hurt(t, i === 0 ? m.centerDamage : m.ringDamage);
+        });
+        pause = 1.3;
+        break;
+      }
+      case 'swapper': {
+        const t = target!;
+        if (t.shield) { this.emit({ k: 'blocked', id: t.id }); break; }
+        const ta = t.tile, tb = p.tile;
+        p.tile = ta; t.tile = tb;
+        this.emit({ k: 'swap', a: p.id, b: t.id, ta, tb });
+        this.sync();
+        yield { ticks: sec(0.5) };
+        this.anchorTo(p.id, p.tile, true);
+        this.anchorTo(t.id, t.tile, true);
+        pause = 1.0;
+        break;
+      }
+      case 'thief': {
+        const t = target!;
+        if (t.shield) { this.emit({ k: 'blocked', id: t.id }); break; }
+        const [stolen] = t.items.splice(Math.floor(Math.random() * t.items.length), 1);
+        p.items.push(stolen); // room guaranteed: the thief itself just left the inventory
+        this.emit({ k: 'itemSteal', from: t.id, to: p.id, item: stolen });
+        break;
+      }
+      case 'boomerang': {
+        const b = ITEM_RULES.boomerang;
+        const o = aim!.o, d = aim!.d;
+        const len = this.host.blockedDistance(o, d, range);
+        const hits: { id: number; t: number }[] = [];
+        for (const id of this.players.keys()) {
+          if (id === p.id) continue;
+          const tc = this.host.char(id);
+          if (!tc) continue;
+          const t = rayCapsule(o, d, { x: tc.px, y: tc.py, z: tc.pz }, CAPSULE_RADIUS + b.width);
+          if (t >= 0 && t <= len) hits.push({ id, t });
+        }
+        hits.sort((x, y) => x.t - y.t);
+        this.emit({ k: 'boomerang', id: p.id, o, d, len, hits: hits.map((h) => h.id) });
+        this.sync();
+        const steal = (first: boolean) => {
+          for (const h of hits) {
+            const t = this.players.get(h.id)!;
+            if (t.shield) { if (first) this.emit({ k: 'blocked', id: t.id }); continue; }
+            const amount = Math.min(t.coins, b.steal);
+            if (amount <= 0) continue;
+            this.emit({ k: 'steal', from: t.id, to: p.id, amount, item: 'boomerang' });
             this.addCoins(t, -amount);
             this.addCoins(p, amount);
           }
-        } else {
-          this.damage(t, item === 'shotgun' ? h.count * ITEM_RULES.shotgun.damagePerPellet : ITEM_RULES.rifle.damage);
-          if (t.hp <= 0) killed.push(t);
+          this.sync();
+        };
+        yield { ticks: sec(0.45) }; // out ...
+        steal(true);
+        yield { ticks: sec(0.55) }; // ... and back
+        steal(false);
+        pause = 0.8;
+        break;
+      }
+      case 'shotgun': case 'rifle': case 'magnet': {
+        const a = aim!;
+        const dirs = item === 'shotgun'
+          ? Array.from({ length: ITEM_RULES.shotgun.pellets }, () => coneDir(a.d, ITEM_RULES.shotgun.spreadRad, Math.random))
+          : [a.d];
+        const rays = dirs.map((d) => this.traceShot(p.id, a.o, d, range));
+        this.emit({ k: 'shot', id: p.id, item, o: a.o, rays });
+        // apply effects per target
+        const hitsBy = new Map<number, { count: number; dist: number; head: boolean }>();
+        for (const r of rays) if (r.hit >= 0) {
+          const h = hitsBy.get(r.hit) ?? { count: 0, dist: r.len, head: false };
+          h.count++; h.dist = Math.min(h.dist, r.len); h.head ||= !!r.hs;
+          hitsBy.set(r.hit, h);
         }
+        for (const [tid, h] of hitsBy) {
+          const t = this.players.get(tid);
+          if (!t) continue;
+          if (item === 'magnet') {
+            if (t.shield) { this.emit({ k: 'blocked', id: t.id }); continue; }
+            const amount = Math.min(t.coins, magnetSteal(h.dist));
+            if (amount > 0) {
+              this.emit({ k: 'steal', from: tid, to: p.id, amount });
+              this.addCoins(t, -amount);
+              this.addCoins(p, amount);
+            }
+          } else {
+            hurt(t, item === 'shotgun' ? h.count * ITEM_RULES.shotgun.damagePerPellet : h.head ? ITEM_RULES.rifle.headshot : ITEM_RULES.rifle.damage);
+          }
+        }
+        break;
       }
     }
     this.sync();
-    yield { ticks: sec(item === 'doubleDice' ? 0.6 : 1.2) };
+    yield { ticks: sec(pause) };
     for (const t of killed) yield* this.die(t, p.id);
+  }
+
+  /** A tile right before the trophy (one hop away), not the one we stand on; -1 if none. */
+  private trophyApproach(from: number): number {
+    const t = this.view.trophyTile;
+    const preds = this.nodes.filter((n) => usableNext(this.board, n.id, this.view.blocked).includes(t) && n.type !== 'graveyard' && n.id !== from && n.id !== t);
+    return preds.length ? preds[Math.floor(Math.random() * preds.length)].id : -1;
   }
 
   /** One ray: nearest other player in front of the first wall. */
@@ -713,7 +996,10 @@ export class Game {
       const t = rayCapsule(o, d, { x: c.px, y: c.py, z: c.pz });
       if (t >= 0 && t < best) { best = t; hit = id; }
     }
-    return { d, len: best, hit };
+    // head hit: the hit point is above the neck
+    const hc = hit >= 0 ? this.host.char(hit) : undefined;
+    const hs = !!hc && o.y + d.y * best - hc.py > ITEM_RULES.headY;
+    return hs ? { d, len: best, hit, hs } : { d, len: best, hit };
   }
 
   /** Death: coins lost go to the killer (if any), respawn on the graveyard with full HP. */
@@ -721,7 +1007,7 @@ export class Game {
     this.emit({ k: 'death', id: p.id });
     if (killer >= 0 && killer !== p.id) this.emit({ k: 'kill', id: p.id, by: killer });
     this.sync();
-    yield { ticks: sec(0.8) };
+    yield { ticks: sec(2) }; // death animation (collapse, ghost) before the graveyard
     const lost = Math.min(p.coins, RULES.deathCoinLoss);
     if (lost) {
       p.coins -= lost;

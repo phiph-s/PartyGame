@@ -14,13 +14,13 @@ export const CC = {
   /** half size of a tile (small gap between tiles) */
   half: 1.04,
   /** countdown of the first round, shrinks by `cdStep` per round down to `cdMin` */
-  cdStart: 4,
-  cdStep: 0.3,
-  cdMin: 1.3,
+  cdStart: 2.6,
+  cdStep: 0.25,
+  cdMin: 0.85,
   /** how long the wrong tiles stay gone */
-  dropTime: 1.5,
+  dropTime: 1.2,
   /** pause after the tiles came back (new colors visible, no color announced yet) */
-  pauseTime: 0.9,
+  pauseTime: 0.5,
 } as const;
 
 export const CC_COLORS = ['#ff5a5f', '#ffd36e', '#7be35a', '#5fb8ff', '#c98bff'] as const;

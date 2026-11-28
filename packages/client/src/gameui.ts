@@ -1,6 +1,7 @@
 import { RULES, TIMEOUTS, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { ITEMS, ITEM_RULES, type ItemId } from '@party/shared/items.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
+import { getMap } from '@party/shared/maps/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 
 /*
@@ -14,6 +15,16 @@ const el = (tag: string, cls = '', text = '') => {
   if (cls) e.className = cls;
   if (text) e.textContent = text;
   return e;
+};
+
+const USE_VERB: Partial<Record<ItemId, string>> = {
+  trap: 'Falle legen', grenade: 'Werfen', meteor: 'Meteore rufen', boomerang: 'Werfen', swapper: 'Tauschen', thief: 'Klauen',
+  medkit: 'Heilen', turbo: 'Anziehen', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
+};
+/** why an item did nothing (it stays in the inventory) */
+const FIZZLE: Partial<Record<ItemId, string>> = {
+  medkit: 'Du hast schon volles Leben', swapper: 'Kein Ziel (oder gleiches Feld) – Item behalten', thief: 'Nichts zu klauen – Item behalten',
+  trophyWarp: 'Du stehst schon vor der Trophäe', shield: 'Schild ist schon aktiv', tornado: 'Kein anderes Trophäenfeld',
 };
 
 export class GameUI {
@@ -116,7 +127,23 @@ export class GameUI {
         }
         case 'itemLost': this.toast(`${this.name(e.id)}: Inventar voll – ${ITEMS[e.item].name} verfällt`, this.color(e.id)); break;
         case 'itemUse': if (e.id !== this.myId) this.toast(`${this.name(e.id)} benutzt ${ITEMS[e.item].icon} ${ITEMS[e.item].name}`, this.color(e.id)); break;
-        case 'steal': this.bigText(`🧲 ${this.name(e.to)} klaut ${e.amount} 🪙`, this.color(e.to)); break;
+        case 'blast': break; // damage shows as hp toasts
+        case 'throw': case 'meteor': case 'boomerang': break; // visuals only
+        case 'warp': this.bigText(`🌀 ${this.name(e.id)} springt vor die Trophäe!`, this.color(e.id)); break;
+        case 'swap': this.bigText(`🔄 ${this.name(e.a)} ⇄ ${this.name(e.b)}`, this.color(e.a)); break;
+        case 'itemSteal':
+          this.bigText(`🧤 ${this.name(e.to)} klaut ${e.to === this.myId || e.from === this.myId ? `${ITEMS[e.item].icon} ${ITEMS[e.item].name}` : 'ein Item'} von ${this.name(e.from)}`, this.color(e.to));
+          break;
+        case 'tornado': this.bigText('🌪️ Ein Tornado weht die Trophäe weg!', '#d9e2ea'); break;
+        case 'shield':
+          if (e.on) this.toast(`🛡️ ${this.name(e.id)} ist geschützt`, this.color(e.id));
+          else this.toast(`${this.name(e.id)}: Schutzschild erlischt`, this.color(e.id));
+          break;
+        case 'blocked': this.toast(`🛡️ Schild von ${this.name(e.id)} hält!`, this.color(e.id)); break;
+        case 'fizzle':
+          if (e.id === this.myId) this.toast(`${ITEMS[e.item].icon} ${FIZZLE[e.item] ?? 'Hätte keine Wirkung'}`, '#ff8a8d');
+          break;
+        case 'steal': this.bigText(`${ITEMS[e.item ?? 'magnet'].icon} ${this.name(e.to)} klaut ${e.amount} 🪙`, this.color(e.to)); break;
         case 'trapSet': this.toast(`${this.name(e.owner)} legt eine Falle`, this.color(e.owner)); break;
         case 'trapHit': this.bigText(`🪤 ${this.name(e.id)} tappt in die Falle!`, this.color(e.owner)); break;
         case 'kill': this.bigText(`💀 ${this.name(e.by)} erledigt ${this.name(e.id)}`, this.color(e.by)); break;
@@ -125,7 +152,7 @@ export class GameUI {
         case 'trophy':
           this.bigText(e.id === this.myId ? '🏆 Trophäe gekauft!' : `🏆 ${this.name(e.id)} holt eine Trophäe!`, this.color(e.id), 'trophy', 3400);
           break;
-        case 'death': this.bigText(`💀 ${this.name(e.id)} → Friedhof`, this.color(e.id)); break;
+        case 'death': if (e.id !== this.myId) this.bigText(`💀 ${this.name(e.id)} → Friedhof`, this.color(e.id)); break;
         case 'trophyMoved': this.toast('Die Trophäe ist weitergezogen …', '#ffc531'); break;
         case 'turn':
           if (e.id === this.myId) this.bigText('Du bist dran!', this.color(e.id), 'banner');
@@ -133,8 +160,23 @@ export class GameUI {
           break;
         case 'round': this.bigText(`Runde ${e.round}`, '#ffffff'); break;
         case 'minigame': break; // shown on the results card
+        case 'mapFx': this.mapFx(e); break;
         case 'aborted': this.bigText(e.what === 'minigame' ? '⛔ Minigame abgebrochen' : '⛔ Zug abgebrochen', '#ff8a8d', 'banner', 1800); break;
       }
+    }
+  }
+
+  private mapFx(e: Extract<GameEvent, { k: 'mapFx' }>) {
+    const gate = e.gate === 'zugbruecke' ? 'Zugbrücke' : e.gate === 'steg' ? 'Wackelsteg' : 'Weg';
+    switch (e.fx) {
+      case 'gateClosed':
+        this.bigText(e.gate === 'steg' ? '💥 Der Wackelsteg ist eingestürzt!' : `⛓️ Die ${gate} ist hochgezogen!`, '#ffb070', 'banner', 2200);
+        break;
+      case 'gateOpen':
+        this.bigText(e.gate === 'steg' ? '🔨 Der Wackelsteg ist repariert' : `⛓️ Die ${gate} ist wieder unten`, '#9be27a', 'banner', 2000);
+        break;
+      case 'wind': this.bigText('🌬️ Windböe! Alle fliegen ein Feld weiter', '#bfe6ff', 'banner', 2200); break;
+      case 'cannon': if (e.id !== undefined) this.toast(`💣 ${this.name(e.id)} wird aus der Kanone geschossen!`, this.color(e.id)); break;
     }
   }
 
@@ -149,8 +191,10 @@ export class GameUI {
 
   /** Dice result, shown when the dice come to rest. */
   reveal(values: number[], id: number) {
-    const sum = values.reduce((a, b) => a + b, 0);
-    this.bigText(values.length > 1 ? `${values.join(' + ')} = ${sum}` : `${sum}`, this.color(id), 'dice');
+    const bonus = this.view && this.view.activeId === id ? this.view.bonusMoves ?? 0 : 0;
+    const sum = values.reduce((a, b) => a + b, 0) + bonus;
+    const parts = [...values.map(String), ...(bonus ? [`${bonus} 👟`] : [])];
+    this.bigText(parts.length > 1 ? `${parts.join(' + ')} = ${sum}` : `${sum}`, this.color(id), 'dice');
   }
 
   private bigText(text: string, color: string, kind = '', ms = 1400) {
@@ -186,7 +230,7 @@ export class GameUI {
         const name = el('div', 'name');
         name.append(el('span', 'pos', `${v.order.indexOf(p.id) + 1}`), this.name(p.id));
         c.append(name);
-        c.append(el('div', 'stats', `🏆 ${p.trophies}   🪙 ${p.coins}   ${p.items.map((i) => ITEMS[i].icon).join('')}`));
+        c.append(el('div', 'stats', `🏆 ${p.trophies}   🪙 ${p.coins}   ${p.shield ? '🛡️ ' : ''}${p.items.map((i) => ITEMS[i].icon).join('')}`));
         const hp = el('div', 'hp');
         const fill = el('div', 'fill');
         fill.style.width = `${(p.hp / RULES.maxHp) * 100}%`;
@@ -243,7 +287,7 @@ export class GameUI {
     // center panels: lobby / minigame placeholder / end
     let panelKey = v.phase;
     if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + this.roster.size;
-    if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}`;
+    if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}/${v.mapId}`;
     if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId + this.ceremonyResults;
     if (panelKey !== this.lastPanelKey) {
       this.lastPanelKey = panelKey;
@@ -258,7 +302,7 @@ export class GameUI {
     this.inventory.hidden = v.phase !== 'board';
     this.inventory.replaceChildren(...Array.from({ length: ITEM_RULES.maxItems }, (_, i) => {
       const it = items[i];
-      const slot = el('div', 'slot' + (it ? '' : ' empty') + (usable && it ? ' usable' : '') + (this.armed === i ? ' armed' : ''));
+      const slot = el('div', 'slot' + (it ? '' : ' empty') + (it && ITEMS[it].special ? ' special' : '') + (usable && it ? ' usable' : '') + (this.armed === i ? ' armed' : ''));
       slot.append(el('span', 'key', `${i + 1}`), el('span', 'icon', it ? ITEMS[it].icon : ''), el('span', 'label', it ? ITEMS[it].name : 'leer'));
       return slot;
     }));
@@ -268,6 +312,7 @@ export class GameUI {
     const d = this.decision;
     d.replaceChildren();
     d.hidden = !key;
+    d.classList.remove('special');
     this.decisionBar = null;
     if (!key) return;
     const opt = (k: string, label: string, kind = '') => {
@@ -283,11 +328,13 @@ export class GameUI {
       if (arg === 'true') opts.append(opt('1 – 4', 'Item benutzen'));
     } else if (step === 'aim') {
       const def = ITEMS[arg as ItemId];
-      const verb = def.aim === 'ray' ? 'Schießen' : def.aim === 'tile' ? 'Falle legen' : 'Benutzen';
-      d.append(el('div', 'icon', def.icon), el('div', 'title', def.name), el('div', 'sub', def.desc));
+      const verb = USE_VERB[def.id] ?? (def.aim === 'ray' ? 'Schießen' : 'Benutzen');
+      if (def.special) d.classList.add('special');
+      d.append(el('div', 'icon', def.icon), el('div', 'title', def.special ? `★ ${def.name}` : def.name), el('div', 'sub', def.desc));
       if (def.aim !== 'none') d.append(el('div', 'aiminfo', this.aimInfo));
       opts.append(opt('Klick / E', verb, 'primary'));
       if (def.aim === 'ray') opts.append(opt('Rechtsklick halten', arg === 'rifle' ? 'Zielfernrohr' : 'Zielen'));
+      if (def.aim === 'tile') d.append(el('div', 'sub', 'Schau auf ein Feld'));
       opts.append(opt('Q', 'Weglegen'));
     } else if (step === 'choosePath') {
       d.append(el('div', 'icon', '🔀'), el('div', 'title', 'Abzweigung'), el('div', 'sub', 'Schau auf einen Pfeil'));
@@ -399,10 +446,13 @@ export class GameUI {
       }
       p.append(list);
       p.append(el('p', '', `Runden: ${v.rounds}`));
+      const map = getMap(v.mapId);
+      p.append(el('p', 'mapopt', `🗺️ Karte: ${map.name} · ${map.size} · ${map.players} Spieler`));
+      p.append(el('p', 'mapdesc', map.description));
       const mg = v.mgPick ? getMinigame(v.mgPick)?.info : null;
       p.append(el('p', 'testopt', `Minigame: ${mg ? `${mg.icon} ${mg.name}` : 'Zufall'}${v.mgOnly ? ' · nur Minigames' : ''}`));
       p.append(el('p', 'hint', isHost
-        ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl\nTest: M Minigame wählen · N nur Minigames'
+        ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl · B: Karte\nTest: M Minigame wählen · N nur Minigames'
         : 'Warte auf den Host …'));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));

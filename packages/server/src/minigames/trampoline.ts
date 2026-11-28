@@ -21,6 +21,9 @@ export function createTrampoline(): MinigameServer {
   const finished: { id: number; t: number }[] = [];
   const flying = new Map<number, Fly>();
   const lastBump = new Map<number, number>();
+  /** bumpers ignore a player until this time (spawn / respawn grace) */
+  const graceUntil = new Map<number, number>();
+  const GRACE = 2.5;
   let glowIdx: number[] = [];
   let dirty = true;
 
@@ -74,7 +77,7 @@ export function createTrampoline(): MinigameServer {
 
     start(ctx) {
       glowIdx = trampIndices(ctx.arena).glow;
-      for (const id of ctx.players) { level.set(id, 0); best.set(id, 0); ctx.setScore(id, 0); }
+      for (const id of ctx.players) { level.set(id, 0); best.set(id, 0); ctx.setScore(id, 0); graceUntil.set(id, GRACE); }
       status(ctx);
       publish(ctx);
     },
@@ -93,7 +96,7 @@ export function createTrampoline(): MinigameServer {
         const feet = c.py - FEET - OY;
         if (feet > (best.get(id) ?? 0)) best.set(id, feet);
         // --- bumpers ---
-        if (t - (lastBump.get(id) ?? -9) > TRAMP.bumpCooldown) {
+        if (t - (lastBump.get(id) ?? -9) > TRAMP.bumpCooldown && t >= (graceUntil.get(id) ?? 0)) {
           for (const b of BUMPERS) {
             if (feet > b.top + TRAMP.bumperH || feet + FEET * 2 < b.top) continue;
             const q = bumperPos(b, t);
@@ -114,6 +117,7 @@ export function createTrampoline(): MinigameServer {
         const lv = level.get(id) ?? 0;
         if (lv > 0 && feet < STATIONS[lv].top - TRAMP.fallBelow && !flying.has(id)) {
           ctx.teleport(id, spot(lv));
+          graceUntil.set(id, t + GRACE);
           ctx.emit({ k: 'respawn', id, n: lv });
         }
       }
@@ -165,6 +169,7 @@ export function createTrampoline(): MinigameServer {
 
     fell(ctx, id) {
       flying.delete(id);
+      graceUntil.set(id, ctx.time + GRACE);
       const k = isDone(id) ? LEVELS : level.get(id) ?? 0;
       ctx.emit({ k: 'respawn', id, n: k });
       if (k === 0) {

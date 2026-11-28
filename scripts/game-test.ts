@@ -8,7 +8,7 @@ import { ITEMS } from '@party/shared/items.ts';
 const pos = new Map<number, { x: number; y: number; z: number }>();
 
 const ROOM = 'bots-' + Date.now().toString(36);
-const URL = 'ws://localhost:3001/ws';
+const URL = `ws://localhost:${process.env.PARTY_SERVER_PORT || 3001}/ws`;
 let host = -1;
 const counts: Record<string, number> = {};
 const done = new Promise<GameView>((resolve, reject) => {

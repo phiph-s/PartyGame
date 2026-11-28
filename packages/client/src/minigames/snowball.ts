@@ -41,6 +41,8 @@ export function createSnowballView(): MinigameView {
   /** my predicted balls waiting for their server id (oldest first) */
   const pending: Ball[] = [];
   let serverAmmo: Record<string, number> = {};
+  /** visible snowballs per pile (index = pile) */
+  const heaps: Mesh[][] = [];
   let localAmmo = SNOW.maxAmmo;
   let localUntil = -9;
   let lastFire = -9;
@@ -103,6 +105,7 @@ export function createSnowballView(): MinigameView {
     ctx.audio.play('land', { at: p, gain: 0.8, pitch: 1.4 });
     if (by === ctx.myId && !noPoint) {
       ctx.audio.play('hitMarker', { gain: 0.9 });
+      ctx.hitmarker();
       ctx.audio.play('coin', { gain: 0.45, pitch: 1.2 });
     }
   };
@@ -143,6 +146,7 @@ export function createSnowballView(): MinigameView {
       // heaps of ready snowballs on every pile
       for (const p of snowPiles(ctx.arena)) {
         const heap: [number, number, number][] = [[0, 0, 0], [0.34, 0, 0.1], [-0.3, 0, 0.18], [0.05, 0, -0.33], [0.12, 0.26, 0.05], [-0.14, 0.24, -0.1]];
+        const balls: Mesh[] = [];
         for (const [dx, dy, dz] of heap) {
           const m = master.clone('snowHeap')!;
           m.setEnabled(true);
@@ -150,7 +154,9 @@ export function createSnowballView(): MinigameView {
           m.position.set(p.x + dx, SNOW.floorTop + 0.62 + dy, p.z + dz);
           m.freezeWorldMatrix();
           statics.push(m);
+          balls.push(m);
         }
+        heaps.push(balls);
       }
       // frosty screen splat when you get hit
       if (typeof document !== 'undefined') {
@@ -165,7 +171,10 @@ export function createSnowballView(): MinigameView {
     },
 
     state(_ctx, st) {
-      serverAmmo = (st as { a: Record<string, number> }).a ?? {};
+      const s = st as { a: Record<string, number>; p?: number[] };
+      serverAmmo = s.a ?? {};
+      // pile heaps show how much snow is left (one visible ball per unit)
+      s.p?.forEach((left, i) => heaps[i]?.forEach((m, k) => m.setEnabled(k < left)));
     },
 
     event(ctx, e) {

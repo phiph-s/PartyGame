@@ -1,5 +1,6 @@
 import type { Mesh, Scene, ShadowGenerator, Vector3 } from '@babylonjs/core';
 import type { Vec3 } from '@party/shared/items.ts';
+import type { CharState } from '@party/shared/movement.ts';
 import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
 import type { Audio } from '../audio.ts';
 import type { Figure } from '../figure.ts';
@@ -28,6 +29,33 @@ export interface MgViewContext {
   color(id: number): string;
   audio: Audio;
   effects: Effects;
+  /** show the hit X around the crosshair (your own hit), red for head/critical hits */
+  hitmarker(head?: boolean): void;
+  /**
+   * Cooldown ring around the crosshair: call every frame from update() with the remaining
+   * fraction (1 = just used, 0 = ready). Not called in a frame = no ring.
+   */
+  cooldown(remaining: number): void;
+}
+
+/** A camera a minigame wants instead of first person (top-down, chase cam, ...). */
+export interface CameraPose {
+  pos: Vec3;
+  target: Vec3;
+  /** horizontal FOV in radians (default: the normal first-person FOV) */
+  fov?: number;
+  /** keep the crosshair visible (default false) */
+  crosshair?: boolean;
+}
+
+/** What the camera hook gets about yourself (predicted, this frame). */
+export interface CameraInput {
+  /** your capsule center */
+  pos: Vec3;
+  state: CharState;
+  /** mouse look */
+  yaw: number; pitch: number;
+  dt: number;
 }
 
 /** Optional client-side behaviour of a minigame. All hooks are optional. */
@@ -45,6 +73,12 @@ export interface MinigameView {
    * The server gets the same press through the input stream (BTN_FIRE / BTN_ALT / BTN_JUMP).
    */
   action?(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump'): void;
+  /**
+   * Camera override, every frame. Return a pose to film from there (your own figure and vehicle
+   * are then drawn, the hands are hidden), `null` for plain first person, `undefined` for the
+   * default: first person on foot, a chase cam behind karts/cycles, top-down above tanks.
+   */
+  camera?(ctx: MgViewContext, me: CameraInput): CameraPose | null | undefined;
   /** extra HUD line (e.g. "Du hast die Bombe!"), '' for none */
   hud?(ctx: MgViewContext): string;
   /** remove everything created in mount */

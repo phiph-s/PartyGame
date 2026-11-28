@@ -1,8 +1,8 @@
 import {
-  Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode, VertexBuffer, type Scene, type ShadowGenerator,
+  Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode, VertexBuffer, VertexData, type Scene, type ShadowGenerator,
 } from '@babylonjs/core';
 import { shortestPath, STALL, stallPose, TILE_RADIUS, tileOutward, type BoardDef, type BoardNode, type TileType } from '@party/shared/board.ts';
-import { terrainHeight } from '@party/shared/terrain.ts';
+import { levelSurface, type Level } from '@party/shared/level.ts';
 import { damp, Spring } from '@party/shared/spring.ts';
 import { createDieMesh } from './dice.ts';
 
@@ -17,7 +17,43 @@ export const TILE_COLORS: Record<TileType, Color3> = {
   item: hex('#2fd4c4'),
   shop: hex('#e05cff'),
   special: hex('#ff4fd8'),
+  cannon: hex('#3b3f4a'),
 };
+
+/** star colors of the special tiles (by special item id) */
+const SPECIAL_COLORS: Record<string, string> = {
+  trophyWarp: '#ffd34d', swapper: '#5ad1ff', thief: '#b36bff', meteor: '#ff6a3a', tripleDice: '#7dff8a', shield: '#8fd0ff',
+};
+
+/** Five-pointed star, extruded (local XY plane, depth along Z). */
+function createStar(scene: Scene, outer: number, inner: number, depth: number): Mesh {
+  const pos: number[] = [], idx: number[] = [];
+  const ring = (z: number) => {
+    const base = pos.length / 3;
+    pos.push(0, 0, z);
+    for (let i = 0; i < 10; i++) {
+      const a = Math.PI / 2 + (i / 10) * Math.PI * 2, r = i % 2 ? inner : outer;
+      pos.push(Math.cos(a) * r, Math.sin(a) * r, z);
+    }
+    return base;
+  };
+  const f = ring(-depth / 2), b = ring(depth / 2);
+  for (let i = 0; i < 10; i++) {
+    const i1 = 1 + i, i2 = 1 + ((i + 1) % 10);
+    idx.push(f, f + i2, f + i1); // front (-z)
+    idx.push(b, b + i1, b + i2); // back
+    idx.push(f + i1, f + i2, b + i2, f + i1, b + i2, b + i1); // side
+  }
+  const m = new Mesh('star', scene);
+  const vd = new VertexData();
+  vd.positions = pos; vd.indices = idx;
+  const nrm: number[] = [];
+  VertexData.ComputeNormals(pos, idx, nrm);
+  vd.normals = nrm;
+  vd.applyToMesh(m);
+  m.convertToFlatShadedMesh();
+  return m;
+}
 const STONE = hex('#b8b2a6');
 const STONE_DARK = hex('#8e877b');
 
@@ -112,6 +148,27 @@ function decorateTile(scene: Scene, n: BoardNode, parts: Mesh[]) {
       k.box(0.2, 0.12, 0.08, GOLD, gx, top + sz + 0.06, gz, 0, ry - 0.6, -0.5);
       break;
     }
+    case 'special': {
+      // glowing pedestal at the rim; the rotating star above it is animated by BoardView
+      const [px, pz] = rot(n.x, n.z, yawOut, 0, TILE_RADIUS * 0.58);
+      const c = hex(SPECIAL_COLORS[n.special ?? ''] ?? '#ff4fd8');
+      k.cyl(0.5, 0.42, 0.56, 6, WHITE, px, top + 0.25, pz, 0, Math.PI / 6);
+      k.cyl(0.08, 0.5, 0.5, 6, c, px, top + 0.54, pz, 0, Math.PI / 6);
+      k.cyl(0.04, 1.2, 1.2, 6, c, n.x, top + 0.02, n.z, 0, Math.PI / 6);
+      k.cyl(0.05, 0.8, 0.8, 6, TILE_COLORS.special, n.x, top + 0.03, n.z, 0, Math.PI / 6);
+      break;
+    }
+    case 'cannon': {
+      // target rings + a powder keg
+      k.cyl(0.04, 1.15, 1.15, 12, hex('#ff8a2a'), n.x, top + 0.02, n.z);
+      k.cyl(0.05, 0.82, 0.82, 12, DARK, n.x, top + 0.03, n.z);
+      k.cyl(0.06, 0.42, 0.42, 12, hex('#ff8a2a'), n.x, top + 0.04, n.z);
+      const [gx, gz] = rot(n.x, n.z, yawOut, 0.62, -TILE_RADIUS * 0.45);
+      k.cyl(0.5, 0.36, 0.42, 8, hex('#8c5a32'), gx, top + 0.25, gz);
+      k.cyl(0.06, 0.44, 0.44, 8, DARK, gx, top + 0.38, gz);
+      k.cyl(0.06, 0.44, 0.44, 8, DARK, gx, top + 0.12, gz);
+      break;
+    }
     case 'shop': {
       // market stall beside the tile, facing it (collider for the counter lives in shared/level.ts)
       const st = stallPose(n);
@@ -149,8 +206,9 @@ function decorateTile(scene: Scene, n: BoardNode, parts: Mesh[]) {
 }
 
 /** Static board geometry, merged into one mesh. */
-function buildBoardMesh(scene: Scene, board: BoardDef): Mesh {
+function buildBoardMesh(scene: Scene, board: BoardDef, level: Level): Mesh {
   const parts: Mesh[] = [];
+  const gated = (a: number, b: number) => !!board.gates?.some((g) => g.from === a && g.to === b);
   for (const n of board.nodes) {
     const h = n.y - n.baseY;
     const col = MeshBuilder.CreateCylinder('col', { height: h, diameter: TILE_RADIUS * 2, tessellation: 6 }, scene);
@@ -163,12 +221,16 @@ function buildBoardMesh(scene: Scene, board: BoardDef): Mesh {
     // stepping stones towards each successor
     for (const id of n.next) {
       const o = board.nodes[id];
+      if (gated(n.id, id) || n.type === 'graveyard') continue; // drawbridge / walkway: no stones in the air
       const steps = Math.max(1, Math.floor(Math.hypot(o.x - n.x, o.z - n.z) / 1.6) - 1);
       for (let i = 1; i <= steps; i++) {
         const t = i / (steps + 1);
         const x = n.x + (o.x - n.x) * t, z = n.z + (o.z - n.z) * t;
+        const ly = n.y + (o.y - n.y) * t;
+        const y = levelSurface(level, x, z, ly + 1.2);
+        if (y < ly - 2.5) continue; // nothing to rest on (gap, water far below)
         const s = MeshBuilder.CreateCylinder('step', { height: 0.12, diameter: 0.5, tessellation: 5 }, scene);
-        parts.push(place(paintFlat(s, STONE, 0.1), x, terrainHeight(x, z) + 0.04, z, i));
+        parts.push(place(paintFlat(s, STONE, 0.1), x, y + 0.04, z, i));
       }
     }
 
@@ -177,7 +239,8 @@ function buildBoardMesh(scene: Scene, board: BoardDef): Mesh {
       for (let i = 0; i < 3; i++) {
         const a = Math.PI * 0.75 + i * 0.75;
         const stone = MeshBuilder.CreateBox('grave', { width: 0.45, height: 0.6 + (i % 2) * 0.15, depth: 0.14 }, scene);
-        parts.push(place(paintFlat(stone, hex('#9aa0ad'), 0.1), n.x + Math.cos(a) * 1.7, terrainHeight(n.x + Math.cos(a) * 1.7, n.z + Math.sin(a) * 1.7) + 0.25, n.z + Math.sin(a) * 1.7, -a + Math.PI / 2));
+        const gx = n.x + Math.cos(a) * 1.7, gz = n.z + Math.sin(a) * 1.7;
+        parts.push(place(paintFlat(stone, hex('#9aa0ad'), 0.1), gx, levelSurface(level, gx, gz, n.y + 1) + 0.25, gz, -a + Math.PI / 2));
       }
     }
   }
@@ -278,14 +341,17 @@ export class BoardView {
   private pathKey = '';
   private pathLen = 0;
 
-  constructor(scene: Scene, board: BoardDef, shadow: ShadowGenerator, staticMat: StandardMaterial) {
-    this.board = board;
-    const mesh = buildBoardMesh(scene, board);
-    mesh.material = staticMat;
-    mesh.receiveShadows = true;
-    mesh.isPickable = false;
-    mesh.freezeWorldMatrix();
-    shadow.addShadowCaster(mesh, false);
+  private mesh: Mesh | null = null;
+  private shadow: ShadowGenerator;
+  private blocked: readonly string[] = [];
+  /** rotating stars above the special tiles */
+  private stars: Mesh[] = [];
+  private starMats: StandardMaterial[] = [];
+  private starY: number[] = [];
+
+  constructor(scene: Scene, level: Level, shadow: ShadowGenerator, staticMat: StandardMaterial) {
+    this.board = level.board;
+    this.shadow = shadow;
 
     this.trophy = makeTrophy(scene);
     this.trophy.setEnabled(false);
@@ -311,7 +377,53 @@ export class BoardView {
     this.pathMat.emissiveColor = hex('#c48a00');
     this.pathMat.specularColor = Color3.Black();
     this.pathMat.alpha = 0.92;
+    this.setLevel(level, staticMat);
+  }
 
+  /** (Re)build the static board for a level; the old board's meshes are disposed. */
+  setLevel(level: Level, staticMat: StandardMaterial) {
+    const scene = this.trophy.getScene();
+    if (this.mesh) { this.shadow.removeShadowCaster(this.mesh); this.mesh.dispose(); }
+    for (const s of this.stars) { this.shadow.removeShadowCaster(s); s.dispose(); }
+    for (const m of this.starMats) m.dispose();
+    this.stars = []; this.starMats = []; this.starY = [];
+    this.board = level.board;
+    const mesh = buildBoardMesh(scene, level.board, level);
+    mesh.material = staticMat;
+    mesh.receiveShadows = true;
+    mesh.isPickable = false;
+    mesh.freezeWorldMatrix();
+    this.shadow.addShadowCaster(mesh, false);
+    this.mesh = mesh;
+    for (const n of level.board.nodes) {
+      if (n.type !== 'special') continue;
+      const o = tileOutward(n);
+      const [px, pz] = rot(n.x, n.z, Math.atan2(o.x, o.z), 0, TILE_RADIUS * 0.58);
+      const mat = new StandardMaterial('starMat', scene);
+      const c = hex(SPECIAL_COLORS[n.special ?? ''] ?? '#ff4fd8');
+      mat.diffuseColor = c;
+      mat.emissiveColor = c.scale(0.75);
+      mat.specularColor = Color3.Black();
+      const star = createStar(scene, 0.32, 0.14, 0.12);
+      star.material = mat;
+      star.position.set(px, n.y + 1.05, pz);
+      star.isPickable = false;
+      this.shadow.addShadowCaster(star, false);
+      this.stars.push(star);
+      this.starY.push(star.position.y);
+      this.starMats.push(mat);
+    }
+    this.trophyTile = -1;
+    this.trophy.setEnabled(false);
+    this.blocked = [];
+    this.pathKey = '';
+    for (const a of this.pathArrows) a.setEnabled(false);
+  }
+
+  /** map gates closed right now: the trophy route avoids them */
+  setBlocked(blocked: readonly string[]) {
+    this.blocked = blocked;
+    this.pathKey = '';
   }
 
   node(id: number): BoardNode { return this.board.nodes[id]; }
@@ -321,7 +433,7 @@ export class BoardView {
     const key = `${from}>${to}`;
     if (key === this.pathKey) return this.pathLen;
     this.pathKey = key;
-    const path = from >= 0 && to >= 0 && from !== to ? shortestPath(this.board, from, to) : [];
+    const path = from >= 0 && to >= 0 && from !== to ? shortestPath(this.board, from, to, this.blocked) : [];
     this.pathLen = Math.max(0, path.length - 1);
     // one arrow on each tile of the route (except the goal), at the edge towards the next tile
     const need = Math.max(0, path.length - 1);
@@ -376,6 +488,10 @@ export class BoardView {
     selected: number; // index or -1
   }) {
     this.t += dt;
+    this.stars.forEach((st, i) => {
+      st.rotation.y = this.t * 1.8 + i;
+      st.position.y = this.starY[i] + Math.sin(this.t * 2.2 + i) * 0.08;
+    });
     // a pulse runs along the route towards the trophy
     for (let i = 0; i < this.pathArrows.length; i++) {
       const a = this.pathArrows[i];

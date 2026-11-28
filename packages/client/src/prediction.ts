@@ -27,12 +27,12 @@ export class LocalPlayer {
   initialized = false;
   lastCorrection = 0;
 
-  constructor(world: RAPIER.World, id: number) {
+  constructor(world: RAPIER.World, id: number, spawn?: (id: number) => CharState) {
     this.id = id;
     this.state = newCharState(0, 5, 0);
     this.prev = newCharState(0, 5, 0);
     this.body = createCharacterBody(world, this.state);
-    const fallback = respawnInto(id);
+    const fallback = respawnInto(id, spawn);
     // In a minigame arena the server decides what falling means (eliminated/respawn): don't guess.
     this.respawn = (s) => { if (s.ky <= MOVE.killY + 0.01) fallback(s); };
   }

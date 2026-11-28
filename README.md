@@ -30,7 +30,7 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 | Cancel (decline purchase, put item away) | Right click / Q | B |
 | Arm item 1–4 (before rolling) | 1 / 2 / 3 / 4 | D-pad left / up / right / down |
 | Item shop: browse | A / D, arrows | D-pad left / right |
-| Lobby: start · rounds | Enter · R | Start · Y |
+| Lobby: start · rounds · map | Enter · R · B | Start · Y · – |
 
 ## Board game (milestone 1)
 
@@ -45,18 +45,38 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 
 ## Items (milestone 2)
 
-- Definitions/balancing: `packages/shared/src/items.ts` (`ITEMS`, `ITEM_RULES`). Max 3 carried, one per turn, before rolling.
+- Definitions/balancing: `packages/shared/src/items.ts` (`ITEMS`, `ITEM_RULES`). Max 4 carried, one per turn, before rolling.
 - Obtained from item tiles (turquoise, random) or shop tiles (pink, 3 offers for coins).
 - Shotgun (6 pellets × 5 = full HP at close range), rifle (whole map, 15 damage), coin magnet (sniper,
   steals fewer coins the farther away), double dice (two physical dice), trap (aim at a tile).
+- Granate (arc throw at a tile, 16→6 damage within 4.5 m, the arc is previewed), Turbo-Schuhe (+3 moves), Medikit (+15 HP),
+  Tornado (trophy moves to another tile), Bumerang (pierces everyone on the line up to 26 m, steals 2 🪙 each way).
+- Special items (`special: true`) exist only on their one `special` board tile (`BoardNode.special` = item id), never
+  in shops or drops: Trophäen-Portal `trophyWarp`, Platztausch `swapper`, Langfinger `thief`, Meteorschauer `meteor`
+  (15 on the tile / 10 on its neighbours), Dreifachwürfel `tripleDice`, Schutzschild `shield` (until your next turn:
+  immune to damage, steals, swaps, traps). Items that would do nothing (no target, full HP, ...) are kept (`fizzle` event).
+- Client visuals for the newer items: `packages/client/src/world/itemfx.ts`.
 - Aiming is client-side for feedback only; the server recomputes every hit (ray vs. capsule + Rapier
   ray against the static world). Kills send the victim to the graveyard; their lost coins go to the killer.
+
+## Maps
+
+- Registry: `packages/shared/src/maps/` (`MAPS`, one file per map). A `MapDef` has id/name/description/size/players,
+  a deterministic `build()` → `Level` (optional terrain, boxes/cylinders/trees/rocks, visual `deco`, board graph),
+  `env` (sky, fog, sun, hemi light, water, post FX) and an optional server hook `onRound()` (gates, wind gusts).
+- Maps: **Testinsel** (`insel`), **Burg** (drawbridge = gate `zugbruecke` closed every other two rounds, cannon tile),
+  **Wolkeninseln** (`wolken`: Wackelsteg collapses for a round, wind gusts push everyone a tile), **Mini-Atoll** (`atoll`: Flutsteg floods every third round).
+- Gates (`BoardDef.gates`, `GameView.blocked`) switch board edges and the colliders tagged with the same gate id off.
+- The host picks the map in the lobby with **B**. The server swaps the room's static colliders (`LevelColliders`) and
+  moves everyone to the new spawns; the client rebuilds level meshes, board view and prediction colliders.
+- Client visuals per map: `packages/client/src/world/maps/` (generic deco: torches, banners, flags, cannon, windmill,
+  waterfall, drifting rocks; plus map-specific animations).
 
 ## Tests & dev tools
 
 - `npm run test:sim` – movement sim; `npm run test:dice` – the physical dice always show the server's value
 - `node scripts/minigame-test.ts <id> [bots]` – bots play 3 rounds of one minigame (see MINIGAMES.md); `node scripts/flatbox-check.ts` – movement stutter check
-- `node scripts/items-test.ts` – every item against a fake host; `node scripts/game-test.ts <rounds> [loop]` – bots vs. running server
+- `node scripts/items-test.ts` – every item against a fake host; `node scripts/game-test.ts <rounds> [loop]` – bots vs. running server (`PARTY_SERVER_PORT` picks the port)
 - Second server for experiments: `PARTY_SERVER_PORT=3002 PARTY_START_ITEMS=shotgun,magnet,trap node packages/server/src/main.ts`,
   then open the client with `?ws=3002`.
 

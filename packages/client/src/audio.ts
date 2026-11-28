@@ -8,7 +8,9 @@ export type Sfx =
   | 'diceHit' | 'diceThrow' | 'reveal' | 'hop' | 'land' | 'coin' | 'coinLoss'
   | 'damage' | 'heal' | 'trophy' | 'death' | 'turn' | 'turnOther' | 'round' | 'click' | 'select'
   | 'stepGrass' | 'stepStone' | 'stepWood' | 'stepSand' | 'stepWater'
-  | 'shotgun' | 'rifle' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker';
+  | 'shotgun' | 'rifle' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker'
+  | 'grenadeThrow' | 'explosion' | 'meteorFall' | 'boomerang' | 'swap' | 'warp' | 'tornado' | 'shieldUp' | 'shieldDown' | 'shieldHit'
+  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice';
 
 export class Audio {
   private ctx: AudioContext | null = null;
@@ -205,6 +207,71 @@ export class Audio {
         break;
       case 'hitMarker':
         tone('triangle', 1800, 1700, 0, 0.05, 0.25);
+        break;
+      case 'grenadeThrow': // whoosh + pin click
+        tone('square', 2200, 1800, 0, 0.03, 0.08);
+        noise(0.03, 0.3, 0.35, 1200, 0.7);
+        break;
+      case 'explosion': // deep boom with a crackly tail
+        tone('sine', 90, 28, 0, 0.7, 0.9);
+        noise(0, 0.9, 1.0, 600, 0.5, 'lowpass');
+        noise(0, 0.25, 0.6, 2500, 0.6);
+        noise(0.15, 0.6, 0.25, 4000, 0.5, 'highpass');
+        break;
+      case 'meteorFall': // descending howl
+        tone('sawtooth', 1600, 120, 0, 1.25, 0.12);
+        noise(0, 1.25, 0.3, 900, 0.6);
+        break;
+      case 'boomerang': // wobbling whoosh out and back
+        for (let i = 0; i < 6; i++) noise(i * 0.16, 0.14, 0.35, 700 + (i % 2) * 500, 1.2);
+        tone('triangle', 300, 600, 0, 0.45, 0.12);
+        tone('triangle', 600, 300, 0.5, 0.45, 0.12);
+        break;
+      case 'swap':
+        tone('sine', 300, 1200, 0, 0.35, 0.3);
+        tone('sine', 1200, 300, 0, 0.35, 0.3);
+        tone('triangle', 880, 1760, 0.4, 0.2, 0.25);
+        break;
+      case 'warp':
+        tone('sine', 200, 1600, 0, 0.45, 0.35);
+        noise(0, 0.45, 0.25, 3000, 2);
+        tone('triangle', 1568, 1568, 0.45, 0.25, 0.25);
+        break;
+      case 'tornado': // roaring wind
+        noise(0, 1.6, 0.6, 400, 0.4);
+        noise(0.1, 1.4, 0.35, 1400, 1.5);
+        tone('sine', 120, 220, 0, 1.6, 0.15);
+        break;
+      case 'shieldUp':
+        [392, 587, 784, 1175].forEach((f, i) => tone('sine', f, f * 1.01, i * 0.05, 0.4, 0.2));
+        noise(0, 0.3, 0.15, 5000, 2);
+        break;
+      case 'shieldDown':
+        [784, 587, 392].forEach((f, i) => tone('sine', f, f, i * 0.06, 0.2, 0.15));
+        break;
+      case 'shieldHit': // glassy ping
+        tone('sine', 2093, 2000, 0, 0.35, 0.3);
+        tone('sine', 3136, 3000, 0, 0.25, 0.15);
+        noise(0, 0.08, 0.3, 6000, 3);
+        break;
+      case 'itemSteal':
+        tone('triangle', 1200, 400, 0, 0.18, 0.25);
+        tone('square', 1568, 1568, 0.2, 0.1, 0.1);
+        break;
+      case 'turbo': // revving up
+        tone('sawtooth', 120, 600, 0, 0.45, 0.18);
+        noise(0.2, 0.3, 0.3, 2000, 0.8, 'highpass');
+        break;
+      case 'specialGet': // fanfare-ish
+        [523, 784, 1047, 1568].forEach((f, i) => tone('triangle', f, f, i * 0.08, i === 3 ? 0.5 : 0.15, 0.3));
+        [659, 988].forEach((f, i) => tone('sine', f, f, 0.32 + i * 0.05, 0.4, 0.15));
+        break;
+      case 'fizzle':
+        tone('square', 300, 150, 0, 0.18, 0.12);
+        break;
+      case 'tripleDice':
+        [0, 0.07, 0.14].forEach((st) => noise(st, 0.05, 0.6, 2600 + Math.random() * 800, 3));
+        tone('triangle', 660, 990, 0.15, 0.2, 0.25);
         break;
       case 'click':
         tone('square', 1400, 1100, 0, 0.03, 0.08);

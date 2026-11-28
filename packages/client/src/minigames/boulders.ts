@@ -30,6 +30,9 @@ export function createBouldersView(): MinigameView {
   let boom: Boom | null = null;
   let st: BState | null = null;
   let flash = 0, t = 0, nextRumble = 0, puffNext = 0;
+  /** throttles so a salvo of 12 boulders doesn't play 12 sounds in the same frame */
+  let sndWarn = 0, sndFire = 0, sndPass = 0;
+  const RED = Color3.FromHexString('#ff4d3a'), AMBER = Color3.FromHexString('#ffb020'), PINK = Color3.FromHexString('#ff5ad1');
   const pose: BoulderPose = { x: 0, y: 0, z: 0, along: 0, lat: 0, live: false };
 
   const mk = (scene: Scene, hex: string, emissive: number, unlit = false) => {
@@ -76,8 +79,8 @@ export function createBouldersView(): MinigameView {
     s.passed = false;
     const d = sideDir(b.s);
     s.axis.set(d.z, 0, -d.x);
-    const rockMesh = b.r > 1 ? s.big : s.small;
-    (b.r > 1 ? s.small : s.big).setEnabled(false);
+    const rockMesh = b.r > 0.6 ? s.big : s.small;
+    (b.r > 0.6 ? s.small : s.big).setEnabled(false);
     rockMesh.scaling.setAll(b.r);
     rockMesh.setEnabled(false);
     boulderAt(b, ctx.playTime(), pose);
@@ -89,7 +92,7 @@ export function createBouldersView(): MinigameView {
     const lx = -d.z, lz = d.x;
     s.lane.position.set(ARENA_ORIGIN.x + lx * b.o, BOULDERS.floorY + 0.03, ARENA_ORIGIN.z + lz * b.o);
     s.core.scaling.set(along ? 1 : 0.18 / w, 1, along ? 0.18 / w : 1);
-    s.laneMat.emissiveColor.copyFrom(b.r > 1 ? Color3.FromHexString('#ff4d3a') : Color3.FromHexString('#ffb020'));
+    s.laneMat.emissiveColor.copyFrom(b.h ? PINK : b.r > 0.6 ? RED : AMBER);
     s.laneMat.alpha = 0;
     s.lane.setEnabled(true);
     // pick a cannon on that side: the closest one that is free
@@ -103,7 +106,7 @@ export function createBouldersView(): MinigameView {
     }
     s.cannon = best;
     if (best >= 0) { cannons[best].target = b.o; cannons[best].busy = b.t + 0.4; }
-    if (!s.fired) ctx.audio.play('select', { gain: 0.45, pitch: b.r > 1 ? 0.7 : 1.2 });
+    if (!s.fired && t >= sndWarn) { sndWarn = t + 0.12; ctx.audio.play('select', { gain: 0.45, pitch: b.r > 1 ? 0.7 : 1.2 }); }
   };
 
   const smoke = (x: number, y: number, z: number, dx: number, dz: number, n: number) => {
@@ -128,7 +131,8 @@ export function createBouldersView(): MinigameView {
       const stone = mk(scene, '#9a93ad', 0.12), stone2 = mk(scene, '#e58b4c', 0.18);
       stone.specularColor = new Color3(0.15, 0.15, 0.18);
       // ---- boulders + lanes ----
-      for (let i = 0; i < 28; i++) {
+      // pool: late waves have 10+ boulders in the air at once, plus the tail of the previous wave
+      for (let i = 0; i < 64; i++) {
         const big = rock(scene, i * 3.1); big.material = stone; big.setEnabled(false);
         const small = rock(scene, i * 7.7 + 1); small.material = stone2; small.setEnabled(false);
         ctx.shadow.addShadowCaster(big, false); ctx.shadow.addShadowCaster(small, false);
@@ -181,7 +185,7 @@ export function createBouldersView(): MinigameView {
         }
       }
       // ---- smoke ----
-      for (let i = 0; i < 36; i++) {
+      for (let i = 0; i < 48; i++) {
         const mat = new StandardMaterial('bldSmoke', scene);
         mat.diffuseColor = new Color3(0.92, 0.9, 0.86);
         mat.emissiveColor = new Color3(0.5, 0.48, 0.45);
@@ -232,7 +236,7 @@ export function createBouldersView(): MinigameView {
         if (!b) continue;
         if (now > boulderEnd(b) + 0.3) { release(s); continue; }
         boulderAt(b, now, pose);
-        const m = b.r > 1 ? s.big : s.small;
+        const m = b.r > 0.6 ? s.big : s.small;
         m.setEnabled(now >= b.t - 0.12);
         m.position.set(pose.x, pose.y, pose.z);
         Quaternion.RotationAxisToRef(s.axis, (pose.along + BOULDERS.muzzle) / b.r, s.q);
@@ -243,14 +247,18 @@ export function createBouldersView(): MinigameView {
           const d = sideDir(b.s);
           const c = s.cannon >= 0 ? cannons[s.cannon] : null;
           if (c) c.recoil = 1;
-          smoke(pose.x + d.x * 0.6, pose.y + 0.3, pose.z + d.z * 0.6, d.x, d.z, b.r > 1 ? 9 : 5);
-          ctx.audio.play('shotgun', { at: pose, gain: 1, pitch: b.r > 1 ? 0.38 : 0.6 });
-          ctx.audio.play('diceHit', { at: pose, gain: 0.7, pitch: 0.35 });
+          const busy = t < sndFire;
+          smoke(pose.x + d.x * 0.6, pose.y + 0.3, pose.z + d.z * 0.6, d.x, d.z, busy ? 2 : b.r > 1 ? 9 : 5);
+          if (!busy) {
+            sndFire = t + 0.07;
+            ctx.audio.play('shotgun', { at: pose, gain: 1, pitch: b.r > 1 ? 0.38 : 0.6 });
+            ctx.audio.play('diceHit', { at: pose, gain: 0.7, pitch: 0.35 });
+          }
         }
         // warning lane: pulses faster towards the shot, fades once the boulder has passed
         let a: number;
         if (now < b.t) {
-          const k = 1 - Math.max(0, b.t - now) / BOULDERS.warn;
+          const k = Math.max(0, 1 - Math.max(0, b.t - now) / BOULDERS.warn);
           a = (0.22 + 0.4 * k) * (0.75 + 0.25 * Math.sin(t * (10 + k * 18)));
         } else {
           a = 0.3 * Math.max(0, 1 - Math.max(0, pose.along + b.r - H) / 2) * (pose.along > H ? 0.5 : 1);
@@ -264,7 +272,7 @@ export function createBouldersView(): MinigameView {
           if (dd < nearest) { nearest = dd; nearX = pose.x; nearY = pose.y; nearZ = pose.z; nearR = b.r; }
           if (!s.passed && dd < b.r + 2.5) {
             s.passed = true;
-            ctx.audio.play('diceThrow', { gain: 1, pitch: b.r > 1 ? 0.35 : 0.6 });
+            if (t >= sndPass) { sndPass = t + 0.1; ctx.audio.play('diceThrow', { gain: 1, pitch: b.r > 1 ? 0.35 : 0.6 }); }
           }
         }
       }
@@ -320,6 +328,7 @@ export function createBouldersView(): MinigameView {
       boom = null;
       own.length = 0; mats.length = 0; slots.length = 0; cannons.length = 0; puffs.length = 0; lamps = [];
       st = null;
+      sndWarn = sndFire = sndPass = 0;
     },
   };
 }

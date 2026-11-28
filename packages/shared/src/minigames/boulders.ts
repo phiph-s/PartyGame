@@ -3,7 +3,9 @@ import { ARENA_ORIGIN, type ArenaDef, type ArenaObject, type MinigameDef } from 
 /*
  * Kugelhagel: a square platform, cannons slide along rails on all four sides and fire boulders
  * straight across. Every shot is announced by a glowing lane on the floor. Small boulders can be
- * jumped, big ones must be dodged; later shots wobble sideways, come in pairs and get faster.
+ * jumped, big ones must be dodged. The barrage ramps up hard over the round: more boulders per
+ * wave, shorter breaks, faster shots and mixed patterns (crossfire, walls with gaps, lanes aimed
+ * at players, wobbling and bouncing boulders). Every wave leaves at least one free spot.
  * Getting hit flings you off. Last one standing wins.
  *
  * Boulder motion is deterministic from its spawn parameters (server hit checks and client
@@ -16,8 +18,11 @@ export const BOULDERS = {
   floorY: ARENA_ORIGIN.y + 0.4,
   /** cannon muzzle distance from the center (along the shot direction) */
   muzzle: 12.2,
-  /** warning time before a shot */
+  /** warning time before a shot (at the start; shrinks to `warnLate` at full intensity) */
   warn: 1.15,
+  warnLate: 0.8,
+  /** seconds of play until full intensity */
+  ramp: 42,
   bigR: 1.25,
   smallR: 0.48,
   /** gravity for boulders rolling off the far edge */
@@ -42,6 +47,10 @@ export interface BoulderShot {
   a: number;
   /** wobble angular frequency (rad/s) */
   f: number;
+  /** bounce height (m), absent = rolls */
+  h?: number;
+  /** bounce angular frequency (rad/s): height = h·|sin(bf·u)| */
+  bf?: number;
 }
 
 /** roll direction (x, z) of a side */
@@ -71,7 +80,7 @@ export function boulderAt(b: BoulderShot, t: number, out: BoulderPose): BoulderP
   const lx = -d.z, lz = d.x;
   out.x = ARENA_ORIGIN.x + d.x * along + lx * lat;
   out.z = ARENA_ORIGIN.z + d.z * along + lz * lat;
-  let y = BOULDERS.floorY + b.r;
+  let y = BOULDERS.floorY + b.r + (b.h ? b.h * Math.abs(Math.sin((b.bf ?? 0) * u)) : 0);
   // past the far edge: falls into the void
   const edge = H + b.r * 0.6;
   if (along > edge) {
@@ -95,7 +104,7 @@ export const boulders: MinigameDef = {
     id: 'boulders',
     name: 'Kugelhagel',
     icon: '🪨',
-    description: 'Kanonen feuern Felsbrocken über die Plattform – leuchtende Bahnen warnen vorher. Kleine überspringen, großen ausweichen! Wer zuletzt steht, gewinnt.',
+    description: 'Kanonen feuern immer mehr Felsbrocken über die Plattform – leuchtende Bahnen warnen vorher. Kleine überspringen, großen ausweichen, Lücken finden! Wer zuletzt steht, gewinnt.',
     controls: 'WASD laufen · Leertaste springen',
     duration: 60,
   },

@@ -1,12 +1,16 @@
 import { Color3, Engine, Scene, Vector3, WebGPUEngine, type AbstractEngine } from '@babylonjs/core';
 import RAPIER from '@dimforge/rapier3d-compat';
-import { ITEMS, ITEM_RULES, magnetSteal, rayCapsule, type ItemId, type Vec3 } from '@party/shared/items.ts';
+import { grenadeDamage, itemRange, ITEMS, ITEM_RULES, magnetSteal, rayCapsule, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
+import { ItemFx } from './world/itemfx.ts';
 import { TILE_RADIUS } from '@party/shared/board.ts';
 import { PLAYER_COLORS, TICK_DT } from '@party/shared/constants.ts';
 import { BTN_FIRE, quantizeInput } from '@party/shared/input.ts';
 import { makeThrow, RULES, type GameEvent, type GameView } from '@party/shared/game.ts';
-import { MODE_SCRIPTED, MODE_SPECTATE } from '@party/shared/movement.ts';
-import { buildLevel, createLevelWorld, initPhysics } from '@party/shared/level.ts';
+import { MODE_SCRIPTED, MODE_SPECTATE, MODE_VEHICLE, VEH_CYCLE, VEH_TANK } from '@party/shared/movement.ts';
+import { lerpAngle } from '@party/shared/spring.ts';
+import type { CameraInput, CameraPose } from './minigames/types.ts';
+import { addLevelColliders, buildLevel, initPhysics, levelSpawn } from '@party/shared/level.ts';
+import { MAPS } from '@party/shared/maps/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 import { Figure } from './figure.ts';
 import { GameUI } from './gameui.ts';
@@ -73,8 +77,9 @@ scene.skipPointerMovePicking = true;
 scene.detachControl(); // we handle input ourselves; Babylon's pointer handling would preventDefault our clicks
 scene.autoClear = false; // sky sphere covers everything
 
-const level = buildLevel();
-const world = createLevelWorld(level); // client copy of the static world, for prediction
+let level = buildLevel(); // replaced when the room's map changes (see syncMap)
+const world = new RAPIER.World({ x: 0, y: 0, z: 0 }); // client copy of the static world, for prediction
+let statics = addLevelColliders(world, level);
 const rig = new FirstPersonRig(scene);
 scene.activeCamera = rig.camera;
 const pip = new PipCamera(scene, rig.camera);
@@ -101,6 +106,27 @@ const remotes = new RemoteBuffer();
 const views = new Map<number, RemoteView>();
 const figures = new Map<number, Figure>();
 const renderPos = { x: 0, y: 0, z: 0 };
+/** camera is not first person this frame (minigame camera / vehicle): draw our own figure */
+let thirdPerson = false, camCrosshair = false;
+let chaseHd = 0, chaseOn = false;
+const camTarget = new Vector3();
+
+/** default camera in a vehicle: chase cam behind karts and cycles, top-down above tanks */
+function vehicleCamera(me: CameraInput): CameraPose | null {
+  const s = me.state;
+  if (s.mode !== MODE_VEHICLE || !s.vc) { chaseOn = false; return null; }
+  const p = me.pos;
+  if (s.vc === VEH_TANK) return { pos: { x: p.x, y: p.y + 24, z: p.z - 10 }, target: p, fov: 1.1 };
+  if (!chaseOn) { chaseHd = s.hd; chaseOn = true; }
+  chaseHd = lerpAngle(chaseHd, s.hd, 1 - Math.exp(-7 * me.dt));
+  const sn = Math.sin(chaseHd), cs = Math.cos(chaseHd);
+  const back = s.vc === VEH_CYCLE ? 5.5 : 4.8, boostFov = s.bt > 0 ? 0.18 : 0;
+  return {
+    pos: { x: p.x - sn * back, y: p.y + 2.1, z: p.z - cs * back },
+    target: { x: p.x + sn * 4, y: p.y + 0.5, z: p.z + cs * 4 },
+    fov: 1.7 + boostFov,
+  };
+}
 let ownWasGrounded = true;
 const audio = new Audio();
 const menu = new Menu(audio, engineName);
@@ -115,6 +141,7 @@ const dice = new DiceRoller(scene, level, env.shadow, {
   onSettle: (values) => { ui.reveal(values, dieOwner); audio.play('reveal'); },
 });
 const effects = new Effects(scene, level.board, env.shadow);
+const itemFx = new ItemFx(scene, effects, () => level.board);
 // static-world raycast with surface normal (bullet holes, blood splats); characters excluded
 const fxRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
 effects.rayHit = (o, d, maxDist) => {
@@ -133,9 +160,42 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   name: (id) => ui.name(id),
   color: (id) => ui.color(id),
   audio, effects,
+  hitmarker: (head?: boolean) => showHitmarker(head),
+  cooldown: (r: number) => { cooldownNow = r; cooldownSet = true; },
 }, () => remotes.serverTick());
 minigames.onEnter = (y) => { yaw = y; pitch = 0.12; };
+minigames.onOut = () => { setDeadOverlay(true, '❌ Ausgeschieden', 'Du schaust jetzt zu'); deadUntil = performance.now() + 1800; };
 const hurtEl = document.getElementById('hurt')!;
+const hitEl = document.getElementById('hitmarker')!;
+const deadEl = document.getElementById('dead')!;
+let deadUntil = 0;
+/** grey screen + red vignette + text while we are dead / just got eliminated */
+function setDeadOverlay(on: boolean, title = '', sub = '') {
+  deadEl.hidden = !on;
+  canvas.classList.toggle('dead', on);
+  if (on) { deadEl.querySelector('h2')!.textContent = title; deadEl.querySelector('p')!.textContent = sub; }
+}
+const cooldownEl = document.getElementById('cooldown')!;
+let cooldownNow = 0, cooldownSet = false, cooldownWas = 0;
+/** cooldown ring around the crosshair (set by minigames each frame) */
+function applyCooldown() {
+  const show = cooldownSet;
+  if (cooldownEl.hidden === show) cooldownEl.hidden = !show;
+  if (show) {
+    cooldownEl.style.setProperty('--p', String(cooldownNow));
+    cooldownEl.classList.toggle('cooling', cooldownNow > 0);
+    // flash when it becomes ready again
+    if (cooldownWas > 0 && cooldownNow <= 0) { cooldownEl.classList.remove('ready'); void cooldownEl.offsetWidth; cooldownEl.classList.add('ready'); }
+  }
+  cooldownWas = show ? cooldownNow : 0;
+  cooldownSet = false;
+}
+/** X around the crosshair when our shot hits; red and bigger for head hits */
+function showHitmarker(head = false) {
+  hitEl.className = '';
+  void hitEl.offsetWidth; // restart the animation
+  hitEl.className = head ? 'show head' : 'show';
+}
 function hurtFlash(strength: number) {
   hurtEl.style.transition = 'none';
   hurtEl.style.opacity = String(Math.min(1, 0.35 + strength * 0.4));
@@ -149,6 +209,8 @@ let aimTile = -1;
 const TRACER_COLOR: Partial<Record<ItemId, Color3>> = {
   shotgun: Color3.FromHexString('#ffb347'), rifle: Color3.FromHexString('#fff6c8'), magnet: Color3.FromHexString('#5ff0ff'),
 };
+/** how long shot lines stay visible (seconds): long rifle lines show where shots came from */
+const TRACER_LIFE: Partial<Record<ItemId, number>> = { rifle: 3, shotgun: 1.2, magnet: 1.5 };
 const posOf = (id: number): Vec3 | undefined => (id === myId ? renderPos : views.get(id));
 const lookDir = (): Vec3 => ({ x: Math.sin(yaw) * Math.cos(pitch), y: -Math.sin(pitch), z: Math.cos(yaw) * Math.cos(pitch) });
 const myItems = (): ItemId[] => game?.players.find((p) => p.id === myId)?.items ?? [];
@@ -162,7 +224,7 @@ function eventSounds(evs: GameEvent[]) {
         else { dice.throw(e.thrs, e.values); audio.play('diceThrow', { at: { x: e.thrs[0].ox, y: e.thrs[0].oy, z: e.thrs[0].oz } }); }
         localThrow = false;
         break;
-      case 'item': audio.play('itemGet', { at: e.id === myId ? undefined : posOf(e.id), gain: e.id === myId ? 1 : 0.6 }); break;
+      case 'item': audio.play(e.from === 'special' ? 'specialGet' : 'itemGet', { at: e.id === myId ? undefined : posOf(e.id), gain: e.id === myId ? 1 : 0.6 }); break;
       case 'shot': {
         const own = e.id === myId;
         const o = own ? rig.muzzle() : e.o;
@@ -170,10 +232,10 @@ function eventSounds(evs: GameEvent[]) {
           // tracer ends where the server said the ray stopped (wall, player or max range)
           const end = { x: e.o.x + r.d.x * r.len, y: e.o.y + r.d.y * r.len, z: e.o.z + r.d.z * r.len };
           const dx = end.x - o.x, dy = end.y - o.y, dz = end.z - o.z, len = Math.hypot(dx, dy, dz) || 1;
-          effects.tracer(o, { x: dx / len, y: dy / len, z: dz / len }, Math.min(len, 400), TRACER_COLOR[e.item] ?? Color3.White(), e.item === 'rifle' ? 0.3 : 0.18);
+          effects.tracer(o, { x: dx / len, y: dy / len, z: dz / len }, Math.min(len, 400), TRACER_COLOR[e.item] ?? Color3.White(), TRACER_LIFE[e.item] ?? 0.6);
         }
         if (!own) audio.play(e.item as 'shotgun' | 'rifle' | 'magnet', { at: e.o });
-        const range = ITEM_RANGE[e.item];
+        const range = itemRange(e.item);
         for (const r of e.rays) {
           const point = { x: e.o.x + r.d.x * r.len, y: e.o.y + r.d.y * r.len, z: e.o.z + r.d.z * r.len };
           if (r.hit >= 0) {
@@ -190,7 +252,11 @@ function eventSounds(evs: GameEvent[]) {
           if (id === myId) { rig.kick(1.5); rig.land(-10); if (e.item !== 'magnet') hurtFlash(count / 3); }
           else figures.get(id)?.hit(Math.min(1.5, 0.5 + count * 0.2));
         }
-        if (own && hit.size) audio.play('hitMarker');
+        if (own && hit.size) {
+          const head = e.rays.some((r) => r.hit >= 0 && r.hs);
+          showHitmarker(head);
+          audio.play('hitMarker', { pitch: head ? 1.45 : 1, gain: head ? 1.2 : 1 });
+        }
         break;
       }
       case 'steal': {
@@ -201,8 +267,86 @@ function eventSounds(evs: GameEvent[]) {
       }
       case 'trapSet': audio.play('trapSet', { at: env.board.node(e.tile) }); break;
       case 'trapHit': effects.trapSnap(e.tile); audio.play('trapHit', { at: env.board.node(e.tile) }); break;
+      case 'itemUse': {
+        const at = e.id === myId ? undefined : posOf(e.id);
+        if (e.item === 'turbo') audio.play('turbo', { at });
+        else if (e.item === 'tripleDice') audio.play('tripleDice', { at });
+        else if (e.item === 'doubleDice') audio.play('select', { at });
+        break;
+      }
+      case 'throw': {
+        const o = e.id === myId ? { x: rig.camera.position.x, y: rig.camera.position.y - 0.15, z: rig.camera.position.z } : e.o;
+        itemFx.throwGrenade(o, e.to, e.dur);
+        audio.play('grenadeThrow', { at: e.id === myId ? undefined : e.o });
+        if (e.id === myId) rig.fire();
+        break;
+      }
+      case 'blast': {
+        itemFx.explosion(e.at, e.radius, e.item === 'meteor');
+        audio.play('explosion', { at: e.at, gain: e.item === 'meteor' ? 0.7 : 1 });
+        const me = posOf(myId);
+        if (me && Math.hypot(me.x - e.at.x, me.z - e.at.z) < 14) rig.land(-8);
+        for (const id of e.hits) {
+          if (id === myId) hurtFlash(0.8);
+          else figures.get(id)?.hit(1.2);
+        }
+        break;
+      }
+      case 'meteor': {
+        const nodes = level.board.nodes;
+        itemFx.meteors(e.tiles.map((t) => ({ x: nodes[t].x, y: nodes[t].y, z: nodes[t].z })), e.dur);
+        audio.play('meteorFall', { at: nodes[e.tiles[0]], gain: 1.2 });
+        break;
+      }
+      case 'boomerang': {
+        const id = e.id;
+        const o = id === myId ? { x: rig.camera.position.x, y: rig.camera.position.y - 0.2, z: rig.camera.position.z } : e.o;
+        itemFx.boomerang(o, e.d, e.len, () => { const p = posOf(id); return p && { x: p.x, y: p.y + 0.3, z: p.z }; });
+        audio.play('boomerang', { at: id === myId ? undefined : e.o });
+        if (id === myId) rig.fire();
+        for (const h of e.hits) figures.get(h)?.hit(0.6);
+        break;
+      }
+      case 'warp': {
+        const a = level.board.nodes[e.from], b = level.board.nodes[e.to];
+        itemFx.pillar({ x: a.x, y: a.y + 1, z: a.z }, 'violet');
+        setTimeout(() => itemFx.pillar({ x: b.x, y: b.y + 1, z: b.z }, 'violet'), 450);
+        audio.play('warp', { at: e.id === myId ? undefined : a });
+        break;
+      }
+      case 'swap': {
+        const a = e.a, b = e.b;
+        itemFx.swap(() => posOf(a), () => posOf(b));
+        audio.play('swap', { at: a === myId || b === myId ? undefined : posOf(a) });
+        break;
+      }
+      case 'itemSteal': {
+        const from = e.from, to = e.to;
+        itemFx.orbFlight(() => posOf(from), () => posOf(to), 0.9, () => audio.play('itemGet', { at: to === myId ? undefined : posOf(to), gain: 0.7 }));
+        audio.play('itemSteal', { at: from === myId || to === myId ? undefined : posOf(to) });
+        break;
+      }
+      case 'tornado': {
+        const a = level.board.nodes[e.from], b = level.board.nodes[e.to];
+        if (a && b) itemFx.tornado({ x: a.x, y: a.y, z: a.z }, { x: b.x, y: b.y, z: b.z });
+        audio.play('tornado', { gain: 0.9 });
+        break;
+      }
+      case 'shield': audio.play(e.on ? 'shieldUp' : 'shieldDown', { at: e.id === myId ? undefined : posOf(e.id) }); break;
+      case 'blocked': itemFx.shieldFlash(e.id, posOf(e.id)); audio.play('shieldHit', { at: e.id === myId ? undefined : posOf(e.id) }); break;
+      case 'fizzle': if (e.id === myId) audio.play('fizzle'); break;
       case 'coins': audio.play(e.delta > 0 ? 'coin' : 'coinLoss', { at: posOf(e.id), gain: e.id === myId ? 1 : 0.7 }); break;
-      case 'hp': audio.play(e.delta < 0 ? 'damage' : 'heal', { at: posOf(e.id) }); break;
+      case 'hp':
+        audio.play(e.delta < 0 ? 'damage' : 'heal', { at: posOf(e.id) });
+        if (e.delta < 0) {
+          // make every HP loss visible: red screen edge for us, hit flash on the figure for others
+          if (e.id === myId) { hurtFlash(Math.min(1, -e.delta / 15)); rig.land(-6); }
+          else figures.get(e.id)?.hit(Math.min(1.5, -e.delta / 10));
+          // blood from the body (damage tile spikes, traps, blasts; shots add their own spray)
+          const bp = posOf(e.id);
+          if (bp) effects.impactBody({ x: bp.x, y: bp.y - 0.2, z: bp.z }, { x: 0, y: 0.6, z: 0 }, Math.min(1.5, -e.delta / 10));
+        }
+        break;
       case 'trophy': {
         audio.play('trophy');
         const pos = posOf(e.id);
@@ -210,10 +354,67 @@ function eventSounds(evs: GameEvent[]) {
         if (e.id !== myId) { const id = e.id; effects.trophyOver(() => posOf(id)); }
         break;
       }
-      case 'death': audio.play('death'); effects.clearBody(e.id); break;
+      case 'death': {
+        audio.play('death');
+        effects.clearBody(e.id);
+        const dp = posOf(e.id);
+        if (dp) effects.impactBody({ x: dp.x, y: dp.y, z: dp.z }, { x: 0, y: 1, z: 0 }, 1.6);
+        if (e.id === myId) { rig.die(); setDeadOverlay(true, '💀 Besiegt!', 'Auf zum Friedhof …'); deadUntil = performance.now() + 2300; }
+        else figures.get(e.id)?.die();
+        break;
+      }
       case 'turn': audio.play(e.id === myId ? 'turn' : 'turnOther'); break;
       case 'round': audio.play('round', { gain: 0.6 }); break;
+      case 'mapFx': mapFx(e); break;
     }
+  }
+}
+
+/** Map specials (drawbridge, walkway, wind, cannon): sounds + particles; the map view animates. */
+function mapFx(e: Extract<GameEvent, { k: 'mapFx' }>) {
+  if (e.fx === 'cannon') {
+    const from = level.board.nodes[e.from ?? -1];
+    const cannon = from && level.deco.filter((d) => d.kind === 'cannon').sort((a, b) => Math.hypot(a.x - from.x, a.z - from.z) - Math.hypot(b.x - from.x, b.z - from.z))[0];
+    audio.play('equip', { at: from });
+    setTimeout(() => {
+      env.onEvent(e);
+      if (!cannon) return;
+      const yaw = cannon.yaw ?? 0, fx = Math.sin(yaw), fz = Math.cos(yaw);
+      const m = { x: cannon.x + fx * 1.9, y: cannon.y + 2.2, z: cannon.z + fz * 1.9 };
+      audio.play('explosion', { at: m, gain: 1.2 });
+      for (let i = 0; i < 18; i++) {
+        const s = 3 + Math.random() * 6;
+        effects.spawn(i < 8 ? 'fire' : 'smoke', m, { x: fx * s + (Math.random() - 0.5) * 2, y: 2 + Math.random() * 3, z: fz * s + (Math.random() - 0.5) * 2 }, i < 8 ? 0.35 : 0.7, 0.6 + Math.random() * 0.8, i < 8 ? 2 : -1, 1.5);
+      }
+    }, 900);
+    return;
+  }
+  env.onEvent(e);
+  if (e.fx === 'wind') audio.play('tornado', { gain: 0.8 });
+  else audio.play(e.fx === 'gateClosed' ? 'trapHit' : 'trapSet', { gain: 0.8 });
+}
+
+/** Follow the room's map: rebuild level meshes, prediction/dice colliders and board view. */
+let blockedKey = '\u0000';
+function syncMap(g: GameView) {
+  if (g.mapId && g.mapId !== level.mapId) {
+    level = buildLevel(g.mapId);
+    statics.dispose();
+    statics = addLevelColliders(world, level);
+    dice.setLevel(level);
+    env.setLevel(level);
+    effects.setBoard(level.board);
+    footsteps.level = level;
+    blockedKey = '\u0000';
+    if (me) me.initialized = false; // the server moved us onto the new map's spawn
+    console.info(`[map] ${level.mapId}`);
+  }
+  const key = g.blocked.join(',');
+  if (key !== blockedKey) {
+    blockedKey = key;
+    statics.setGates(g.blocked);
+    dice.setGates(g.blocked);
+    env.setBlocked(g.blocked);
   }
 }
 
@@ -223,7 +424,7 @@ const net = new Net(
       if (menu.visible) return; // left already
       switch (msg.t) {
         case 'welcome':
-          if (!me || me.id !== msg.id) me = new LocalPlayer(world, msg.id);
+          if (!me || me.id !== msg.id) me = new LocalPlayer(world, msg.id, (i) => levelSpawn(level, i));
           me.initialized = false; // take the server state on the next snapshot
           myId = msg.id;
           seq = 0;
@@ -242,6 +443,7 @@ const net = new Net(
           break;
         case 'game':
           game = msg.g;
+          syncMap(msg.g);
           ui.setView(msg.g);
           env.board.setTrophyTile(msg.g.phase === 'lobby' ? -1 : msg.g.trophyTile);
           effects.setTraps(msg.g.phase === 'lobby' ? [] : msg.g.traps);
@@ -290,6 +492,7 @@ function resetRoomState() {
   minigames.setMeta(null);
   effects.setTraps([]);
   env.board.setTrophyTile(-1);
+  blockedKey = '\u0000';
   ceremony.stop();
   ceremonyKey = '';
   armed = -1;
@@ -371,25 +574,29 @@ function handleItemInput(g: GameView, e: ReturnType<typeof input.consumeEdges>):
   if (e.cancel) { armed = -1; audio.play('click'); return true; }
   if (!e.action) return false;
   const def = ITEMS[item];
+  const nope = () => { audio.play('coinLoss', { gain: 0.4 }); return true; };
   if (def.aim === 'ray') {
+    // targeted specials only fire with someone in the crosshair (they would fizzle anyway)
+    if ((item === 'swapper' || item === 'thief') && aimTarget < 0) return nope();
+    const tp = g.players.find((p) => p.id === aimTarget), mine = g.players.find((p) => p.id === myId);
+    if (item === 'swapper' && tp && !tp.shield && tp.tile === mine?.tile) return nope();
     const c = rig.camera.position;
     net.sendGame({ a: 'useItem', slot: armed, aim: { o: { x: c.x, y: c.y, z: c.z }, d: lookDir() } });
-    audio.play(item as 'shotgun' | 'rifle' | 'magnet'); // instant local feedback; hits come from the server
-    rig.kick(item === 'shotgun' ? 1.6 : 1);
+    // instant local feedback; hits come from the server
+    if (item === 'shotgun' || item === 'rifle' || item === 'magnet') { audio.play(item); rig.kick(item === 'shotgun' ? 1.6 : 1); }
+    else if (item !== 'boomerang') { audio.play('select'); rig.kick(0.5); }
   } else if (def.aim === 'tile') {
-    if (aimTile < 0) { audio.play('coinLoss', { gain: 0.4 }); return true; }
+    if (aimTile < 0) return nope();
     net.sendGame({ a: 'useItem', slot: armed, tile: aimTile });
+    if (item === 'trap' || item === 'meteor') rig.fire();
   } else {
+    if (item === 'medkit' && (g.players.find((p) => p.id === myId)?.hp ?? 0) >= RULES.maxHp) { ui.aimInfo = ''; return nope(); }
     net.sendGame({ a: 'useItem', slot: armed });
     audio.play('select');
   }
   armed = -1;
   return true;
 }
-
-const ITEM_RANGE: Record<ItemId, number> = {
-  shotgun: ITEM_RULES.shotgun.range, rifle: ITEM_RULES.rifle.range, magnet: ITEM_RULES.magnet.range, trap: ITEM_RULES.trap.range, doubleDice: 0,
-};
 const crosshair = document.getElementById('crosshair')!;
 const scopeEl = document.getElementById('scope')!;
 const aimRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
@@ -398,6 +605,9 @@ const aimRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
 function updateAim(): string {
   aimTarget = -1;
   aimTile = -1;
+  let arcFrom: Vec3 | null = null, arcTo: Vec3 | null = null;
+  let dangerTiles: number[] = [];
+  let dangerArea: { at: Vec3; radius: number } | null = null;
   const item = armed >= 0 ? myItems()[armed] : undefined;
   const def = item ? ITEMS[item] : undefined;
   let cls = '';
@@ -405,7 +615,7 @@ function updateAim(): string {
   if (item && def && def.aim !== 'none') {
     const c = rig.camera.position, d = lookDir();
     const o = { x: c.x, y: c.y, z: c.z };
-    const range = ITEM_RANGE[item];
+    const range = itemRange(item);
     if (def.aim === 'ray') {
       aimRay.origin = o; aimRay.dir = d;
       const wallHit = world.castRay(aimRay, range, true, undefined, (0x0001 << 16) | 0x0001);
@@ -421,10 +631,21 @@ function updateAim(): string {
       if (aimTarget >= 0) {
         cls += ' target';
         const name = ui.name(aimTarget), dist = Math.round(best);
+        const tp = game?.players.find((p) => p.id === aimTarget);
         info = item === 'magnet' ? `🧲 ${name} · ${dist} m · ≈ ${magnetSteal(best)} 🪙`
           : item === 'shotgun' ? `💥 ${name} · ${dist} m${dist > 8 ? ' · Streuung!' : ''}`
+          : item === 'swapper' ? (tp && tp.tile === game?.players.find((p) => p.id === myId)?.tile ? `🔄 ${name} steht auf deinem Feld` : `🔄 Plätze tauschen mit ${name}`)
+          : item === 'thief' ? (tp?.items.length ? `🧤 ${name} · ${tp.items.length} Item${tp.items.length > 1 ? 's' : ''}` : `🧤 ${name} hat keine Items`)
           : `🎯 ${name} · ${dist} m`;
+        if (tp?.shield) info += ' · 🛡️ geschützt!';
       } else info = 'Kein Ziel im Visier';
+      if (item === 'boomerang') {
+        // pierces: everyone along the line until the wall
+        const w = ITEM_RULES.boomerang.width + 0.4;
+        const n = [...views].filter(([id, v]) => id !== myId && game?.players.some((p) => p.id === id) && (() => { const t = rayCapsule(o, d, v, w); return t >= 0 && t <= wall; })()).length;
+        info = n ? `🪃 ${n} ${n === 1 ? 'Ziel' : 'Ziele'} · je ${ITEM_RULES.boomerang.steal * 2} 🪙` : `🪃 Niemand in der Flugbahn (${Math.round(wall)} m)`;
+        if (n) cls += ' target';
+      }
     } else {
       // tile targeting: ray against the tile tops
       let best = range;
@@ -437,11 +658,25 @@ function updateAim(): string {
         best = t; aimTile = n.id;
       }
       const n = aimTile >= 0 ? level.board.nodes[aimTile] : null;
-      const blocked = !n || n.type === 'start' || n.type === 'graveyard' || !!game?.traps.some((tr) => tr.tile === aimTile);
-      if (blocked) { info = n ? 'Hier geht keine Falle' : 'Schau auf ein Feld'; aimTile = -1; }
-      else info = `Falle auf dieses Feld legen (${Math.round(best)} m)`;
+      const blocked = !n || n.type === 'graveyard' || (item === 'trap' && (n.type === 'start' || !!game?.traps.some((tr) => tr.tile === aimTile)));
+      if (blocked) { info = n ? 'Hier geht das nicht' : 'Schau auf ein Feld'; aimTile = -1; }
+      else if (item === 'grenade') {
+        const to = { x: n.x, y: n.y + 0.1, z: n.z };
+        arcFrom = { x: o.x, y: o.y - 0.15, z: o.z }; arcTo = to;
+        dangerArea = { at: to, radius: ITEM_RULES.grenade.radius };
+        const hit = (game?.players ?? []).filter((p) => { const v = posOf(p.id); return v && grenadeDamage(Math.hypot(v.x - to.x, v.z - to.z)) > 0; });
+        const self = hit.some((p) => p.id === myId);
+        info = `💣 ${hit.length ? hit.filter((p) => p.id !== myId).map((p) => ui.name(p.id)).join(', ') || '–' : 'Niemand'} im Radius${self ? ' · ⚠ DU AUCH!' : ''}`;
+      } else if (item === 'meteor') {
+        dangerTiles = [n.id, ...tileNeighbours(level.board, n.id)];
+        const hit = (game?.players ?? []).filter((p) => dangerTiles.includes(p.tile));
+        const self = hit.some((p) => p.id === myId);
+        info = `☄️ ${dangerTiles.length} Felder · ${hit.filter((p) => p.id !== myId).map((p) => ui.name(p.id)).join(', ') || 'niemand'} getroffen${self ? ' · ⚠ DU AUCH!' : ''}`;
+      } else info = `Falle auf dieses Feld legen (${Math.round(best)} m)`;
     }
   }
+  itemFx.arcPreview(arcFrom, arcTo);
+  itemFx.dangerPreview(dangerTiles, dangerArea);
   if (crosshair.className !== cls.trim()) crosshair.className = cls.trim();
   effects.highlightTile(aimTile);
   for (const [id, f] of figures) f.setTargeted(id === aimTarget);
@@ -468,6 +703,11 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
       audio.play('click');
     }
     if (e.mgOnly) { net.sendGame({ a: 'mgOnly', on: !g.mgOnly }); audio.play('click'); }
+    if (e.mapNext) {
+      const ids = MAPS.map((m) => m.id);
+      net.sendGame({ a: 'map', id: ids[(ids.indexOf(g.mapId) + 1) % ids.length] });
+      audio.play('click');
+    }
   }
   if (g.phase === 'minigame') {
     if (e.action) minigames.action('fire');
@@ -483,7 +723,7 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
       // Throw immediately for zero-latency feel; the server's values relabel the dice when they arrive.
       const c = rig.camera.position;
       const thrs = Array.from({ length: g.diceCount }, (_, i) => {
-        const side = g.diceCount > 1 ? (i === 0 ? -0.14 : 0.14) : 0;
+        const side = g.diceCount > 1 ? (i - (g.diceCount - 1) / 2) * 0.28 / Math.max(1, g.diceCount - 1) * (g.diceCount > 2 ? 1.6 : 1) : 0;
         return makeThrow({ x: c.x, y: c.y, z: c.z }, yaw + side, pitch, Math.random);
       });
       localThrow = true;
@@ -517,6 +757,7 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
 }
 
 let menuT = 0;
+let lastAimSent = '';
 let clicksLocal = 0, clicksSent = 0, lastSentButtons = 0;
 ceremony.onReveal = (place) => {
   const id = game?.ranking[place];
@@ -588,11 +829,30 @@ engine.runRenderLoop(() => {
       ownWasGrounded = own.grounded;
     } else ownWasGrounded = true;
     rig.update(dt, renderPos, me.state, yaw, pitch, look);
+    // minigame / vehicle camera instead of first person
+    const camIn: CameraInput = { pos: renderPos, state: me.state, yaw, pitch, dt };
+    let pose = minigames.camera(camIn);
+    if (pose === undefined) pose = vehicleCamera(camIn);
+    thirdPerson = !!pose && !ceremony.active && !menu.visible;
+    camCrosshair = !!pose?.crosshair;
+    if (pose && thirdPerson) {
+      rig.camera.position.set(pose.pos.x, pose.pos.y, pose.pos.z);
+      rig.camera.setTarget(camTarget.set(pose.target.x, pose.target.y, pose.target.z));
+      if (pose.fov) rig.camera.fov = pose.fov;
+    }
     footsteps.update(myId, renderPos, me.state, dt, true);
   }
 
+  // third person: our own figure follows the predicted state, not the delayed server one
+  if (thirdPerson && me && views.has(myId)) {
+    const st = me.state;
+    views.set(myId, {
+      x: renderPos.x, y: renderPos.y, z: renderPos.z, vx: st.vx, vy: st.vy, vz: st.vz, yaw: st.yaw, pitch: st.pitch,
+      grounded: st.grounded, connected: true, mode: st.mode, hd: st.hd, vc: st.vc, bt: st.bt,
+    });
+  }
   for (const [id, v] of views) {
-    if (id === myId && !ceremony.active) continue;
+    if (id === myId && !ceremony.active && !thirdPerson) continue;
     if (v.mode === MODE_SPECTATE) continue; // spectators are invisible
     const prevG = groundedPrev.get(id) ?? true;
     if (v.mode === MODE_SCRIPTED) { // board hops only, not players jumping around
@@ -608,7 +868,7 @@ engine.runRenderLoop(() => {
     fig.update(v, dt);
   }
   for (const [id, fig] of figures) {
-    if (views.has(id) && views.get(id)!.mode !== MODE_SPECTATE && (id !== myId || ceremony.active)) continue;
+    if (views.has(id) && views.get(id)!.mode !== MODE_SPECTATE && (id !== myId || ceremony.active || thirdPerson)) continue;
     fig.dispose(); figures.delete(id); footsteps.forget(id);
   }
 
@@ -637,7 +897,11 @@ engine.runRenderLoop(() => {
   if (sel !== lastForkSel) { if (sel >= 0) audio.play('click'); lastForkSel = sel; }
   dice.update(dt);
   effects.update(dt);
+  itemFx.setShields((g?.phase === 'board' ? g.players : []).filter((p) => p.shield).map((p) => ({ id: p.id, pos: posOf(p.id), own: p.id === myId })));
+  itemFx.update(dt);
   minigames.update(dt);
+  applyCooldown();
+  if (deadUntil && performance.now() > deadUntil) { deadUntil = 0; rig.revive(); setDeadOverlay(false); }
   ui.mgHud = minigames.hudLine;
   ui.spectating = me?.state.mode === MODE_SPECTATE;
   audio.listener = rig.camera.position;
@@ -659,7 +923,14 @@ engine.runRenderLoop(() => {
 
   // spectator view of whoever is on the move (not us)
   const watchId = g && g.phase === 'board' && g.activeId >= 0 && g.activeId !== myId ? g.activeId : -1;
-  pip.update(dt, watchId, watchId >= 0 ? views.get(watchId) : undefined, ui.name(watchId), ui.color(watchId));
+  pip.update(dt, watchId, watchId >= 0 ? views.get(watchId) : undefined, ui.name(watchId), ui.color(watchId), g?.aim ?? null);
+  for (const [id, f] of figures) f.setPipHidden(id === watchId);
+  // tell the server what we hold / aim with on our turn (others see it in their first-person PiP)
+  const aimNow = g && g.phase === 'board' && g.activeId === myId && armedItem ? `${armedItem}:${input.aimHeld() ? 1 : 0}` : '';
+  if (aimNow !== lastAimSent && g?.activeId === myId) {
+    lastAimSent = aimNow;
+    net.sendGame({ a: 'aim', item: armedItem ?? null, ads: aimNow.endsWith(':1') });
+  }
 
   // award ceremony at the end of a match: cinematic camera on the podium
   const ck = g?.phase === 'end' ? g.ranking.join(',') : '';
@@ -671,8 +942,8 @@ engine.runRenderLoop(() => {
   ui.ceremonyResults = !ceremony.active || ceremony.showResults;
   const wantCams = ceremony.active ? [ceremony.camera] : scene.activeCameras?.includes(ceremony.camera) ? [rig.camera] : null;
   if (wantCams) scene.activeCameras = wantCams;
-  rig.setViewmodelVisible(!ceremony.active && !menu.visible);
-  const hideCross = ceremony.active || menu.visible;
+  rig.setViewmodelVisible(!ceremony.active && !menu.visible && !rig.dead && !thirdPerson);
+  const hideCross = ceremony.active || menu.visible || (thirdPerson && !camCrosshair);
   if (crosshair.hidden !== hideCross) crosshair.hidden = hideCross;
   // main menu: slow orbit around the backdrop arena
   if (menu.visible) {
@@ -692,4 +963,5 @@ engine.runRenderLoop(() => {
 
 // debug handles
 Object.assign(window, { scene, engine });
-if (input.free) Object.assign(window, { setLook: (y: number, p: number) => { yaw = y; pitch = p; }, getGame: () => game, myId: () => myId, dice, posOf, level });
+if (input.free) Object.defineProperty(window, 'level', { get: () => level, configurable: true });
+if (input.free) Object.assign(window, { setLook: (y: number, p: number) => { yaw = y; pitch = p; }, getGame: () => game, myId: () => myId, dice, posOf, itemFx, env });

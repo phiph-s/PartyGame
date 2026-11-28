@@ -206,7 +206,7 @@ export function createGalleryView(): MinigameView {
         const s = e as { id: number; o: number[]; d: number[]; l: number };
         if (s.id === ctx.myId) return;
         const o = { x: s.o[0], y: s.o[1] - 0.15, z: s.o[2] };
-        ctx.effects.tracer(o, { x: s.d[0], y: s.d[1], z: s.d[2] }, s.l, Color3.FromHexString(ctx.color(s.id)), 0.15);
+        ctx.effects.tracer(o, { x: s.d[0], y: s.d[1], z: s.d[2] }, s.l, Color3.FromHexString(ctx.color(s.id)), 0.7);
         ctx.audio.play('rifle', { at: o, gain: 0.18, pitch: 1.35 + Math.random() * 0.1 });
       } else if (ev.k === 'hit') {
         const h = e as { tid: number; by: number; pts: number; x: number; y: number; z: number };
@@ -219,6 +219,7 @@ export function createGalleryView(): MinigameView {
         if (h.pts >= 3) ctx.effects.confetti({ x: p.x, y: p.y - 2, z: p.z });
         if (mine) {
           ctx.audio.play('hitMarker', { gain: 0.8 });
+          ctx.hitmarker();
           ctx.audio.play(h.pts > 0 ? 'coin' : 'coinLoss', { gain: 0.7, pitch: h.pts >= 3 ? 1.25 : 1 });
         } else {
           ctx.audio.play('diceHit', { at: p, gain: 0.5 });
@@ -285,7 +286,7 @@ export function createGalleryView(): MinigameView {
       const o = { x: pos.x + rx / rl * 0.18 + dir.x * 0.4, y: pos.y - 0.18 + dir.y * 0.4, z: pos.z + rz / rl * 0.18 + dir.z * 0.4 };
       const end = { x: pos.x + dir.x * len, y: pos.y + dir.y * len, z: pos.z + dir.z * len };
       const dx = end.x - o.x, dy = end.y - o.y, dz = end.z - o.z, dl = Math.hypot(dx, dy, dz);
-      ctx.effects.tracer(o, { x: dx / dl, y: dy / dl, z: dz / dl }, dl, Color3.FromHexString(ctx.color(ctx.myId)), 0.12);
+      ctx.effects.tracer(o, { x: dx / dl, y: dy / dl, z: dz / dl }, dl, Color3.FromHexString(ctx.color(ctx.myId)), 0.6);
       ctx.audio.play('rifle', { gain: 0.45, pitch: 1.3 + Math.random() * 0.1 });
     },
 

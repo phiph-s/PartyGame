@@ -21,6 +21,9 @@ export function createSnowball(): MinigameServer {
   const regenT = new Map<number, number>();
   const lastHit = new Map<number, number>();
   let piles: { x: number; z: number }[] = [];
+  /** snow left per pile (standing in a pile no longer gives endless balls) */
+  let stock: number[] = [];
+  let regrowT = 0;
   let nextBall = 1;
   let dirty = true;
   let endspurt = false;
@@ -31,7 +34,7 @@ export function createSnowball(): MinigameServer {
   const publish = (ctx: MinigameContext) => {
     if (!dirty) return;
     dirty = false;
-    ctx.setState({ a: Object.fromEntries(ammo) });
+    ctx.setState({ a: Object.fromEntries(ammo), p: stock });
   };
 
   /** flag: 0 normal, 1 = victim was still in hit grace (no point), 2 = ball expired (no puff) */
@@ -45,6 +48,7 @@ export function createSnowball(): MinigameServer {
 
     start(ctx) {
       piles = snowPiles(ctx.arena);
+      stock = piles.map(() => SNOW.pileStock);
       for (const id of ctx.players) {
         ctx.setScore(id, 0);
         ammo.set(id, SNOW.maxAmmo);
@@ -58,6 +62,12 @@ export function createSnowball(): MinigameServer {
 
     tick(ctx, dt) {
       const t = ctx.time;
+      // --- piles regrow slowly ---
+      regrowT += dt;
+      if (regrowT >= SNOW.pileRegrow) {
+        regrowT = 0;
+        stock = stock.map((s) => { if (s < SNOW.pileStock) dirty = true; return Math.min(SNOW.pileStock, s + 1); });
+      }
       // --- ammo: piles + slow regen ---
       for (const id of ctx.alive()) {
         const a = ammo.get(id) ?? 0;
@@ -67,10 +77,13 @@ export function createSnowball(): MinigameServer {
         const rg = (regenT.get(id) ?? 0) + dt;
         if (rg >= SNOW.regen) { gain = true; regenT.set(id, 0); } else regenT.set(id, rg);
         if (c && c.py < SNOW.floorTop + 1.6) {
-          const atPile = piles.some((p) => (c.px - p.x) ** 2 + (c.pz - p.z) ** 2 < SNOW.pileRadius ** 2);
-          if (atPile) {
+          const pi = piles.findIndex((p, i) => stock[i] > 0 && (c.px - p.x) ** 2 + (c.pz - p.z) ** 2 < SNOW.pileRadius ** 2);
+          if (pi >= 0) {
             const rf = (refillT.get(id) ?? 0) + dt;
-            if (rf >= SNOW.pileRefill) { gain = true; refillT.set(id, 0); } else refillT.set(id, rf);
+            if (rf >= SNOW.pileRefill) {
+              refillT.set(id, 0);
+              if (!gain) { gain = true; stock[pi]--; dirty = true; } // a pile ball uses up snow
+            } else refillT.set(id, rf);
           } else refillT.set(id, 0);
         }
         if (gain) {

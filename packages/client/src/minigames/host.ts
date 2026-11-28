@@ -3,7 +3,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { ArenaColliders } from '@party/shared/minigames/arena.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
 import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { CameraInput, CameraPose, MgViewContext, MinigameView } from './types.ts';
 import { MINIGAME_VIEWS } from './index.ts';
 
 type CtxBase = Omit<MgViewContext, 'def' | 'arena' | 'meshes' | 'meta' | 'playTime'>;
@@ -53,10 +53,19 @@ export class MinigameHost {
     this.mat.specularColor = new Color3(0.08, 0.08, 0.08);
   }
 
+  /** we got eliminated in the running minigame */
+  onOut: () => void = () => {};
+
   /** called when we enter a new minigame with the yaw our spawn faces */
   onEnter: (yaw: number) => void = () => {};
 
   get active() { return !!this.view; }
+  /** the running view's camera wish (see MinigameView.camera) */
+  camera(me: CameraInput): CameraPose | null | undefined {
+    const ctx = this.ctx, view = this.view;
+    if (!ctx || !view?.camera) return undefined;
+    return safe('camera', () => view.camera!(ctx, me));
+  }
   get hudLine(): string {
     const ctx = this.ctx, view = this.view;
     return ctx && view?.hud ? safe('hud', () => view.hud!(ctx)) ?? '' : '';
@@ -88,7 +97,10 @@ export class MinigameHost {
     if (!this.ctx) return;
     for (const e of es) {
       const ev = e as { k?: string; id?: number };
-      if (ev.k === 'out' && typeof ev.id === 'number') this.base.audio.play('death', { gain: ev.id === this.base.myId ? 1 : 0.5 });
+      if (ev.k === 'out' && typeof ev.id === 'number') {
+        this.base.audio.play('death', { gain: ev.id === this.base.myId ? 1 : 0.5 });
+        if (ev.id === this.base.myId) this.onOut();
+      }
       const ctx = this.ctx, view = this.view;
       if (view?.event) safe('event', () => view.event!(ctx, e));
     }

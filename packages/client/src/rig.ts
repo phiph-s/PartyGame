@@ -8,6 +8,20 @@ const BASE_FOV = (100 * Math.PI) / 180; // horizontal, stays consistent across a
 const VIEWMODEL_GROUP = 1;
 /** Viewmodel meshes live on their own layer: only the first-person camera renders them. */
 export const VIEWMODEL_LAYER = 0x10000000;
+/*
+ * Camera layers: world meshes 0x0FFFFFFF. Main camera sees world + viewmodel (not the PiP gun).
+ * PiP sees world minus PIP_HIDDEN (the watched player's own figure) plus its gun model.
+ */
+export const PIP_GUN_LAYER = 0x20000000;
+export const PIP_HIDDEN_LAYER = 0x08000000;
+export const MAIN_CAMERA_MASK = 0x1fffffff;
+export const PIP_CAMERA_MASK = (0x0fffffff & ~PIP_HIDDEN_LAYER) | PIP_GUN_LAYER;
+
+/** Model of a held item (gun/gadget) for other views, e.g. the spectator first-person PiP. */
+export function createHeldItemModel(scene: Scene, item: ItemId): Mesh | null {
+  const parts = GUNS[item];
+  return parts ? buildGun(scene, parts) : null;
+}
 
 /** Low-poly gun from colored boxes, merged (one draw call). Forward is +Z. */
 function buildGun(scene: Scene, parts: [number, number, number, number, number, number, string][]): Mesh {
@@ -43,6 +57,26 @@ const GUNS: Partial<Record<ItemId, [number, number, number, number, number, numb
   magnet: [
     [0.05, 0.05, 0.3, -0.07, 0.02, 0.2, RED], [0.05, 0.05, 0.3, 0.07, 0.02, 0.2, RED], [0.19, 0.05, 0.06, 0, 0.02, 0.03, RED],
     [0.055, 0.055, 0.06, -0.07, 0.02, 0.37, METAL_L], [0.055, 0.055, 0.06, 0.07, 0.02, 0.37, METAL_L], [0.05, 0.12, 0.06, 0, -0.06, -0.02, METAL],
+  ],
+  // held in the hand (thrown / handheld gadgets)
+  grenade: [
+    [0.1, 0.12, 0.1, 0, 0.0, 0.12, '#3d6b35'], [0.11, 0.03, 0.11, 0, 0.02, 0.12, '#2c4f27'], [0.04, 0.04, 0.04, 0, 0.08, 0.12, METAL_L],
+    [0.012, 0.05, 0.03, 0.03, 0.08, 0.12, METAL_L], [0.03, 0.03, 0.03, 0.05, 0.1, 0.12, '#d8d8d8'],
+  ],
+  boomerang: [
+    [0.06, 0.02, 0.3, -0.06, 0.0, 0.15, '#e8b04a'], [0.06, 0.02, 0.3, 0.06, 0.0, 0.15, '#e8b04a'], [0.18, 0.025, 0.07, 0, 0.0, 0.29, '#c98a2c'],
+    [0.02, 0.022, 0.2, -0.06, 0.0, 0.15, '#ff5a5f'],
+  ],
+  swapper: [
+    [0.06, 0.06, 0.34, 0, 0.03, 0.2, '#3b2a5a'], [0.09, 0.09, 0.05, 0, 0.03, 0.38, '#c47dff'], [0.04, 0.04, 0.04, 0, 0.03, 0.41, '#7fe9ff'],
+    [0.08, 0.08, 0.16, 0, 0.0, 0.02, '#5a3f8a'], [0.05, 0.11, 0.06, 0, -0.07, -0.02, METAL],
+  ],
+  thief: [
+    [0.04, 0.04, 0.4, 0, 0.03, 0.22, METAL_L], [0.12, 0.02, 0.05, 0, 0.03, 0.43, '#8a5bd6'], [0.02, 0.06, 0.05, -0.05, 0.0, 0.45, '#8a5bd6'],
+    [0.02, 0.06, 0.05, 0.05, 0.0, 0.45, '#8a5bd6'], [0.06, 0.12, 0.06, 0, -0.06, -0.02, '#3b2a5a'],
+  ],
+  meteor: [
+    [0.035, 0.035, 0.3, 0, 0.0, 0.14, '#7a4d27'], [0.07, 0.07, 0.08, 0, 0.0, 0.32, '#ff5a1a'], [0.045, 0.045, 0.05, 0, 0.0, 0.38, '#ffd34d'],
   ],
 };
 
@@ -90,7 +124,7 @@ export class FirstPersonRig {
     cam.maxZ = 1000;
     cam.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED;
     cam.fov = BASE_FOV;
-    cam.layerMask = 0xffffffff; // world + viewmodel
+    cam.layerMask = MAIN_CAMERA_MASK; // world + viewmodel
     this.camera = cam;
 
     this.mat = new StandardMaterial('vmHands', scene);
@@ -127,6 +161,12 @@ export class FirstPersonRig {
       this.guns.set(id, gun);
     }
   }
+
+  /** death camera: seconds since death, -1 = alive */
+  private deadT = -1;
+  die() { this.deadT = 0; this.setViewmodelVisible(false); }
+  revive() { this.deadT = -1; }
+  get dead() { return this.deadT >= 0; }
 
   /** Hide hands/guns/held die (menu, ceremony). */
   setViewmodelVisible(on: boolean) {
@@ -197,6 +237,15 @@ export class FirstPersonRig {
     const side = s.vx * Math.cos(yaw) - s.vz * Math.sin(yaw);
     this.roll = damp(this.roll, -side * 0.0035, 10, dt);
     cam.rotation.set(pitch, yaw, this.roll);
+    if (this.deadT >= 0) {
+      // you died: fall over sideways to the ground
+      this.deadT += dt;
+      const e = Math.min(1, this.deadT / 0.6);
+      const f = e * e * (3 - 2 * e);
+      cam.position.y -= f * 1.15;
+      cam.rotation.z += f * 1.25;
+      cam.rotation.x += f * 0.35;
+    }
 
     this.fovKick = damp(this.fovKick, run * 0.06, 6, dt);
     if (!this.weapon) this.adsTarget = 0;

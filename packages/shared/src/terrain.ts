@@ -20,12 +20,12 @@ function valueNoise(x: number, z: number): number {
   const a = hash2(xi, zi), b = hash2(xi + 1, zi), c = hash2(xi, zi + 1), d = hash2(xi + 1, zi + 1);
   return a + (b - a) * u + (c - a) * w + (a - b - c + d) * u * w;
 }
-function fbm(x: number, z: number): number {
+export function fbm(x: number, z: number): number {
   let s = 0, amp = 0.5, f = 1;
   for (let i = 0; i < 4; i++) { s += valueNoise(x * f, z * f) * amp; f *= 2; amp *= 0.5; }
   return s / 0.9375;
 }
-const smoothstep = (a: number, b: number, x: number) => {
+export const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -51,7 +51,8 @@ export interface TerrainMesh {
 }
 
 /** Jittered grid so the low-poly facets look organic. */
-export function buildTerrainMesh(): TerrainMesh {
+export function buildTerrainMesh(height: (x: number, z: number) => number = terrainHeight, size = WORLD_SIZE, grid = GRID): TerrainMesh {
+  const GRID = grid, WORLD_SIZE = size;
   const n = GRID + 1;
   const cell = WORLD_SIZE / GRID;
   const positions = new Float32Array(n * n * 3);
@@ -64,7 +65,7 @@ export function buildTerrainMesh(): TerrainMesh {
       const z = -WORLD_SIZE / 2 + j * cell + jz;
       const k = (j * n + i) * 3;
       positions[k] = x;
-      positions[k + 1] = terrainHeight(x, z);
+      positions[k + 1] = height(x, z);
       positions[k + 2] = z;
     }
   }

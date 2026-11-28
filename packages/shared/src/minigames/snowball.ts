@@ -26,6 +26,9 @@ export const SNOW = {
   /** refill zone radius around a pile, seconds per ball while standing in it */
   pileRadius: 1.9,
   pileRefill: 0.3,
+  /** snow on a pile: each ball taken uses one; regrows one every pileRegrow seconds */
+  pileStock: 6,
+  pileRegrow: 4,
   /** passive regen: one ball every n seconds */
   regen: 6,
   /** victim can't be scored on again for this long */

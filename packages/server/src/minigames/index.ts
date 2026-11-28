@@ -20,6 +20,13 @@ import { createPaint } from './paint.ts';
 import { createBoulders } from './boulders.ts';
 import { createSoccer } from './soccer.ts';
 import { createTrampoline } from './trampoline.ts';
+import { createTimetrial } from './timetrial.ts';
+import { createKart } from './kart.ts';
+import { createTanks } from './tanks.ts';
+import { createTdm } from './tdm.ts';
+import { createMaze } from './maze.ts';
+import { createUphill } from './uphill.ts';
+import { createTron } from './tron.ts';
 
 /** id -> factory for the server-side rules */
 export const MINIGAME_SERVERS: Record<string, MinigameServerFactory> = {
@@ -44,4 +51,11 @@ export const MINIGAME_SERVERS: Record<string, MinigameServerFactory> = {
   boulders: createBoulders,
   soccer: createSoccer,
   trampoline: createTrampoline,
+  timetrial: createTimetrial,
+  kart: createKart,
+  tanks: createTanks,
+  tdm: createTdm,
+  maze: createMaze,
+  uphill: createUphill,
+  tron: createTron,
 };

@@ -1,7 +1,7 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Color3, Matrix, Mesh, MeshBuilder, Quaternion, StandardMaterial, Vector3, VertexBuffer, type Scene, type ShadowGenerator } from '@babylonjs/core';
 import type { DiceThrow } from '@party/shared/game.ts';
-import { createLevelWorld, type Level } from '@party/shared/level.ts';
+import { addLevelColliders, type Level, type LevelColliders } from '@party/shared/level.ts';
 import { Spring } from '@party/shared/spring.ts';
 
 /*
@@ -88,7 +88,7 @@ export interface DiceCallbacks {
   onSettle(values: number[]): void;
 }
 
-const MAX_DICE = 2;
+const MAX_DICE = 3;
 
 interface Die {
   mesh: Mesh;
@@ -104,7 +104,7 @@ interface Die {
 }
 
 /**
- * Throws 1-2 dice. All dice of a throw are simulated together in one world, so they
+ * Throws 1-3 dice. All dice of a throw are simulated together in one world, so they
  * bump into each other, then played back.
  */
 export class DiceRoller {
@@ -119,9 +119,11 @@ export class DiceRoller {
   private tmpQ = new Quaternion();
   private tmpQ2 = new Quaternion();
 
+  private statics: LevelColliders;
+
   constructor(scene: Scene, level: Level, shadow: ShadowGenerator, cb: DiceCallbacks) {
-    this.world = createLevelWorld(level);
-    this.world.gravity = { x: 0, y: GRAVITY, z: 0 };
+    this.world = new RAPIER.World({ x: 0, y: GRAVITY, z: 0 });
+    this.statics = addLevelColliders(this.world, level);
     this.world.timestep = SIM_DT;
     for (let i = 0; i < MAX_DICE; i++) {
       const mesh = createDieMesh(scene, 'thrownDie');
@@ -134,6 +136,13 @@ export class DiceRoller {
     }
     this.cb = cb;
   }
+
+  /** new map: swap the static colliders the dice bounce on */
+  setLevel(level: Level) {
+    this.statics.dispose();
+    this.statics = addLevelColliders(this.world, level);
+  }
+  setGates(blocked: readonly string[]) { this.statics.setGates(blocked); }
 
   get active() { return this.playing; }
   /** first die mesh (tests / debugging) */

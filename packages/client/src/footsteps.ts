@@ -1,7 +1,6 @@
 import { TILE_RADIUS } from '@party/shared/board.ts';
 import type { Level } from '@party/shared/level.ts';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, MODE_SCRIPTED } from '@party/shared/movement.ts';
-import { terrainHeight } from '@party/shared/terrain.ts';
 import type { Audio, Sfx } from './audio.ts';
 
 export type Surface = 'grass' | 'stone' | 'wood' | 'sand' | 'water';
@@ -21,12 +20,18 @@ export function surfaceAt(level: Level, x: number, feetY: number, z: number): Su
     // box footprint in its local frame
     const dx = x - b.x, dz = z - b.z, c = Math.cos(b.yaw), s = Math.sin(b.yaw);
     const lx = dx * c - dz * s, lz = dx * s + dz * c;
-    if (Math.abs(lx) <= b.hx + 0.2 && Math.abs(lz) <= b.hz + 0.2) return b.kind === 'stone' ? 'stone' : 'wood';
+    if (Math.abs(lx) <= b.hx + 0.2 && Math.abs(lz) <= b.hz + 0.2) return b.kind === 'wood' || b.kind === 'plank' || b.kind === 'crate' ? 'wood' : 'stone';
   }
-  const h = terrainHeight(x, z);
-  if (feetY < 0.05) return 'water';
+  for (const c of level.cyls) {
+    if (c.collide === false || Math.abs(feetY - (c.y + c.hh)) > 0.35) continue;
+    if (Math.hypot(x - c.x, z - c.z) <= (c.rTop ?? c.r)) return c.kind === 'grass' ? 'grass' : c.kind === 'sand' ? 'sand' : c.kind === 'wood' || c.kind === 'plank' ? 'wood' : 'stone';
+  }
+  const ground = level.ground;
+  const h = ground(x, z);
+  if (level.terrain && feetY < 0.05) return 'water';
+  if (!level.terrain || Math.abs(feetY - h) > 0.6) return 'wood';
   if (h < 0.75) return 'sand';
-  const slope = Math.hypot(terrainHeight(x + 0.5, z) - h, terrainHeight(x, z + 0.5) - h) / 0.5;
+  const slope = Math.hypot(ground(x + 0.5, z) - h, ground(x, z + 0.5) - h) / 0.5;
   if (slope > 0.95 || h > 6.8) return 'stone';
   return 'grass';
 }
@@ -34,7 +39,7 @@ export function surfaceAt(level: Level, x: number, feetY: number, z: number): Su
 /** Distance-based footfalls (not time-based): steps match the actual ground covered. */
 export class Footsteps {
   private acc = new Map<number, number>();
-  private level: Level;
+  level: Level;
   private audio: Audio;
 
   constructor(level: Level, audio: Audio) {

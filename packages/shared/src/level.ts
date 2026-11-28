@@ -1,101 +1,89 @@
 import RAPIER from '@dimforge/rapier3d-compat';
 import { MAX_PLAYERS } from './constants.ts';
-import { buildTestBoard, STALL, stallPose, TILE_RADIUS, type BoardDef } from './board.ts';
+import { STALL, stallPose, TILE_RADIUS, type BoardDef } from './board.ts';
 import { MODE_FREE, newCharState, type CharState } from './movement.ts';
-import { buildTerrainMesh, hash2, terrainHeight, type TerrainMesh } from './terrain.ts';
+import type { TerrainMesh } from './terrain.ts';
+import { getMap } from './maps/index.ts';
 
 export { terrainHeight, WORLD_SIZE, GRID } from './terrain.ts';
 export type { TerrainMesh } from './terrain.ts';
 
 /*
- * Test island. Generated deterministically from code so client (render) and
- * server (collision) agree without an asset pipeline yet. Real maps will come
- * from Blender glTF + board.json; this keeps the same shape: one terrain
- * trimesh + a list of static props.
+ * A level = the static world of one map (see maps/). Generated deterministically from code so
+ * client (render) and server (collision) agree without an asset pipeline: an optional terrain
+ * trimesh + static boxes/cylinders/trees/rocks + the board graph. Purely visual extras that a
+ * map's client view animates live in `deco`.
  */
 
-export type BoxKind = 'wood' | 'stone' | 'crate';
-export interface BoxProp { x: number; y: number; z: number; hx: number; hy: number; hz: number; yaw: number; kind: BoxKind }
-export interface TreeProp { x: number; y: number; z: number; scale: number; yaw: number; kind: 'pine' | 'round' }
+export type BoxKind = 'wood' | 'stone' | 'crate' | 'brick' | 'plank' | 'roof' | 'grass' | 'dark' | 'cloth' | 'metal' | 'sand' | 'rock';
+export interface BoxProp {
+  x: number; y: number; z: number; hx: number; hy: number; hz: number; yaw: number; kind: BoxKind;
+  /** hex color override */
+  color?: string;
+  /** default true */
+  collide?: boolean;
+  /** default true (false = invisible wall) */
+  visible?: boolean;
+  /** collider only active while this gate is open (see BoardDef.gates) */
+  gate?: string;
+  /** tagged props are not merged: the map's client view animates them */
+  tag?: string;
+}
+/** Vertical cylinder / prism / frustum (rTop: 0 = cone). */
+export interface CylProp {
+  x: number; y: number; z: number;
+  r: number; rTop?: number; hh: number; tess?: number; yaw?: number; kind: BoxKind;
+  color?: string; collide?: boolean; visible?: boolean; gate?: string; tag?: string;
+}
+export interface TreeProp { x: number; y: number; z: number; scale: number; yaw: number; kind: 'pine' | 'round' | 'palm' }
 export interface RockProp { x: number; y: number; z: number; scale: number; yaw: number }
+/** Visual-only map decoration, interpreted by the map's client view (torches, banners, ...). */
+export interface DecoProp { kind: string; x: number; y: number; z: number; yaw?: number; s?: number; h?: number; c?: string; tag?: string }
 
 export interface Level {
-  terrain: TerrainMesh;
+  mapId: string;
+  /** optional ground mesh (collides) */
+  terrain: TerrainMesh | null;
+  /** analytic height of the terrain (very low where there is none) */
+  ground: (x: number, z: number) => number;
   board: BoardDef;
   boxes: BoxProp[];
+  cyls: CylProp[];
   trees: TreeProp[];
   rocks: RockProp[];
+  deco: DecoProp[];
+  /** lobby spawn circle */
+  spawn: { x: number; z: number; r: number };
 }
 
 export const TREE_TRUNK_RADIUS = 0.28;
 export const TREE_TRUNK_HEIGHT = 1.6;
+export const NO_GROUND = -50;
 
-export function buildLevel(): Level {
-  const board = buildTestBoard();
-  const stalls = board.nodes.filter((n) => n.type === 'shop').map(stallPose);
-  const nearBoard = (x: number, z: number, r: number) => {
-    for (const st of stalls) if (Math.hypot(st.x - x, st.z - z) < r * 0.8) return true;
-    for (const n of board.nodes) {
-      if (Math.hypot(n.x - x, n.z - z) < r) return true;
-      for (const m of n.next) {
-        const o = board.nodes[m];
-        if (Math.hypot((n.x + o.x) / 2 - x, (n.z + o.z) / 2 - z) < r * 0.8) return true;
-      }
-    }
-    return false;
-  };
-  const boxes: BoxProp[] = [];
-  const ground = (x: number, z: number) => terrainHeight(x, z);
+/** Build a map's level (default: the test island). Deterministic. */
+export function buildLevel(mapId = 'insel'): Level {
+  return getMap(mapId).build();
+}
 
-  // Spiral jump tower next to the plaza: tests jump height, coyote time, landing.
-  const cx = 11, cz = 4;
-  const base = ground(cx, cz);
-  for (let i = 0; i < 9; i++) {
-    const a = i * 0.85;
-    const r = 3.2;
-    boxes.push({
-      x: cx + Math.cos(a) * r, y: base + 0.6 + i * 1.05, z: cz + Math.sin(a) * r,
-      hx: 0.9, hy: 0.2, hz: 0.9, yaw: -a, kind: i % 2 ? 'wood' : 'stone',
-    });
+/** Highest walkable surface at (x, z) at or below `below` (terrain, box and cylinder tops). */
+export function levelSurface(level: Level, x: number, z: number, below = Infinity): number {
+  let best = level.terrain ? level.ground(x, z) : NO_GROUND;
+  if (best > below) best = NO_GROUND;
+  for (const b of level.boxes) {
+    if (b.collide === false) continue;
+    const top = b.y + b.hy;
+    if (top > below || top <= best) continue;
+    const dx = x - b.x, dz = z - b.z, c = Math.cos(b.yaw), s = Math.sin(b.yaw);
+    const lx = dx * c - dz * s, lz = dx * s + dz * c;
+    if (Math.abs(lx) <= b.hx && Math.abs(lz) <= b.hz) best = top;
   }
-  boxes.push({ x: cx, y: base + 5, z: cz, hx: 0.6, hy: 5, hz: 0.6, yaw: 0, kind: 'stone' }); // pillar
-  boxes.push({ x: cx, y: base + 10.2, z: cz, hx: 1.6, hy: 0.2, hz: 1.6, yaw: 0.4, kind: 'wood' }); // top
-
-  // Crates around the plaza (autostep / jumping onto low obstacles).
-  const crates: [number, number, number][] = [[-4, 3, 0.4], [-5, 4.6, 0.2], [-3.2, 5.5, 0.9], [3, -6, 0.6], [-8, -3, 0.1]];
-  for (const [x, z, yaw] of crates) {
-    boxes.push({ x, y: ground(x, z) + 0.45, z, hx: 0.45, hy: 0.45, hz: 0.45, yaw, kind: 'crate' });
+  for (const cy of level.cyls) {
+    if (cy.collide === false) continue;
+    const top = cy.y + cy.hh;
+    if (top > below || top <= best) continue;
+    if (Math.hypot(x - cy.x, z - cy.z) <= (cy.rTop ?? cy.r) * 0.92) best = top;
   }
-  // A low step (autostep height test) and a wall.
-  boxes.push({ x: 0, y: ground(0, -5) + 0.15, z: -5, hx: 2, hy: 0.3, hz: 0.6, yaw: 0, kind: 'stone' });
-  boxes.push({ x: -7, y: ground(-7, 6) + 1.2, z: 6, hx: 3, hy: 1.5, hz: 0.4, yaw: 0.7, kind: 'stone' });
-
-  // A pier out over the water.
-  for (let i = 0; i < 6; i++) {
-    const x = 0, z = -30 - i * 2.2;
-    boxes.push({ x, y: 0.55, z, hx: 1.2, hy: 0.12, hz: 1.1, yaw: (hash2(i, 99) - 0.5) * 0.06, kind: 'wood' });
-  }
-
-  // Scatter trees and rocks deterministically on grassy land.
-  const trees: TreeProp[] = [];
-  const rocks: RockProp[] = [];
-  for (let i = 0; i < 400 && trees.length < 55; i++) {
-    const x = (hash2(i, 1) - 0.5) * 90, z = (hash2(i, 2) - 0.5) * 90;
-    const h = ground(x, z);
-    if (h < 1.1 || h > 6.5 || Math.hypot(x, z) < 10) continue;
-    if (Math.hypot(x - cx, z - cz) < 6) continue;
-    if (Math.abs(x) < 3 && z < -18) continue; // keep pier path clear
-    if (nearBoard(x, z, 3.2)) continue;
-    trees.push({ x, y: h, z, scale: 0.8 + hash2(i, 3) * 0.7, yaw: hash2(i, 4) * 6.28, kind: hash2(i, 5) > 0.45 ? 'pine' : 'round' });
-  }
-  for (let i = 0; i < 200 && rocks.length < 30; i++) {
-    const x = (hash2(i, 11) - 0.5) * 95, z = (hash2(i, 12) - 0.5) * 95;
-    const h = ground(x, z);
-    if (h < 0.2 || Math.hypot(x, z) < 8 || nearBoard(x, z, 2.5)) continue;
-    rocks.push({ x, y: h, z, scale: 0.3 + hash2(i, 13) * 0.9, yaw: hash2(i, 14) * 6.28 });
-  }
-
-  return { terrain: buildTerrainMesh(), board, boxes, trees, rocks };
+  return best;
 }
 
 let rapierReady: Promise<void> | null = null;
@@ -104,53 +92,115 @@ export function initPhysics(): Promise<void> {
   return rapierReady;
 }
 
+function yawQuat(yaw: number) { return { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }; }
+
+/** Convex frustum with `n` corners, matching Babylon's CreateCylinder(tessellation n). */
+function frustumHull(r: number, rTop: number, hh: number, n: number): RAPIER.ColliderDesc {
+  const pts: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const c = Math.cos(a), s = -Math.sin(a);
+    pts.push(c * r, -hh, s * r);
+    if (rTop > 0.01) pts.push(c * rTop, hh, s * rTop);
+  }
+  if (rTop <= 0.01) pts.push(0, hh, 0);
+  return RAPIER.ColliderDesc.convexHull(new Float32Array(pts)) ?? RAPIER.ColliderDesc.cylinder(hh, r);
+}
+
+/**
+ * The static colliders of a level inside a Rapier world (server room world, client prediction
+ * world, dice world). Switching maps = dispose + add the new level's colliders into the same
+ * world, so characters/arenas living in that world stay valid.
+ */
+export class LevelColliders {
+  private world: RAPIER.World;
+  private all: RAPIER.Collider[] = [];
+  private gated: { gate: string; c: RAPIER.Collider }[] = [];
+  private blockedKey = '';
+
+  constructor(world: RAPIER.World, level: Level) {
+    this.world = world;
+    const add = (desc: RAPIER.ColliderDesc, gate?: string) => {
+      const c = world.createCollider(desc);
+      this.all.push(c);
+      if (gate) this.gated.push({ gate, c });
+    };
+    if (level.terrain) add(RAPIER.ColliderDesc.trimesh(level.terrain.positions, level.terrain.indices));
+    for (const b of level.boxes) {
+      if (b.collide === false) continue;
+      add(RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz).setTranslation(b.x, b.y, b.z).setRotation(yawQuat(b.yaw)), b.gate);
+    }
+    for (const c of level.cyls) {
+      if (c.collide === false) continue;
+      add(frustumHull(c.r, c.rTop ?? c.r, c.hh, c.tess ?? 12).setTranslation(c.x, c.y, c.z).setRotation(yawQuat(c.yaw ?? 0)), c.gate);
+    }
+    for (const t of level.trees) {
+      const hh = (TREE_TRUNK_HEIGHT * t.scale) / 2;
+      add(RAPIER.ColliderDesc.cylinder(hh + 0.5, TREE_TRUNK_RADIUS * t.scale).setTranslation(t.x, t.y + hh - 0.5, t.z));
+    }
+    for (const n of level.board.nodes) {
+      const hh = (n.y - n.baseY) / 2;
+      add(RAPIER.ColliderDesc.cylinder(hh, TILE_RADIUS).setTranslation(n.x, n.baseY + hh, n.z));
+    }
+    // market stall counters next to shop tiles (players can't walk through them)
+    for (const n of level.board.nodes) {
+      if (n.type !== 'shop') continue;
+      const st = stallPose(n);
+      add(RAPIER.ColliderDesc.cuboid(STALL.hx, STALL.hy, STALL.hz).setTranslation(st.x, st.y + STALL.hy, st.z).setRotation(yawQuat(st.yaw)));
+    }
+    world.step(); // populate the broad phase so scene queries see the statics
+  }
+
+  /** Disable colliders whose gate is closed (idempotent). */
+  setGates(blocked: readonly string[]) {
+    const key = [...blocked].sort().join(',');
+    if (key === this.blockedKey) return;
+    this.blockedKey = key;
+    for (const g of this.gated) g.c.setEnabled(!blocked.includes(g.gate));
+    this.world.step();
+  }
+
+  dispose() {
+    for (const c of this.all) this.world.removeCollider(c, false);
+    this.all = [];
+    this.gated = [];
+    this.world.step();
+  }
+}
+
+export function addLevelColliders(world: RAPIER.World, level: Level): LevelColliders {
+  return new LevelColliders(world, level);
+}
+
 /** Static world colliders. Same on client and server. */
 export function createLevelWorld(level: Level): RAPIER.World {
   const world = new RAPIER.World({ x: 0, y: 0, z: 0 }); // gravity handled by the controller
-  world.createCollider(RAPIER.ColliderDesc.trimesh(level.terrain.positions, level.terrain.indices));
-  for (const b of level.boxes) {
-    world.createCollider(
-      RAPIER.ColliderDesc.cuboid(b.hx, b.hy, b.hz)
-        .setTranslation(b.x, b.y, b.z)
-        .setRotation({ x: 0, y: Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) }),
-    );
-  }
-  for (const t of level.trees) {
-    const hh = (TREE_TRUNK_HEIGHT * t.scale) / 2;
-    world.createCollider(RAPIER.ColliderDesc.cylinder(hh + 0.5, TREE_TRUNK_RADIUS * t.scale).setTranslation(t.x, t.y + hh - 0.5, t.z));
-  }
-  for (const n of level.board.nodes) {
-    const hh = (n.y - n.baseY) / 2;
-    world.createCollider(RAPIER.ColliderDesc.cylinder(hh, TILE_RADIUS).setTranslation(n.x, n.baseY + hh, n.z));
-  }
-  // market stall counters next to shop tiles (players can't walk through them)
-  for (const n of level.board.nodes) {
-    if (n.type !== 'shop') continue;
-    const st = stallPose(n);
-    world.createCollider(
-      RAPIER.ColliderDesc.cuboid(STALL.hx, STALL.hy, STALL.hz)
-        .setTranslation(st.x, st.y + STALL.hy, st.z)
-        .setRotation({ x: 0, y: Math.sin(st.yaw / 2), z: 0, w: Math.cos(st.yaw / 2) }),
-    );
-  }
-  world.step(); // populate the broad phase so scene queries see the statics
+  new LevelColliders(world, level);
   return world;
 }
 
-export function spawnPoint(id: number): CharState {
+/** Lobby spawn of a player slot on this level (capsule center, facing the spawn center). */
+export function levelSpawn(level: Level, id: number): CharState {
   const a = (id / MAX_PLAYERS) * Math.PI * 2;
-  const x = Math.cos(a) * 3, z = Math.sin(a) * 3;
-  // face the center
-  return newCharState(x, terrainHeight(x, z) + 1.4, z, Math.atan2(-x, -z));
+  const { x: cx, z: cz, r } = level.spawn;
+  const x = cx + Math.cos(a) * r, z = cz + Math.sin(a) * r;
+  return newCharState(x, levelSurface(level, x, z, 200) + 1.4, z, Math.atan2(cx - x, cz - z));
 }
 
-export function respawnInto(id: number) {
+let defaultLevel: Level | null = null;
+/** Spawn on the default map (test island). Prefer `levelSpawn`. */
+export function spawnPoint(id: number): CharState {
+  defaultLevel ??= buildLevel();
+  return levelSpawn(defaultLevel, id);
+}
+
+export function respawnInto(id: number, spawn: (id: number) => CharState = spawnPoint) {
   return (s: CharState) => {
     if (s.mode !== MODE_FREE) {
       // on the board: back onto your tile
       s.px = s.ax; s.py = s.ay + 1.2; s.pz = s.az;
     } else {
-      const p = spawnPoint(id);
+      const p = spawn(id);
       s.px = p.px; s.py = p.py; s.pz = p.pz;
     }
     s.vx = s.vy = s.vz = 0;

@@ -2,6 +2,7 @@ import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformN
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, MOVE } from '@party/shared/movement.ts';
 import { damp, lerpAngle, Spring } from '@party/shared/spring.ts';
 import type { RemoteView } from './remotes.ts';
+import { VehicleModel } from './vehicle.ts';
 
 /*
  * Player figure made of a few rigid parts (body, head, floating hands),
@@ -39,10 +40,13 @@ export class Figure {
   private color: string;
   private flash = 0;
   private targeted = false;
+  private scene: Scene;
+  private vehicle: VehicleModel | null = null;
 
   constructor(scene: Scene, color: string, shadow: ShadowGenerator) {
     this.shadow = shadow;
     this.color = color;
+    this.scene = scene;
     // name tag: billboard with its own little canvas, unlit and unfogged so it stays readable
     this.tagTex = new DynamicTexture('tag', { width: 512, height: 128 }, scene, true);
     this.tagTex.hasAlpha = true;
@@ -98,15 +102,74 @@ export class Figure {
     for (const m of this.meshes) { m.isPickable = false; shadow.addShadowCaster(m, false); }
   }
 
+  /** death animation: seconds since death (-1 = alive) */
+  private deadT = -1;
+  private ghost: Mesh | null = null;
+  private lastX = 0;
+  private lastZ = 0;
+  private baseColor = new Color3();
+
+  /** Collapse, turn grey, a little ghost rises. Ends on its own or when the player is teleported. */
+  die() {
+    this.deadT = 0;
+    this.baseColor.copyFrom(this.mat.diffuseColor);
+    if (!this.ghost) {
+      const scene = this.root.getScene();
+      const g = MeshBuilder.CreateIcoSphere('ghost', { radius: 0.32, subdivisions: 1, flat: true }, scene);
+      g.scaling.set(1, 1.25, 1);
+      const gm = new StandardMaterial('ghostMat', scene);
+      gm.diffuseColor = Color3.White();
+      gm.emissiveColor = new Color3(0.7, 0.75, 0.85);
+      gm.alpha = 0.6;
+      g.material = gm;
+      g.isPickable = false;
+      for (const sx of [-1, 1]) {
+        const eye = MeshBuilder.CreateIcoSphere('ghostEye', { radius: 0.05, subdivisions: 1 }, scene);
+        eye.position.set(sx * 0.11, 0.06, 0.28);
+        eye.material = eyeMat;
+        eye.parent = g;
+      }
+      this.ghost = g;
+    }
+    this.ghost.setEnabled(true);
+  }
+
+  private revive() {
+    this.deadT = -1;
+    this.ghost?.setEnabled(false);
+    this.mat.diffuseColor.copyFrom(this.baseColor);
+    this.pivot.rotation.z = 0;
+  }
+
   update(v: RemoteView, dt: number) {
+    // a big jump in position = teleported (graveyard): the death animation is over
+    if (this.deadT >= 0 && Math.hypot(v.x - this.lastX, v.z - this.lastZ) > 3) this.revive();
+    this.lastX = v.x; this.lastZ = v.z;
     this.root.position.set(v.x, v.y - FOOT_OFFSET, v.z);
-    this.yaw = lerpAngle(this.yaw, v.yaw, 1 - Math.exp(-28 * dt));
+    // in a vehicle: the body faces the hull heading and sits in the seat
+    const inVeh = v.vc > 0;
+    if ((this.vehicle?.kind ?? 0) !== v.vc) {
+      this.vehicle?.dispose();
+      this.vehicle = inVeh ? new VehicleModel(this.scene, v.vc, this.color, this.shadow) : null;
+      this.root.scaling.setAll(inVeh ? 0.78 : 1);
+    }
+    this.yaw = lerpAngle(this.yaw, inVeh ? v.hd : v.yaw, 1 - Math.exp(-28 * dt));
     this.root.rotation.y = this.yaw;
+    if (this.vehicle) {
+      const sn = Math.sin(v.hd), cs = Math.cos(v.hd);
+      this.vehicle.update({
+        x: v.x, y: v.y, z: v.z, hd: v.hd, yaw: v.yaw,
+        speed: v.vx * sn + v.vz * cs, side: v.vx * cs - v.vz * sn,
+        boost: v.bt > 0, grounded: v.grounded,
+      }, dt);
+      const st = this.vehicle.seat.position; // local to the (unrotated-in-x/z) body
+      this.root.position.set(v.x + st.x * cs + st.z * sn, v.y - FOOT_OFFSET + st.y, v.z - st.x * sn + st.z * cs);
+    }
 
     const sin = Math.sin(this.yaw), cos = Math.cos(this.yaw);
     const fwd = v.vx * sin + v.vz * cos;
     const side = v.vx * cos - v.vz * sin;
-    const speed = Math.hypot(v.vx, v.vz);
+    const speed = inVeh ? 0 : Math.hypot(v.vx, v.vz); // seated: no running animation
     const run = Math.min(1, speed / MOVE.maxSpeed);
 
     // landing squash / takeoff stretch
@@ -115,9 +178,9 @@ export class Figure {
     this.wasGrounded = v.grounded;
     this.lastVy = v.vy;
 
-    this.leanF.target = Math.max(-0.32, Math.min(0.32, fwd * 0.045));
-    this.leanS.target = Math.max(-0.25, Math.min(0.25, -side * 0.035));
-    this.handLift.target = v.grounded ? 0 : 1;
+    this.leanF.target = inVeh ? 0 : Math.max(-0.32, Math.min(0.32, fwd * 0.045));
+    this.leanS.target = Math.max(-0.25, Math.min(0.25, -side * (inVeh ? 0.015 : 0.035)));
+    this.handLift.target = v.grounded || inVeh ? 0 : 1;
     const sq = this.squash.update(dt);
     this.pivot.rotation.x = this.leanF.update(dt);
     this.pivot.rotation.z = this.leanS.update(dt);
@@ -141,6 +204,27 @@ export class Figure {
     this.head.rotation.x = v.pitch * 0.55;
     this.head.position.y = 1.28 + sq * -0.03;
 
+    if (this.deadT >= 0) {
+      this.deadT += dt;
+      const e = Math.min(1, this.deadT / 0.45);
+      const fall = e * e * (3 - 2 * e);
+      this.pivot.rotation.z = fall * 1.45;      // topple over sideways
+      this.pivot.rotation.x = 0;
+      this.pivot.position.y = -fall * 0.25;
+      const grey = (this.baseColor.r + this.baseColor.g + this.baseColor.b) / 3 * 0.6;
+      const k = Math.min(1, this.deadT / 0.8);
+      this.mat.diffuseColor.set(
+        this.baseColor.r + (grey - this.baseColor.r) * k,
+        this.baseColor.g + (grey - this.baseColor.g) * k,
+        this.baseColor.b + (grey - this.baseColor.b) * k,
+      );
+      if (this.ghost) {
+        const rise = Math.max(0, this.deadT - 0.35);
+        this.ghost.position.set(v.x + Math.sin(this.deadT * 4) * 0.15, v.y - FOOT_OFFSET + 0.8 + rise * 1.4, v.z);
+        (this.ghost.material as StandardMaterial).alpha = Math.max(0, 0.65 - rise * 0.3);
+      }
+      if (this.deadT > 3) this.revive();
+    }
     this.mat.alpha = v.connected ? 1 : 0.35;
     this.flash = Math.max(0, this.flash - dt * 4);
     const glow = Math.max(this.flash, this.targeted ? 0.35 + Math.sin(performance.now() / 90) * 0.1 : 0);
@@ -159,6 +243,13 @@ export class Figure {
 
   /** Node that moves with the body (lean/squash) — bullet holes attach here. */
   get attach(): TransformNode { return this.pivot; }
+
+  /** Hide this figure in the PiP (it is the person the PiP looks out of). */
+  setPipHidden(on: boolean) {
+    const mask = on ? 0x08000000 : 0x0fffffff;
+    for (const m of this.meshes) m.layerMask = mask;
+    this.tag.layerMask = mask;
+  }
 
   /** Crosshair is on this player while aiming. */
   setTargeted(on: boolean) { this.targeted = on; }
@@ -184,6 +275,8 @@ export class Figure {
   }
 
   dispose() {
+    this.vehicle?.dispose();
+    this.ghost?.dispose();
     this.tag.dispose();
     this.tagMat.dispose();
     this.tagTex.dispose();

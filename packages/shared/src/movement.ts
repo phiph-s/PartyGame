@@ -22,6 +22,12 @@ export interface CharState {
   ky: number;
   /** knockback/stun seconds left: while > 0 the player barely controls their velocity */
   kb: number;
+  /** MODE_VEHICLE: hull heading (rad, same convention as yaw); yaw stays free for camera/turret */
+  hd: number;
+  /** MODE_VEHICLE: vehicle class (VEH_KART / VEH_TANK / VEH_CYCLE), 0 = none */
+  vc: number;
+  /** MODE_VEHICLE: boost seconds left (set by the minigame server: pads, items; kart mini-turbo) */
+  bt: number;
 }
 
 export const MODE_FREE = 0;
@@ -30,6 +36,39 @@ export const MODE_SCRIPTED = 2;
 /** spectator: invisible to others, no collision, flies freely (late joiners, eliminated players) */
 export const MODE_SPECTATE = 3;
 const SPECTATE_SPEED = 14;
+/**
+ * vehicle: steer with moveX (A/D, stick), throttle/brake with moveY (W/S). The mouse only turns
+ * the camera (kart/cycle) or the turret (tank, `yaw`). Collision via the same capsule + KCC.
+ * Kart: hold jump while steering at speed = drift; release after a while = mini-turbo.
+ * (In vehicle mode `jumpBuffer` holds the drift charge in seconds.)
+ */
+export const MODE_VEHICLE = 4;
+export const VEH_KART = 1;
+export const VEH_TANK = 2;
+export const VEH_CYCLE = 3;
+
+export interface VehicleParams {
+  maxSpeed: number; boostSpeed: number; accel: number; boostAccel: number; reverseMax: number; brake: number; coast: number;
+  /** rad/s at full lock */
+  steer: number; /** speed at which steering reaches full authority (0 = turn in place) */ steerFull: number;
+  /** lateral velocity damping per second (high = on rails, low = slides) */
+  grip: number; driftGrip: number; driftSteer: number;
+  /** constant forward speed (cycle), 0 = throttle controlled */
+  cruise: number;
+  hop: number;
+}
+export const VEHICLES: Record<number, VehicleParams> = {
+  [VEH_KART]: { maxSpeed: 22, boostSpeed: 32, accel: 15, boostAccel: 60, reverseMax: 6, brake: 34, coast: 4, steer: 2.3, steerFull: 7, grip: 9, driftGrip: 1.6, driftSteer: 1.35, cruise: 0, hop: 4.5 },
+  [VEH_TANK]: { maxSpeed: 5, boostSpeed: 8, accel: 22, boostAccel: 30, reverseMax: 3.5, brake: 40, coast: 25, steer: 2.2, steerFull: 0, grip: 30, driftGrip: 30, driftSteer: 1, cruise: 0, hop: 0 },
+  [VEH_CYCLE]: { maxSpeed: 13, boostSpeed: 21, accel: 30, boostAccel: 40, reverseMax: 0, brake: 0, coast: 0, steer: 3.1, steerFull: 0, grip: 40, driftGrip: 40, driftSteer: 1, cruise: 13, hop: 0 },
+};
+/** kart mini-turbo: drift at least `min` s -> `short` s of boost, `long` s after `max` */
+export const DRIFT = { min: 0.6, max: 1.5, short: 0.6, long: 1.2, minSpeed: 8 } as const;
+
+/** forward speed of a vehicle (along its heading) */
+export function vehicleSpeed(s: CharState) { return s.vx * Math.sin(s.hd) + s.vz * Math.cos(s.hd); }
+/** true while a kart is drifting */
+export function isDrifting(s: CharState) { return s.mode === MODE_VEHICLE && s.vc === VEH_KART && s.jumpBuffer > 0; }
 
 /*
  * Tuning. Goal: snappy, not floaty.
@@ -94,7 +133,7 @@ export function createCharacterBody(world: RAPIER.World, s: CharState): Characte
 export function newCharState(x: number, y: number, z: number, yaw = 0): CharState {
   return {
     px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, grounded: false, coyote: 0, jumpBuffer: 0, jumpHeld: false,
-    mode: MODE_FREE, ax: 0, ay: 0, az: 0, leash: 0, ky: MOVE.killY, kb: 0,
+    mode: MODE_FREE, ax: 0, ay: 0, az: 0, leash: 0, ky: MOVE.killY, kb: 0, hd: yaw, vc: 0, bt: 0,
   };
 }
 
@@ -105,7 +144,7 @@ export function copyCharState(dst: CharState, src: CharState): CharState {
   dst.grounded = src.grounded; dst.coyote = src.coyote;
   dst.jumpBuffer = src.jumpBuffer; dst.jumpHeld = src.jumpHeld;
   dst.mode = src.mode; dst.ax = src.ax; dst.ay = src.ay; dst.az = src.az; dst.leash = src.leash;
-  dst.ky = src.ky; dst.kb = src.kb;
+  dst.ky = src.ky; dst.kb = src.kb; dst.hd = src.hd; dst.vc = src.vc; dst.bt = src.bt;
   return dst;
 }
 
@@ -167,6 +206,7 @@ export function stepCharacter(
   s.pitch = input.pitch;
   if (s.mode === MODE_SCRIPTED) return; // position is driven by the server (board hops)
   if (s.mode === MODE_SPECTATE) { flySpectator(body, s, input, dt); return; }
+  if (s.mode === MODE_VEHICLE && VEHICLES[s.vc]) { driveVehicle(body, s, input, dt, respawn); return; }
 
   // --- horizontal intent, camera-relative ---
   let mx = input.moveX, my = input.moveY;
@@ -231,5 +271,114 @@ export function stepCharacter(
   s.px = fr(s.px); s.py = fr(s.py); s.pz = fr(s.pz);
   s.vx = fr(s.vx); s.vy = fr(s.vy); s.vz = fr(s.vz);
   s.coyote = fr(s.coyote); s.jumpBuffer = fr(s.jumpBuffer); s.kb = fr(s.kb);
+  syncBody(body, s);
+}
+
+const vehHit = new RAPIER.CharacterCollision();
+/** rad/s the nose turns along a wall it scrapes */
+const VEHICLE_WALL_TURN = 4;
+
+/** One tick of a vehicle (see MODE_VEHICLE). Deterministic like stepCharacter. */
+function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: number, respawn: (s: CharState) => void) {
+  const P = VEHICLES[s.vc];
+  const steerIn = Math.max(-1, Math.min(1, input.moveX));
+  const thr = Math.max(-1, Math.min(1, input.moveY));
+  const jumpDown = (input.buttons & BTN_JUMP) !== 0;
+  let sin = Math.sin(s.hd), cos = Math.cos(s.hd);
+  let fwd = s.vx * sin + s.vz * cos;
+  let lat = s.vx * cos - s.vz * sin;
+  const boosting = s.bt > 0;
+  s.bt = Math.max(0, s.bt - dt);
+  const top = boosting ? P.boostSpeed : P.maxSpeed;
+
+  if (s.kb > 0) s.kb = Math.max(0, s.kb - dt);
+  else if (s.grounded || s.vc !== VEH_KART) {
+    // --- throttle ---
+    if (P.cruise > 0) {
+      const target = boosting ? P.boostSpeed : P.cruise;
+      fwd += Math.sign(target - fwd) * Math.min(Math.abs(target - fwd), (boosting ? P.boostAccel : P.accel) * dt);
+    } else if (boosting) {
+      fwd = Math.min(top, fwd + P.boostAccel * dt);
+    } else if (thr > 0.05) {
+      if (fwd < 0) fwd = Math.min(0, fwd + P.brake * dt);
+      else if (fwd < top) fwd = Math.min(top * thr > fwd ? top * thr : fwd, fwd + P.accel * dt);
+    } else if (thr < -0.05) {
+      if (fwd > 0) fwd = Math.max(0, fwd - P.brake * dt);
+      else fwd = Math.max(-P.reverseMax * -thr, fwd - P.accel * dt);
+    } else {
+      fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), P.coast * dt);
+    }
+    if (fwd > top) fwd = Math.max(top, fwd - P.brake * 0.5 * dt); // after a boost: ease back down
+  }
+
+  // --- drift (kart) ---
+  let drifting = false;
+  if (s.vc === VEH_KART) {
+    if (jumpDown && !s.jumpHeld && s.grounded) { s.vy = P.hop; s.grounded = false; }
+    drifting = jumpDown && fwd > DRIFT.minSpeed && (Math.abs(steerIn) > 0.3 || s.jumpBuffer > 0);
+    if (drifting) s.jumpBuffer += dt;
+    else if (s.jumpBuffer > 0) {
+      if (s.jumpBuffer >= DRIFT.min && fwd > DRIFT.minSpeed) s.bt = Math.max(s.bt, s.jumpBuffer >= DRIFT.max ? DRIFT.long : DRIFT.short);
+      s.jumpBuffer = 0;
+    }
+  } else s.jumpBuffer = 0;
+  s.jumpHeld = jumpDown;
+
+  // --- steering ---
+  const authority = P.steerFull > 0 ? Math.min(1, Math.abs(fwd) / P.steerFull) * Math.sign(fwd || 1) : 1;
+  const turn = steerIn * P.steer * (drifting ? P.driftSteer : 1) * authority;
+  s.hd += turn * dt;
+  if (s.hd > Math.PI) s.hd -= Math.PI * 2; else if (s.hd < -Math.PI) s.hd += Math.PI * 2;
+  // grip: velocity follows the new heading, the rest slides off
+  sin = Math.sin(s.hd); cos = Math.cos(s.hd);
+  const g = drifting ? P.driftGrip : (s.grounded || s.vc !== VEH_KART ? P.grip : 0.5);
+  lat *= Math.exp(-g * dt);
+  s.vx = sin * fwd + cos * lat;
+  s.vz = cos * fwd - sin * lat;
+
+  // --- gravity ---
+  s.vy = Math.max(s.vy - MOVE.gravity * (s.vy > 0 ? 1 : MOVE.fallGravityMult) * dt, -MOVE.maxFallSpeed);
+
+  desired.x = s.vx * dt; desired.y = s.vy * dt; desired.z = s.vz * dt;
+  body.controller.computeColliderMovement(body.collider, desired, undefined, CHARACTER_GROUPS);
+  const m = body.controller.computedMovement();
+  const grounded = body.controller.computedGrounded();
+  // Vehicles keep their momentum: only the part of the velocity that goes into a wall is lost.
+  // (Taking the velocity from the computed movement like on foot would let the controller's
+  // occasional zero-movement ticks on flat ground eat a big chunk of a slowly built-up speed.)
+  const nc = body.controller.numComputedCollisions();
+  for (let i = 0; i < nc; i++) {
+    const c = body.controller.computedCollision(i, vehHit);
+    if (!c) continue;
+    let nx = c.normal1.x, ny = c.normal1.y, nz = c.normal1.z;
+    if (Math.abs(ny) > 0.7) continue; // ground / ceiling
+    const hl = Math.hypot(nx, nz);
+    if (hl < 1e-4) continue;
+    nx /= hl; nz /= hl;
+    if (nx * desired.x + nz * desired.z > 0) { nx = -nx; nz = -nz; } // point out of the wall
+    // only a real block counts: the controller sometimes reports odd normals on flat ground
+    const want = -(desired.x * nx + desired.z * nz), got = -(m.x * nx + m.z * nz);
+    if (want <= 1e-5 || got > want * 0.5) continue;
+    const into = s.vx * nx + s.vz * nz;
+    if (into < 0) { s.vx -= into * nx; s.vz -= into * nz; }
+    // arcade wall scrape: the nose is steered along the wall instead of grinding into it
+    const hs = Math.sin(s.hd), hc = Math.cos(s.hd);
+    const side = hs * nz - hc * nx > 0 ? 1 : -1; // tangent closest to the heading
+    const target = Math.atan2(side * nz, -side * nx);
+    let diff = target - s.hd;
+    diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+    if (Math.abs(diff) < Math.PI * 0.45) s.hd += Math.sign(diff) * Math.min(Math.abs(diff), VEHICLE_WALL_TURN * dt);
+  }
+  if (grounded && s.vy < 0) s.vy = 0;
+  else if (s.vy > 0 && m.y < desired.y * 0.5) s.vy = 0;
+  s.grounded = grounded;
+  s.coyote = 0;
+  s.px += m.x; s.py += m.y; s.pz += m.z;
+  if (s.py < s.ky) respawn(s);
+
+  s.px = fr(s.px); s.py = fr(s.py); s.pz = fr(s.pz);
+  s.vx = fr(s.vx); s.vy = fr(s.vy); s.vz = fr(s.vz);
+  if (s.hd > Math.PI) s.hd -= Math.PI * 2; else if (s.hd < -Math.PI) s.hd += Math.PI * 2;
+  s.hd = fr(s.hd); s.bt = fr(s.bt); s.kb = fr(s.kb); s.jumpBuffer = fr(s.jumpBuffer);
   syncBody(body, s);
 }

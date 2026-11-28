@@ -10,6 +10,8 @@ export interface RemoteView {
   connected: boolean;
   /** movement mode (MODE_SCRIPTED = board hop) */
   mode: number;
+  /** vehicle (MODE_VEHICLE): heading, class (0 = on foot), boosting */
+  hd: number; vc: number; bt: number;
 }
 
 const BUFFER_SIZE = 32;
@@ -70,6 +72,7 @@ export class RemoteBuffer {
         grounded: tt < 0.5 ? sa.grounded : sb.grounded,
         connected: pb.connected,
         mode: sb.mode,
+        hd: lerpAngle(sa.hd, sb.hd, tt), vc: sb.vc, bt: sb.bt,
       });
     }
   }

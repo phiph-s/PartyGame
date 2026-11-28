@@ -196,6 +196,8 @@ export class Input {
       /** lobby (host): next forced minigame / toggle minigames-only */
       mgNext: k.has('KeyM'),
       mgOnly: k.has('KeyN'),
+      /** lobby (host): next map */
+      mapNext: k.has('KeyB'),
     };
     k.clear();
     this.mouseEdges = 0;

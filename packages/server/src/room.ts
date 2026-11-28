@@ -2,7 +2,8 @@ import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { LOBBY_GRACE_MS, MAX_PLAYERS, PLAYER_COLORS, REJOIN_GRACE_MS, SNAPSHOT_EVERY, TICK_DT } from '@party/shared/constants.ts';
 import { BTN_FIRE, type InputFrame } from '@party/shared/input.ts';
-import { buildLevel, createLevelWorld, respawnInto, spawnPoint, type Level } from '@party/shared/level.ts';
+import { addLevelColliders, buildLevel, levelSpawn, respawnInto, type Level, type LevelColliders } from '@party/shared/level.ts';
+import { getMap } from '@party/shared/maps/index.ts';
 import { createCharacterBody, stepCharacter, syncBody, type CharacterBody, type CharState } from '@party/shared/movement.ts';
 import { encodeSnapshot, type PlayerInfo, type RoomPhase, type ServerMsg } from '@party/shared/protocol.ts';
 import RAPIER from '@dimforge/rapier3d-compat';
@@ -40,11 +41,13 @@ export class Room {
   private byToken = new Map<string, Player>();
   private world: RAPIER.World;
   private level: Level;
+  private statics: LevelColliders;
 
   constructor(name: string) {
     this.name = name;
     this.level = buildLevel();
-    this.world = createLevelWorld(this.level);
+    this.world = new RAPIER.World({ x: 0, y: 0, z: 0 }); // gravity handled by the controller
+    this.statics = addLevelColliders(this.world, this.level);
     this.game = new Game({
       connectedIds: () => [...this.players.values()].filter((p) => p.socket).map((p) => p.id),
       isConnected: (id) => !!this.players.get(id)?.socket,
@@ -57,6 +60,9 @@ export class Room {
         return hit ? hit.timeOfImpact : max;
       },
       addArena: (def) => new ArenaColliders(this.world, def),
+      spawn: (id) => levelSpawn(this.level, id),
+      loadMap: (id) => this.loadMap(id),
+      setGates: (blocked) => this.statics.setGates(blocked),
     }, this.level.board);
   }
 
@@ -67,12 +73,29 @@ export class Room {
 
   get size() { return this.players.size; }
 
+  /**
+   * Switch maps (lobby): swap the static colliders of the shared physics world (characters and
+   * their controllers stay valid) and put everyone onto the new map's spawn.
+   */
+  private loadMap(id: string) {
+    this.level = buildLevel(id);
+    this.statics.dispose();
+    this.statics = addLevelColliders(this.world, this.level);
+    for (const p of this.players.values()) {
+      const sp = levelSpawn(this.level, p.id);
+      Object.assign(p.state, { px: sp.px, py: sp.py, pz: sp.pz, vx: 0, vy: 0, vz: 0, yaw: sp.yaw, grounded: false, ky: sp.ky });
+      syncBody(p.body, p.state);
+    }
+    console.log(`[room] "${this.name}" map -> ${id}`);
+    return this.level.board;
+  }
+
   /** public summary for the lobby browser */
   summary() {
     const v = this.game.snapshotMsg();
     const g = v.t === 'game' ? v.g : null;
     const host = g ? this.players.get(g.hostId)?.name ?? '' : '';
-    return { name: this.name, players: this.connectedCount, max: MAX_PLAYERS, phase: this.game.phase, host, round: g?.round ?? 0, rounds: g?.rounds ?? 0 };
+    return { name: this.name, players: this.connectedCount, max: MAX_PLAYERS, phase: this.game.phase, host, round: g?.round ?? 0, rounds: g?.rounds ?? 0, map: getMap(g?.mapId ?? '').name };
   }
   get connectedCount() { let n = 0; for (const p of this.players.values()) if (p.socket) n++; return n; }
 
@@ -96,7 +119,7 @@ export class Room {
 
     const id = this.freeSlot();
     if (id === -1) return null;
-    const state = spawnPoint(id);
+    const state = levelSpawn(this.level, id);
     const player: Player = {
       id,
       token: randomBytes(18).toString('base64url'),
@@ -110,7 +133,7 @@ export class Room {
       ackSeq: 0,
       diag: { fireIn: 0, fireUsed: 0, dropped: 0, lastIn: 0, lastUsed: 0 },
       respawn: (() => {
-        const fallback = respawnInto(id);
+        const fallback = respawnInto(id, (i) => levelSpawn(this.level, i));
         // minigames decide what falling into the void means (eliminated / respawn point)
         return (s: CharState) => { if (!this.game.onFall(id)) fallback(s); };
       })(),

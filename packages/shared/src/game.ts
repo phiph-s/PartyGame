@@ -49,6 +49,8 @@ export interface BoardPlayer {
   hp: number;
   tile: number;
   items: ItemId[];
+  /** Schutzschild active (until this player's next turn) */
+  shield: boolean;
 }
 
 export interface GameView {
@@ -74,6 +76,8 @@ export interface GameView {
   itemUsed: boolean;
   /** number of dice the active player throws this turn */
   diceCount: number;
+  /** extra moves added to this turn's roll (Turbo-Schuhe) */
+  bonusMoves: number;
   traps: { tile: number; owner: number }[];
   /** itemShop step: what's on offer */
   shopOffers: ItemId[];
@@ -84,10 +88,16 @@ export interface GameView {
   /** lobby test options: force a minigame ('' = random) and skip board turns */
   mgPick: string;
   mgOnly: boolean;
+  /** map of this room (see shared/src/maps); the host picks it in the lobby */
+  mapId: string;
+  /** map gates closed right now (drawbridge raised, walkway collapsed, ...) */
+  blocked: string[];
+  /** what the active player holds / aims with right now (spectator first-person view) */
+  aim: { item: ItemId | null; ads: boolean } | null;
 }
 
 /** One traced shot ray, for visuals: from origin along d for len meters; hit = player id or -1. */
-export interface ShotRay { d: Vec3; len: number; hit: number }
+export interface ShotRay { d: Vec3; len: number; hit: number; /** head hit */ hs?: boolean }
 
 /**
  * Initial conditions of a physical dice throw. Purely cosmetic: the server decides the
@@ -113,12 +123,12 @@ export function makeThrow(eye: { x: number; y: number; z: number }, yaw: number,
 }
 
 export type GameEvent =
-  | { k: 'roll'; id: number; values: number[]; thrs: DiceThrow[] }
+  | { k: 'roll'; id: number; values: number[]; thrs: DiceThrow[]; bonus?: number }
   | { k: 'item'; id: number; item: ItemId; from: 'tile' | 'shop' | 'minigame' | 'special' }
   | { k: 'itemLost'; id: number; item: ItemId }
   | { k: 'itemUse'; id: number; item: ItemId }
   | { k: 'shot'; id: number; item: ItemId; o: Vec3; rays: ShotRay[] }
-  | { k: 'steal'; from: number; to: number; amount: number }
+  | { k: 'steal'; from: number; to: number; amount: number; item?: ItemId }
   | { k: 'trapSet'; tile: number; owner: number }
   | { k: 'trapHit'; tile: number; id: number; owner: number }
   | { k: 'kill'; id: number; by: number }
@@ -130,7 +140,28 @@ export type GameEvent =
   | { k: 'turn'; id: number }
   | { k: 'round'; round: number }
   | { k: 'minigame'; ranking: number[][] }
-  | { k: 'aborted'; what: 'turn' | 'minigame' };
+  | { k: 'aborted'; what: 'turn' | 'minigame' }
+  /** map specials: a gate opened/closed, wind gust, cannon shot (from -> to tile) */
+  | { k: 'mapFx'; fx: 'gateOpen' | 'gateClosed' | 'wind' | 'cannon'; gate?: string; id?: number; from?: number; to?: number }
+  // ---- item effects ----
+  /** something thrown in an arc (grenade): flies from o to `to` in `dur` seconds (see throwArc) */
+  | { k: 'throw'; id: number; item: ItemId; o: Vec3; to: Vec3; dur: number }
+  /** explosion (grenade, meteor impact) at a point; hits = player ids that took damage */
+  | { k: 'blast'; item: ItemId; at: Vec3; radius: number; hits: number[] }
+  /** meteors start falling onto these tiles, landing after `dur` seconds; tiles[0] = center */
+  | { k: 'meteor'; id: number; tiles: number[]; dur: number }
+  /** boomerang flies out along d for len meters and back; hits = everyone it passes */
+  | { k: 'boomerang'; id: number; o: Vec3; d: Vec3; len: number; hits: number[] }
+  | { k: 'warp'; id: number; from: number; to: number }
+  /** two players swapped board positions (a now stands on ta, b on tb) */
+  | { k: 'swap'; a: number; b: number; ta: number; tb: number }
+  | { k: 'itemSteal'; from: number; to: number; item: ItemId }
+  | { k: 'tornado'; from: number; to: number }
+  | { k: 'shield'; id: number; on: boolean }
+  /** the shield absorbed something */
+  | { k: 'blocked'; id: number }
+  /** an item had no effect (no target, nothing to steal, ...) */
+  | { k: 'fizzle'; id: number; item: ItemId };
 
 export type GameAction =
   | { a: 'start' }
@@ -143,4 +174,6 @@ export type GameAction =
   | { a: 'toLobby' }
   | { a: 'vote' }
   | { a: 'mgPick'; id: string }
-  | { a: 'mgOnly'; on: boolean };
+  | { a: 'mgOnly'; on: boolean }
+  | { a: 'aim'; item: ItemId | null; ads: boolean }
+  | { a: 'map'; id: string };

@@ -18,6 +18,7 @@ interface Particle {
   splat: boolean;
 }
 /** Raycast against the static world: hit point + surface normal, or null. */
+export type ParticleKind = 'blood' | 'dust' | 'gold' | 'fire' | 'smoke' | 'spark' | 'ice';
 export type RayHitFn = (o: Vec3, d: Vec3, maxDist: number) => { point: Vec3; normal: Vec3 } | null;
 
 const UP = new Vector3(0, 1, 0);
@@ -35,7 +36,7 @@ export class Effects {
   private ringTile = -1;
   private t = 0;
   private particles: Particle[] = [];
-  private pmat: Record<'blood' | 'dust' | 'gold', StandardMaterial>;
+  private pmat: Record<ParticleKind, StandardMaterial>;
   private confettiMats: StandardMaterial[] = [];
   private decals: Mesh[] = [];
   private decalNext = 0;
@@ -44,11 +45,14 @@ export class Effects {
   private overhead: { node: TransformNode; pos: () => Vec3 | undefined; until: number; pop: Spring } | null = null;
   rayHit: RayHitFn = () => null;
 
+  /** the map changed (lobby): traps/highlights refer to the new board's tiles */
+  setBoard(board: BoardDef) { this.board = board; this.setTraps([]); this.highlightTile(-1); }
+
   constructor(scene: Scene, board: BoardDef, shadow: ShadowGenerator) {
     this.scene = scene;
     this.board = board;
     this.shadow = shadow;
-    for (let i = 0; i < 16; i++) {
+    for (let i = 0; i < 32; i++) {
       const mat = new StandardMaterial('tracerMat', scene);
       mat.disableLighting = true;
       mat.emissiveColor = Color3.White();
@@ -92,7 +96,10 @@ export class Effects {
       m.disableLighting = unlit;
       return m;
     };
-    this.pmat = { blood: mat('blood', '#6e0812', 0), dust: mat('dust', '#9a8f7c', 0.1), gold: mat('gold', '#ffc531', 0.5) };
+    this.pmat = {
+      blood: mat('blood', '#6e0812', 0), dust: mat('dust', '#9a8f7c', 0.1), gold: mat('gold', '#ffc531', 0.5),
+      fire: mat('fire', '#ff8a1f', 1, true), smoke: mat('smoke', '#8d8d94', 0.3), spark: mat('spark', '#c98bff', 1, true), ice: mat('ice', '#7fe9ff', 1, true),
+    };
     this.confettiMats = ['#ff5a5f', '#3fa7ff', '#ffc531', '#4fd67a', '#b06bff', '#ffffff'].map((c, i) => mat('confetti' + i, c, 0.4));
     for (let i = 0; i < 180; i++) {
       const mesh = MeshBuilder.CreateBox('particle', { size: 1 }, scene);
@@ -113,7 +120,8 @@ export class Effects {
 
   // ---------------- impacts, blood, decals ----------------
 
-  private spawn(kind: 'blood' | 'dust' | 'gold' | 'confetti', p: Vec3, v: Vec3, size: number, life: number, gravity: number, drag: number, splat = false) {
+  /** pooled particle (also used by the item effects) */
+  spawn(kind: ParticleKind | 'confetti', p: Vec3, v: Vec3, size: number, life: number, gravity: number, drag: number, splat = false) {
     const pt = this.particles.find((x) => !x.active);
     if (!pt) return;
     pt.active = true;
@@ -218,7 +226,7 @@ export class Effects {
 
   /** A glowing line that fades out quickly. */
   tracer(o: Vec3, d: Vec3, len: number, color: Color3, life = 0.18) {
-    const tr = this.tracers.find((x) => x.life <= 0) ?? this.tracers[0];
+    const tr = this.tracers.find((x) => x.life <= 0) ?? this.tracers.reduce((a, b) => (a.life < b.life ? a : b));
     const dir = new Vector3(d.x, d.y, d.z).normalize();
     tr.mesh.position.set(o.x + d.x * len / 2, o.y + d.y * len / 2, o.z + d.z * len / 2);
     Quaternion.FromUnitVectorsToRef(UP, dir, tr.mesh.rotationQuaternion!);
@@ -318,7 +326,9 @@ export class Effects {
     for (const tr of this.tracers) {
       if (tr.life <= 0) continue;
       tr.life -= dt;
-      tr.mat.alpha = Math.max(0, tr.life / tr.max);
+      // stay bright for a moment, then fade out smoothly
+      const u = Math.max(0, tr.life / tr.max);
+      tr.mat.alpha = Math.min(1, u * 1.6) * (0.35 + 0.65 * u);
       if (tr.life <= 0) tr.mesh.setEnabled(false);
     }
     for (const c of this.coins) {

@@ -10,10 +10,15 @@ interface Ledge { i: number; x: number; z: number; top: number; bottom: number; 
 
 /**
  * Lava steigt: lava rises (shared lavaHeight), touching it eliminates. Cracking ledges drop
- * `crackDelay` s after the first touch and come back after `respawn` s if still above the lava.
- * Survival ranking; score = best height reached (tie-break among survivors).
+ * after `crackDelay` (crumbling ones after `crumbleDelay`) s after the first touch and come back
+ * later if still above the lava.
+ * Goal: the summit. Standing on it for `LAVA.hold` s = arrived (finish order = ranking), the player
+ * is moved to the winners' podium. The lava finally rises above the summit, so the game always ends.
+ * Ranking: finish order, then climbers still alive by height, then eliminated (later = better).
+ * Score = best height reached (summit = 30).
  *
- * Public state: { s: indices of ledges that are cracking right now }
+ * Public state: { s: indices of ledges cracking right now, f: finished ids in order }
+ * Events: { k:'drop'|'back', i } · { k:'burn', id, x, y, z } · { k:'finish', id, place }
  */
 export function createLava(): MinigameServer {
   let ledges: Ledge[] = [];
@@ -22,24 +27,40 @@ export function createLava(): MinigameServer {
   /** ledge index -> time it dropped */
   const dropped = new Map<number, number>();
   const best = new Map<number, number>();
-  let lastStatus = -99;
+  let lastStatus = '';
   /** play time when a player went out (lava or fall); same tick = shared place */
   const outAt = new Map<number, number>();
+  /** finished players in order */
+  let finished: number[] = [];
+  /** player -> tick they arrived (same tick = shared place) */
+  const finishTick = new Map<number, number>();
+  /** player -> time they started standing on the summit */
+  const onTop = new Map<number, number>();
+  let summitTop = OY + LAVA.summit;
 
-  const publish = (ctx: MinigameContext) => ctx.setState({ s: [...touched.keys()] });
+  const publish = (ctx: MinigameContext) => ctx.setState({ s: [...touched.keys()], f: finished });
+  const isFinished = (id: number) => finished.includes(id);
+  const climbers = (ctx: MinigameContext) => ctx.alive().filter((id) => !isFinished(id));
 
   return {
     rankingMode: 'custom',
 
     start(ctx) {
       ledges = [];
+      touched.clear(); dropped.clear(); best.clear(); outAt.clear(); onTop.clear();
+      finished = []; finishTick.clear();
+      lastStatus = '';
       ctx.arena.objects.forEach((o, i) => {
-        const crack = o.tag?.startsWith('crack:'), summit = o.tag === 'summit';
-        if (!crack && !summit) return;
-        ledges.push({ i, x: o.x, z: o.z, top: o.y + o.hy, bottom: o.y - o.hy, r: o.hx, delay: summit ? LAVA.summitDelay : LAVA.crackDelay, back: summit ? LAVA.summitRespawn : LAVA.respawn });
+        if (o.tag === 'summit') summitTop = o.y + o.hy;
+        const crack = o.tag?.startsWith('crack:'), crumble = o.tag?.startsWith('crumble:');
+        if (!crack && !crumble) return;
+        ledges.push({
+          i, x: o.x, z: o.z, top: o.y + o.hy, bottom: o.y - o.hy, r: o.hx,
+          delay: crumble ? LAVA.crumbleDelay : LAVA.crackDelay, back: crumble ? LAVA.crumbleRespawn : LAVA.respawn,
+        });
       });
       for (const id of ctx.players) { best.set(id, 0); ctx.setScore(id, 0); }
-      ctx.setStatus('Klettern! Die Lava kommt…');
+      ctx.setStatus('Auf den Gipfel! Die Lava kommt…');
       publish(ctx);
     },
 
@@ -51,6 +72,7 @@ export function createLava(): MinigameServer {
 
       for (const id of ctx.players) if (ctx.isOut(id) && !outAt.has(id)) outAt.set(id, t);
       for (const id of ctx.alive()) {
+        if (isFinished(id)) continue;
         const c = ctx.char(id);
         if (!c) continue;
         const feet = c.py - FOOT;
@@ -59,8 +81,28 @@ export function createLava(): MinigameServer {
           ctx.emit({ k: 'burn', id, x: c.px, y: lavaY, z: c.pz });
           ctx.eliminate(id);
           outAt.set(id, t);
+          onTop.delete(id);
           continue;
         }
+        // --- summit: stand there a moment = arrived ---
+        const atTop = Math.abs(feet - summitTop) < 0.35 && Math.hypot(c.px - ARENA_ORIGIN.x, c.pz - ARENA_ORIGIN.z) < LAVA.summitR + 0.2;
+        if (atTop && c.grounded) {
+          const since = onTop.get(id) ?? t;
+          onTop.set(id, since);
+          if (t - since >= LAVA.hold) {
+            finished.push(id);
+            finishTick.set(id, Math.round(t * 60));
+            onTop.delete(id);
+            best.set(id, LAVA.summit);
+            ctx.setScore(id, LAVA.summit);
+            ctx.emit({ k: 'finish', id, place: finished.length, x: c.px, y: c.py, z: c.pz });
+            const P = LAVA.podium;
+            const slot = finished.length - 1;
+            ctx.teleport(id, { x: ARENA_ORIGIN.x + P.x - 2.4 + (slot % 4) * 1.6, y: OY + P.y + 1.2, z: ARENA_ORIGIN.z + P.z + (slot >= 4 ? 0.9 : -0.6) }, Math.atan2(-P.x, -P.z));
+            changed = true;
+            continue;
+          }
+        } else if (!atTop) onTop.delete(id);
         if (!c.grounded) continue;
         // --- best height ---
         const h = Math.max(0, Math.floor(feet - OY + 0.05));
@@ -103,24 +145,28 @@ export function createLava(): MinigameServer {
         ctx.emit({ k: 'back', i });
       }
 
-      // --- status: lava level (in whole meters) ---
+      // --- status ---
       const lv = Math.floor(lavaRel);
-      if (lv !== lastStatus) {
-        lastStatus = lv;
-        if (lavaRel >= LAVA.cap) ctx.setStatus('Die Lava steht – halte durch!');
-        else if (lavaRel < 0) ctx.setStatus('Klettern! Die Lava kommt…');
-        else ctx.setStatus(`Lava auf ${lv} m`);
-      }
+      const head = finished.length ? `🏁 ${finished.length} oben · ` : '';
+      const status = lavaRel >= LAVA.summit ? `${head}Der Gipfel ist verschluckt!`
+        : lavaRel < 0 ? `${head}Auf den Gipfel! Die Lava kommt…`
+          : `${head}Lava auf ${lv} m · Gipfel ${LAVA.summit} m`;
+      if (status !== lastStatus) { lastStatus = status; ctx.setStatus(status); }
       if (changed) publish(ctx);
     },
 
+    /** over when every place is decided: no climbers left (or only one while others competed) */
     done(ctx) {
-      return ctx.alive().length <= (ctx.players.length > 1 ? 1 : 0);
+      return climbers(ctx).length <= (ctx.players.length > 1 ? 1 : 0);
     },
 
-    /** survivors first (by best height), then by time of elimination (same moment = tie), height breaks ties */
+    /** finish order (same tick = shared place), then climbers by height, then eliminated by time of elimination (same moment = tie) */
     ranking(ctx) {
-      const key = (id: number) => (ctx.isOut(id) ? Math.round((outAt.get(id) ?? 0) * 60) * 100 : 1e12) + ctx.score(id);
+      const key = (id: number) => {
+        const f = finishTick.get(id);
+        if (f !== undefined) return 3e12 - f * 1e6;
+        return (ctx.isOut(id) ? Math.round((outAt.get(id) ?? 0) * 60) * 100 : 1e12) + ctx.score(id);
+      };
       const sorted = [...ctx.players].sort((a, b) => key(b) - key(a));
       const res: number[][] = [];
       for (const id of sorted) {

@@ -37,6 +37,13 @@ export interface MinigameContext {
   teleport(id: number, p: Vec3, yaw?: number): void;
   /** push a player: adds velocity and takes away control for `stun` seconds */
   knockback(id: number, vx: number, vy: number, vz: number, stun?: number): void;
+  /**
+   * Put a player into a vehicle (VEH_KART / VEH_TANK / VEH_CYCLE from movement.ts) facing `heading`
+   * (default: current yaw), or back on foot with kind 0. Call in start() (players are frozen before).
+   */
+  vehicle(id: number, kind: number, heading?: number): void;
+  /** give a vehicle boost for `seconds` (boost pads, pickups) */
+  boost(id: number, seconds: number): void;
   /** hit-scan from o along unit d: first player (not `exclude`) before world geometry */
   raycastPlayers(o: Vec3, d: Vec3, maxDist: number, exclude?: number): { id: number; dist: number } | null;
   /** distance until static/arena geometry blocks the ray */

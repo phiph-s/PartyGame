@@ -20,6 +20,13 @@ import { createPaintView } from './paint.ts';
 import { createBouldersView } from './boulders.ts';
 import { createSoccerView } from './soccer.ts';
 import { createTrampolineView } from './trampoline.ts';
+import { createTimetrialView } from './timetrial.ts';
+import { createKartView } from './kart.ts';
+import { createTanksView } from './tanks.ts';
+import { createTdmView } from './tdm.ts';
+import { createMazeView } from './maze.ts';
+import { createUphillView } from './uphill.ts';
+import { createTronView } from './tron.ts';
 
 /** id -> client view factory (optional visuals/sounds/HUD on top of the arena) */
 export const MINIGAME_VIEWS: Record<string, MinigameViewFactory> = {
@@ -44,4 +51,11 @@ export const MINIGAME_VIEWS: Record<string, MinigameViewFactory> = {
   boulders: createBouldersView,
   soccer: createSoccerView,
   trampoline: createTrampolineView,
+  timetrial: createTimetrialView,
+  kart: createKartView,
+  tanks: createTanksView,
+  tdm: createTdmView,
+  maze: createMazeView,
+  uphill: createUphillView,
+  tron: createTronView,
 };

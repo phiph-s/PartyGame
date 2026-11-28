@@ -16,6 +16,8 @@ export function createKingofhillView(): MinigameView {
   let crownMat: StandardMaterial | null = null, nextMat: StandardMaterial | null = null;
   let fist: Mesh | null = null;
   let punchT = 1;
+  /** local punch clock (seconds since our last accepted punch), drives the cooldown ring */
+  let sincePunch = 9;
   let hitFlash = 0;
   let lastScore = 0;
   let markerPos = new Vector3(0, 0, 0);
@@ -132,11 +134,15 @@ export function createKingofhillView(): MinigameView {
     action(ctx, a) {
       if (a !== 'fire') return;
       punchT = 0;
+      if (sincePunch < KOH.punchCooldown) return; // still cooling down: the server ignores it too
+      sincePunch = 0;
       ctx.audio.play('diceThrow', { gain: 0.8, pitch: 1.5 });
     },
 
     update(ctx, dt) {
       t += dt;
+      sincePunch += dt;
+      ctx.cooldown(Math.max(0, 1 - sincePunch / KOH.punchCooldown));
       hitFlash = Math.max(0, hitFlash - dt * 2.5);
       if (!marker || !ringMat || !diskMat || !beamMat || !ring || !crown || !nextRing || !nextMat) return;
       // marker glides to the active hill
