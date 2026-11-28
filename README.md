@@ -1,0 +1,81 @@
+# Party Game
+
+First-person party board game in the browser (Pummel-Party-style items on the board, real-time minigames).
+
+## Start
+
+```bash
+npm install
+npm run dev          # game server :3001 + Vite :5173
+```
+
+Open http://localhost:5173. More players: open a second tab (each tab is its own player).
+Reloading a tab rejoins the same slot (session token in `sessionStorage`).
+
+URL parameters: `?room=name`, `?name=Anna`, `?gl` (force WebGL2), `?free` (debug: keyboard without pointer lock).
+
+Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headless movement test),
+`node scripts/game-test.ts <rounds> [loop]` (two bots play a full match against the running server).
+
+## Controls
+
+| | Keyboard/Mouse | Controller |
+|---|---|---|
+| Move / look | WASD + mouse | left / right stick |
+| Jump | Space | A |
+| Action (roll, choose path, buy) | Left click / E | X / RB / RT |
+| Cancel (decline purchase, put item away) | Right click / Q | B |
+| Arm item 1 / 2 / 3 (before rolling) | 1 / 2 / 3 | D-pad left / up / right |
+| Item shop: browse | A / D, arrows | D-pad left / right |
+| Lobby: start · rounds | Enter · R | Start · Y |
+
+## Board game (milestone 1)
+
+- Server: `packages/server/src/game.ts` – the whole match is a generator coroutine
+  (`matchFlow` → `turn` → `hop`/`shop`/`die`), advanced by the 60 Hz tick.
+- Rules/constants: `packages/shared/src/game.ts` (`RULES`, `TIMEOUTS`).
+- Board graph: `packages/shared/src/board.ts` (test board: loop + risky shortcut + graveyard).
+- Sync: the server sends the full `GameView` (small JSON) on every change + one-shot `events`;
+  rejoin = one message. Movement on the board: `MODE_LEASHED` (free within a radius of the tile),
+  hops: `MODE_SCRIPTED` (server-driven, client renders interpolated).
+- The minigame is still a placeholder (random placement). Turn order of the next round = its placement.
+
+## Items (milestone 2)
+
+- Definitions/balancing: `packages/shared/src/items.ts` (`ITEMS`, `ITEM_RULES`). Max 3 carried, one per turn, before rolling.
+- Obtained from item tiles (turquoise, random) or shop tiles (pink, 3 offers for coins).
+- Shotgun (6 pellets × 5 = full HP at close range), rifle (whole map, 15 damage), coin magnet (sniper,
+  steals fewer coins the farther away), double dice (two physical dice), trap (aim at a tile).
+- Aiming is client-side for feedback only; the server recomputes every hit (ray vs. capsule + Rapier
+  ray against the static world). Kills send the victim to the graveyard; their lost coins go to the killer.
+
+## Tests & dev tools
+
+- `npm run test:sim` – movement sim; `npm run test:dice` – the physical dice always show the server's value
+- `node scripts/items-test.ts` – every item against a fake host; `node scripts/game-test.ts <rounds> [loop]` – bots vs. running server
+- Second server for experiments: `PARTY_SERVER_PORT=3002 PARTY_START_ITEMS=shotgun,magnet,trap node packages/server/src/main.ts`,
+  then open the client with `?ws=3002`.
+
+## Structure
+
+```
+packages/
+  shared/   identical on client + server: protocol, input, movement sim (Rapier), test level, springs
+  server/   Node ws server: rooms, slots + rejoin tokens, 60 Hz authoritative tick, 30 Hz snapshots
+  client/   Babylon.js (WebGPU, WebGL2 fallback): input, prediction, interpolation, rendering
+```
+
+### Netcode
+- Clients send only inputs (16 bytes binary per tick). The server simulates with the **same** code.
+- Local player: client-side prediction + reconciliation. The state is canonicalized to f32 after each step
+  → server and client compute bit-identically, corrections only on real divergence.
+- Other players: snapshot interpolation 100 ms in the past.
+- Control messages (join/roster/ping) as JSON, hot path binary.
+
+### Feel
+- Kinematic character controller (Rapier), not a physics body.
+- Full speed in ~0.1 s, stop in < 0.07 s, coyote time, jump buffer, variable jump height, stronger fall gravity.
+- Mouse look raw (`unadjustedMovement`) directly on the camera every frame — no smoothing.
+- Figures from rigid parts, purely procedurally animated with springs (`shared/src/spring.ts`).
+
+Tuning: `MOVE` in `packages/shared/src/movement.ts`.

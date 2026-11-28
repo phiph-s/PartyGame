@@ -1,0 +1,211 @@
+import { BTN_ALT, BTN_FIRE, BTN_JUMP } from '@party/shared/input.ts';
+
+/*
+ * Input abstraction: physical devices -> gameplay actions.
+ * Look input is applied every render frame (never through the sim tick), so
+ * the camera always responds at full display rate with zero smoothing.
+ */
+
+export interface Settings {
+  mouseSens: number; // rad per pixel
+  padLookSpeed: number; // rad/s at full deflection
+  invertY: boolean;
+}
+
+export const settings: Settings = {
+  mouseSens: 0.003,
+  padLookSpeed: 3.4,
+  invertY: false,
+};
+
+const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump'> = {
+  KeyW: 'fwd', ArrowUp: 'fwd',
+  KeyS: 'back', ArrowDown: 'back',
+  KeyA: 'left', ArrowLeft: 'left',
+  KeyD: 'right', ArrowRight: 'right',
+  Space: 'jump',
+};
+
+const STICK_DEADZONE = 0.14;
+
+/** Radial deadzone with rescale, so small motions don't jump to 14%. */
+function radial(x: number, y: number, curve: number): [number, number] {
+  const m = Math.hypot(x, y);
+  if (m < STICK_DEADZONE) return [0, 0];
+  const n = Math.min(1, (m - STICK_DEADZONE) / (1 - STICK_DEADZONE));
+  const s = Math.pow(n, curve) / m;
+  return [x * s, y * s];
+}
+
+export class Input {
+  private held = new Set<string>();
+  private mouseDX = 0;
+  private mouseDY = 0;
+  private mouseButtons = 0;
+  private padPrev = 0;
+  private padEdges = 0;
+  private keyEdges = new Set<string>();
+  private mouseEdges = 0;
+  locked = false;
+  /** Diagnostics: did the browser accept raw (unaccelerated) mouse input? */
+  rawMouse: boolean | null = null;
+  /** Diagnostics: smallest non-zero |movementX| seen; fractional values mean sub-pixel precision. */
+  minDelta = Infinity;
+  /** Controller users may play without pointer lock. */
+  padActive = false;
+  /** Debug (?free): accept keyboard without pointer lock, e.g. for automated tests. */
+  free = false;
+  private canvas: HTMLCanvasElement;
+
+  constructor(canvas: HTMLCanvasElement) {
+    this.canvas = canvas;
+    window.addEventListener('keydown', (e) => {
+      if (KEYMAP[e.code] && this.enabled) e.preventDefault();
+      if (!e.repeat) { this.held.add(e.code); if (this.enabled) this.keyEdges.add(e.code); }
+      this.padActive = false;
+    });
+    window.addEventListener('keyup', (e) => this.held.delete(e.code));
+    window.addEventListener('blur', () => { this.held.clear(); this.mouseButtons = 0; });
+    // Pointer events, not mouse events: mouse compatibility events are suppressed while a
+    // button is held if anything cancels pointerdown, which froze the camera on click.
+    // While one button is held, pressing/releasing another arrives as a pointermove with
+    // changed `buttons` (chorded buttons), not as pointerdown/up. Firefox fills those events
+    // with bogus movementX/Y, which made the camera jump on left+right click. So: if the
+    // button state changed, treat the event as a button event only and ignore its movement.
+    const onPointer = (e: PointerEvent) => {
+      if (!this.locked && !this.free) return;
+      const prev = this.mouseButtons;
+      if (e.buttons !== prev) {
+        this.mouseButtons = e.buttons;
+        this.mouseEdges |= e.buttons & ~prev;
+        return;
+      }
+      if (e.type !== 'pointermove') return;
+      // Safety net against other garbage deltas: no real mouse moves this far in one event.
+      if (Math.abs(e.movementX) > 800 || Math.abs(e.movementY) > 800) return;
+      this.mouseDX += e.movementX;
+      this.mouseDY += e.movementY;
+      const ax = Math.abs(e.movementX);
+      if (ax > 0 && ax < this.minDelta) this.minDelta = ax;
+    };
+    document.addEventListener('pointerdown', onPointer);
+    document.addEventListener('pointermove', onPointer);
+    document.addEventListener('pointerup', onPointer);
+    canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+    document.addEventListener('pointerlockchange', () => {
+      this.locked = document.pointerLockElement === this.canvas;
+      if (!this.locked) { this.held.clear(); this.mouseButtons = 0; }
+    });
+  }
+
+  get enabled() { return this.locked || this.padActive || this.free; }
+
+  async lock() {
+    try {
+      // Raw mouse deltas (no OS acceleration) where supported.
+      await (this.canvas.requestPointerLock as (o?: object) => Promise<void> | void)({ unadjustedMovement: true });
+      this.rawMouse = true;
+    } catch {
+      this.rawMouse = false;
+      try { await this.canvas.requestPointerLock(); } catch { /* user gesture missing; overlay stays */ }
+    }
+  }
+
+  private pad(): Gamepad | null {
+    for (const p of navigator.getGamepads?.() ?? []) if (p && p.connected) return p;
+    return null;
+  }
+
+  /** Call once per frame before reading edges: samples controller button transitions. */
+  beginFrame() {
+    const p = this.pad();
+    let now = 0;
+    if (p) for (let i = 0; i < Math.min(16, p.buttons.length); i++) if (p.buttons[i].pressed) now |= 1 << i;
+    this.padEdges = now & ~this.padPrev;
+    this.padPrev = now;
+  }
+
+  /** Controller A/Start pressed this frame (used to start without a mouse). */
+  padStartPressed(): boolean {
+    if (this.padEdges & ((1 << 0) | (1 << 9))) { this.padActive = true; return true; }
+    return false;
+  }
+
+  /**
+   * Menu/turn actions since the last call (edge-triggered).
+   * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click
+   * start: Enter / pad Start                 option: R / pad Y
+   * slot: 1/2/3 / D-pad left/up/right        nav: A/D, arrows / D-pad left/right
+   */
+  consumeEdges() {
+    const k = this.keyEdges, m = this.mouseEdges, p = this.enabled ? this.padEdges : 0;
+    // item slots: 1/2/3 or D-pad left/up/right; menu navigation: A/D, arrows, D-pad left/right
+    let slot = -1;
+    if (k.has('Digit1') || k.has('Numpad1') || p & (1 << 14)) slot = 0;
+    if (k.has('Digit2') || k.has('Numpad2') || p & (1 << 12)) slot = 1;
+    if (k.has('Digit3') || k.has('Numpad3') || p & (1 << 15)) slot = 2;
+    const nav = (k.has('KeyD') || k.has('ArrowRight') || p & (1 << 15) ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || p & (1 << 14) ? 1 : 0);
+    const e = {
+      action: !!(m & 1) || k.has('KeyE') || !!(p & ((1 << 2) | (1 << 5) | (1 << 7))),
+      cancel: k.has('KeyQ') || !!(p & (1 << 1)),
+      /** right click as a button (menus); while aiming, right click is held for ADS instead */
+      back: !!(m & 2),
+      start: k.has('Enter') || k.has('NumpadEnter') || !!(p & (1 << 9)),
+      option: k.has('KeyR') || !!(p & (1 << 3)),
+      slot,
+      nav,
+    };
+    k.clear();
+    this.mouseEdges = 0;
+    return e;
+  }
+
+  /** Aim down sights: right mouse button or left trigger held. */
+  aimHeld(): boolean {
+    if (!this.enabled) return false;
+    if (this.mouseButtons & 2) return true;
+    const p = this.pad();
+    return !!p && (p.buttons[6]?.value ?? 0) > 0.3;
+  }
+
+  /** Look delta for this frame in radians. Call once per render frame. */
+  consumeLook(dt: number): { yaw: number; pitch: number } {
+    let yaw = 0, pitch = 0;
+    if (this.locked) {
+      yaw += this.mouseDX * settings.mouseSens;
+      pitch += this.mouseDY * settings.mouseSens;
+    }
+    this.mouseDX = this.mouseDY = 0;
+    const p = this.pad();
+    if (p && this.enabled) {
+      const [rx, ry] = radial(p.axes[2] ?? 0, p.axes[3] ?? 0, 2.2); // steeper curve = precise small aim
+      yaw += rx * settings.padLookSpeed * dt;
+      pitch += ry * settings.padLookSpeed * 0.75 * dt;
+      if (rx || ry) this.padActive = true;
+    }
+    if (settings.invertY) pitch = -pitch;
+    return { yaw, pitch };
+  }
+
+  /** Movement + buttons, sampled once per sim tick. */
+  sampleTick(): { moveX: number; moveY: number; buttons: number } {
+    if (!this.enabled) return { moveX: 0, moveY: 0, buttons: 0 };
+    const h = (a: string) => {
+      for (const code in KEYMAP) if (KEYMAP[code] === a && this.held.has(code)) return 1;
+      return 0;
+    };
+    let moveX = h('right') - h('left');
+    let moveY = h('fwd') - h('back');
+    let buttons = (h('jump') ? BTN_JUMP : 0) | (this.mouseButtons & 1 ? BTN_FIRE : 0) | (this.mouseButtons & 2 ? BTN_ALT : 0);
+
+    const p = this.pad();
+    if (p) {
+      const [lx, ly] = radial(p.axes[0] ?? 0, p.axes[1] ?? 0, 1.0);
+      if (lx || ly) { moveX = lx; moveY = -ly; }
+      if (p.buttons[0]?.pressed) buttons |= BTN_JUMP;
+      if (p.buttons[7]?.pressed || p.buttons[5]?.pressed) buttons |= BTN_FIRE;
+      if (p.buttons[6]?.pressed || p.buttons[4]?.pressed) buttons |= BTN_ALT;
+    }
+    return { moveX, moveY, buttons };
+  }
+}

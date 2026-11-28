@@ -1,0 +1,21 @@
+{
+  "name": "partygame",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "typecheck": "tsc -p packages/shared && tsc -p packages/server && tsc -p packages/client",
+    "build": "npm run build -w @party/client",
+    "test:sim": "node scripts/sim-test.ts",
+    "test:dice": "node --no-warnings scripts/dice-test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0"
+  }
+}

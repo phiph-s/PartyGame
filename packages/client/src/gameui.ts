@@ -1,0 +1,291 @@
+import { RULES, TIMEOUTS, type GameEvent, type GameView } from '@party/shared/game.ts';
+import { ITEMS, ITEM_RULES, type ItemId } from '@party/shared/items.ts';
+import type { PlayerInfo } from '@party/shared/protocol.ts';
+
+/*
+ * DOM HUD for the board game. Purely a view of (GameView + roster + events);
+ * all decisions happen on the server.
+ */
+
+const $ = (id: string) => document.getElementById(id)!;
+const el = (tag: string, cls = '', text = '') => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+};
+
+export class GameUI {
+  private cards = $('cards');
+  private round = $('round');
+  private prompt = $('prompt');
+  private toasts = $('toasts');
+  private big = $('big');
+  private panel = $('panel');
+  private decision = $('decision');
+  private decisionBar: HTMLElement | null = null;
+  private lastDecisionKey = '';
+  private view: GameView | null = null;
+  private receivedAt = 0;
+  private roster = new Map<number, PlayerInfo>();
+  private myId = -1;
+  private bigTimer = 0;
+  private lastCardsKey = '';
+  private lastPanelKey = '';
+  private inventory = $('inventory');
+  private lastInvKey = '';
+  /** client-side UI state from main: armed item slot, shop cursor, aim feedback */
+  armed = -1;
+  shopSel = 0;
+  aimInfo = '';
+
+  name(id: number) { return this.roster.get(id)?.name ?? `#${id}`; }
+  color(id: number) { return this.roster.get(id)?.color ?? '#fff'; }
+
+  setRoster(players: PlayerInfo[], myId: number) {
+    this.roster = new Map(players.map((p) => [p.id, p]));
+    this.myId = myId;
+    this.lastCardsKey = this.lastPanelKey = '';
+  }
+
+  setView(v: GameView) {
+    this.view = v;
+    this.receivedAt = performance.now();
+  }
+
+  private timeLeft(): number {
+    if (!this.view?.timeLeftMs) return 0;
+    return Math.max(0, Math.ceil((this.view.timeLeftMs - (performance.now() - this.receivedAt)) / 1000));
+  }
+
+  onEvents(evs: GameEvent[]) {
+    for (const e of evs) {
+      switch (e.k) {
+        case 'roll': break; // revealed when the physical die settles (see reveal())
+        case 'item': this.toast(`${this.name(e.id)} ${e.from === 'shop' ? 'kauft' : 'findet'} ${ITEMS[e.item].icon} ${ITEMS[e.item].name}`, this.color(e.id)); break;
+        case 'itemLost': this.toast(`${this.name(e.id)}: Inventar voll – ${ITEMS[e.item].name} verfällt`, this.color(e.id)); break;
+        case 'itemUse': if (e.id !== this.myId) this.toast(`${this.name(e.id)} benutzt ${ITEMS[e.item].icon} ${ITEMS[e.item].name}`, this.color(e.id)); break;
+        case 'steal': this.bigText(`🧲 ${this.name(e.to)} klaut ${e.amount} 🪙`, this.color(e.to)); break;
+        case 'trapSet': this.toast(`${this.name(e.owner)} legt eine Falle`, this.color(e.owner)); break;
+        case 'trapHit': this.bigText(`🪤 ${this.name(e.id)} tappt in die Falle!`, this.color(e.owner)); break;
+        case 'kill': this.bigText(`💀 ${this.name(e.by)} erledigt ${this.name(e.id)}`, this.color(e.by)); break;
+        case 'coins': this.toast(`${this.name(e.id)} ${e.delta > 0 ? '+' : ''}${e.delta} 🪙`, this.color(e.id)); break;
+        case 'hp': this.toast(`${this.name(e.id)} ${e.delta > 0 ? '+' : ''}${e.delta} ❤`, this.color(e.id)); break;
+        case 'trophy': this.bigText(`🏆 ${this.name(e.id)}!`, this.color(e.id)); break;
+        case 'death': this.bigText(`💀 ${this.name(e.id)} → Friedhof`, this.color(e.id)); break;
+        case 'trophyMoved': this.toast('Die Trophäe ist weitergezogen …', '#ffc531'); break;
+        case 'turn':
+          if (e.id === this.myId) this.bigText('Du bist dran!', this.color(e.id), 'banner');
+          else this.toast(`${this.name(e.id)} ist dran`, this.color(e.id));
+          break;
+        case 'round': this.bigText(`Runde ${e.round}`, '#ffffff'); break;
+        case 'minigame': this.toast(`Minigame: ${e.ranking.map((id, i) => `${i + 1}. ${this.name(id)}`).join('  ')} · so geht's weiter`, '#ffffff'); break;
+      }
+    }
+  }
+
+  private toast(text: string, color: string) {
+    const t = el('div', 'toast', text);
+    t.style.setProperty('--c', color);
+    this.toasts.prepend(t);
+    setTimeout(() => t.classList.add('out'), 2600);
+    setTimeout(() => t.remove(), 3100);
+    while (this.toasts.children.length > 5) this.toasts.lastElementChild!.remove();
+  }
+
+  /** Dice result, shown when the dice come to rest. */
+  reveal(values: number[], id: number) {
+    const sum = values.reduce((a, b) => a + b, 0);
+    this.bigText(values.length > 1 ? `${values.join(' + ')} = ${sum}` : `${sum}`, this.color(id), 'dice');
+  }
+
+  private bigText(text: string, color: string, kind = '') {
+    this.big.textContent = text;
+    this.big.style.setProperty('--c', color);
+    this.big.className = 'show ' + kind;
+    clearTimeout(this.bigTimer);
+    this.bigTimer = window.setTimeout(() => { this.big.className = ''; }, 1400);
+  }
+
+  /** Per frame (cheap: DOM only touched when something changed). */
+  update() {
+    const v = this.view;
+    if (!v) return;
+    const me = this.myId;
+    const active = v.activeId === me;
+
+    // player cards
+    const cardsKey = JSON.stringify([v.players, v.activeId, v.phase, v.order]);
+    if (cardsKey !== this.lastCardsKey) {
+      this.lastCardsKey = cardsKey;
+      // cards in turn order, numbered (order = last minigame placement)
+      const byOrder = [...v.players].sort((a, b) => v.order.indexOf(a.id) - v.order.indexOf(b.id));
+      this.cards.replaceChildren(...byOrder.map((p) => {
+        const c = el('div', 'card' + (p.id === v.activeId ? ' active' : '') + (p.id === me ? ' me' : ''));
+        c.style.setProperty('--c', this.color(p.id));
+        const name = el('div', 'name');
+        name.append(el('span', 'pos', `${v.order.indexOf(p.id) + 1}`), this.name(p.id));
+        c.append(name);
+        c.append(el('div', 'stats', `🏆 ${p.trophies}   🪙 ${p.coins}   ${p.items.map((i) => ITEMS[i].icon).join('')}`));
+        const hp = el('div', 'hp');
+        const fill = el('div', 'fill');
+        fill.style.width = `${(p.hp / RULES.maxHp) * 100}%`;
+        hp.append(fill);
+        c.append(hp);
+        return c;
+      }));
+    }
+    this.round.textContent = v.phase === 'board' || v.phase === 'minigame' ? `Runde ${v.round} / ${v.rounds}` : '';
+
+    // my decisions: big card with key badges + timer bar; everything else: small status line
+    const t = this.timeLeft();
+    const myItems = v.players.find((p) => p.id === me)?.items ?? [];
+    let decisionKey = active && v.phase === 'board' && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop') ? v.step : '';
+    if (decisionKey === 'roll') {
+      const armedItem = myItems[this.armed];
+      decisionKey = armedItem ? `aim:${armedItem}` : `roll:${myItems.length > 0 && !v.itemUsed}`;
+    }
+    if (decisionKey === 'itemShop') decisionKey = `itemShop:${v.shopOffers.join(',')}:${this.shopSel}`;
+    this.updateInventory(v, myItems, active && v.step === 'roll' && !v.itemUsed);
+    if (decisionKey !== this.lastDecisionKey) {
+      this.lastDecisionKey = decisionKey;
+      this.renderDecision(decisionKey, v);
+    }
+    const info = this.decision.querySelector('.aiminfo');
+    if (info && info.textContent !== this.aimInfo) info.textContent = this.aimInfo;
+    if (this.decisionBar && v.timeLeftMs) {
+      const total = TIMEOUTS[v.step as 'roll' | 'choosePath' | 'shop' | 'itemShop'] * 1000;
+      const left = Math.max(0, v.timeLeftMs - (performance.now() - this.receivedAt));
+      this.decisionBar.style.transform = `scaleX(${Math.min(1, left / total)})`;
+      this.decisionBar.classList.toggle('urgent', left < 4000);
+    }
+
+    let prompt = '';
+    if (v.phase === 'board' && !decisionKey) {
+      const who = this.name(v.activeId);
+      const timer = t ? ` · ${t}s` : '';
+      switch (v.step) {
+        case 'roll': prompt = `${who} würfelt …${timer}`; break;
+        case 'rolling': prompt = active ? '' : `${who} würfelt …`; break;
+        case 'moving': prompt = active ? `Noch ${v.movesLeft} Felder` : `${who} zieht … (${v.movesLeft})`; break;
+        case 'choosePath': prompt = `${who} wählt einen Weg …${timer}`; break;
+        case 'shop': prompt = `${who} überlegt, eine Trophäe zu kaufen …${timer}`; break;
+        case 'itemShop': prompt = `${who} stöbert im Item-Shop …${timer}`; break;
+      }
+    }
+    if (this.prompt.textContent !== prompt) {
+      this.prompt.textContent = prompt;
+      this.prompt.hidden = !prompt;
+    }
+
+    // center panels: lobby / minigame placeholder / end
+    let panelKey = v.phase;
+    if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + this.roster.size;
+    if (v.phase === 'minigame') panelKey += t;
+    if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId;
+    if (panelKey !== this.lastPanelKey) {
+      this.lastPanelKey = panelKey;
+      this.renderPanel(v, t);
+    }
+  }
+
+  private updateInventory(v: GameView, items: ItemId[], usable: boolean) {
+    const key = JSON.stringify([items, usable, this.armed, v.phase]);
+    if (key === this.lastInvKey) return;
+    this.lastInvKey = key;
+    this.inventory.hidden = v.phase !== 'board' && v.phase !== 'minigame';
+    this.inventory.replaceChildren(...Array.from({ length: ITEM_RULES.maxItems }, (_, i) => {
+      const it = items[i];
+      const slot = el('div', 'slot' + (it ? '' : ' empty') + (usable && it ? ' usable' : '') + (this.armed === i ? ' armed' : ''));
+      slot.append(el('span', 'key', `${i + 1}`), el('span', 'icon', it ? ITEMS[it].icon : ''), el('span', 'label', it ? ITEMS[it].name : 'leer'));
+      return slot;
+    }));
+  }
+
+  private renderDecision(key: string, v: GameView) {
+    const d = this.decision;
+    d.replaceChildren();
+    d.hidden = !key;
+    this.decisionBar = null;
+    if (!key) return;
+    const opt = (k: string, label: string, kind = '') => {
+      const o = el('div', 'opt ' + kind);
+      o.append(el('span', 'key', k), el('span', 'label', label));
+      return o;
+    };
+    const opts = el('div', 'opts');
+    const [step, arg, sel] = key.split(':');
+    if (step === 'roll') {
+      d.append(el('div', 'icon', '🎲'), el('div', 'title', 'Würfeln!'), el('div', 'sub', 'Wirf den Würfel in Blickrichtung'));
+      opts.append(opt('Klick / E', 'Werfen', 'primary'));
+      if (arg === 'true') opts.append(opt('1 – 3', 'Item benutzen'));
+    } else if (step === 'aim') {
+      const def = ITEMS[arg as ItemId];
+      const verb = def.aim === 'ray' ? 'Schießen' : def.aim === 'tile' ? 'Falle legen' : 'Benutzen';
+      d.append(el('div', 'icon', def.icon), el('div', 'title', def.name), el('div', 'sub', def.desc));
+      if (def.aim !== 'none') d.append(el('div', 'aiminfo', this.aimInfo));
+      opts.append(opt('Klick / E', verb, 'primary'));
+      if (def.aim === 'ray') opts.append(opt('Rechtsklick halten', arg === 'rifle' ? 'Zielfernrohr' : 'Zielen'));
+      opts.append(opt('Q', 'Weglegen'));
+    } else if (step === 'choosePath') {
+      d.append(el('div', 'icon', '🔀'), el('div', 'title', 'Abzweigung'), el('div', 'sub', 'Schau auf einen Pfeil'));
+      opts.append(opt('Klick / E', 'Diesen Weg', 'primary'));
+    } else if (step === 'shop') {
+      d.append(el('div', 'icon', '🏆'), el('div', 'title', 'Trophäe kaufen?'), el('div', 'sub', `Kostet ${RULES.trophyCost} 🪙`));
+      opts.append(opt('Klick / E', 'Kaufen', 'primary'), opt('Rechtsklick / Q', 'Weiter'));
+    } else if (step === 'itemShop') {
+      const me = v.players.find((p) => p.id === this.myId);
+      d.append(el('div', 'icon', '🛒'), el('div', 'title', 'Item-Shop'), el('div', 'sub', `Du hast ${me?.coins ?? 0} 🪙`));
+      const offers = el('div', 'offers');
+      v.shopOffers.forEach((id, i) => {
+        const def = ITEMS[id];
+        const afford = (me?.coins ?? 0) >= def.price;
+        const o = el('div', 'offer' + (i === Number(sel) ? ' sel' : '') + (afford ? '' : ' poor'));
+        o.append(el('div', 'oicon', def.icon), el('div', 'oname', def.name), el('div', 'oprice', `${def.price} 🪙`), el('div', 'odesc', def.desc));
+        offers.append(o);
+      });
+      d.append(offers);
+      opts.append(opt('A / D', 'Auswahl'), opt('Klick / E', 'Kaufen', 'primary'), opt('Rechtsklick / Q', 'Nichts'));
+    }
+    d.append(opts);
+    const bar = el('div', 'bar');
+    this.decisionBar = el('div', 'fill');
+    bar.append(this.decisionBar);
+    d.append(bar);
+  }
+
+  private renderPanel(v: GameView, t: number) {
+    const p = this.panel;
+    p.replaceChildren();
+    p.hidden = v.phase === 'board';
+    const isHost = v.hostId === this.myId;
+    if (v.phase === 'lobby') {
+      p.append(el('h2', '', 'Lobby'));
+      const list = el('ul');
+      for (const r of this.roster.values()) {
+        if (!r.connected) continue;
+        const li = el('li', '', r.name + (r.id === v.hostId ? ' (Host)' : ''));
+        li.style.setProperty('--c', r.color);
+        list.append(li);
+      }
+      p.append(list);
+      p.append(el('p', '', `Runden: ${v.rounds}`));
+      p.append(el('p', 'hint', isHost ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl ändern' : 'Warte auf den Host …'));
+    } else if (v.phase === 'minigame') {
+      p.append(el('h2', '', 'Minigame'));
+      p.append(el('p', '', 'Platzhalter – das Minigame-Framework kommt in Meilenstein 3.'));
+      p.append(el('p', 'hint', `Zufällige Platzierung in ${t}s`));
+    } else if (v.phase === 'end') {
+      p.append(el('h2', '', '🏆 Siegerehrung'));
+      const list = el('ol');
+      for (const id of v.ranking) {
+        const pl = v.players.find((x) => x.id === id);
+        const li = el('li', '', `${this.name(id)} — 🏆 ${pl?.trophies ?? 0} · 🪙 ${pl?.coins ?? 0}`);
+        li.style.setProperty('--c', this.color(id));
+        list.append(li);
+      }
+      p.append(list);
+      p.append(el('p', 'hint', isHost ? 'Enter / Start: Zurück zur Lobby' : 'Warte auf den Host …'));
+    }
+  }
+}
