@@ -19,12 +19,12 @@ const el = (tag: string, cls = '', text = '') => {
 
 const USE_VERB: Partial<Record<ItemId, string>> = {
   trap: 'Falle legen', grenade: 'Werfen', meteor: 'Meteore rufen', boomerang: 'Werfen', swapper: 'Tauschen', thief: 'Klauen',
-  medkit: 'Heilen', turbo: 'Anziehen', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
+  medkit: 'Heilen', turbo: 'Anziehen', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
 };
 /** why an item did nothing (it stays in the inventory) */
 const FIZZLE: Partial<Record<ItemId, string>> = {
   medkit: 'Du hast schon volles Leben', swapper: 'Kein Ziel (oder gleiches Feld) – Item behalten', thief: 'Nichts zu klauen – Item behalten',
-  trophyWarp: 'Du stehst schon vor der Trophäe', shield: 'Schild ist schon aktiv', tornado: 'Kein anderes Trophäenfeld',
+  trophyWarp: 'Du stehst schon vor der Trophäe', mgChoice: 'Das nächste Minigame wird schon gewählt', rocket: 'Du stehst schon auf der Trophäe', shield: 'Schild ist schon aktiv', tornado: 'Kein anderes Trophäenfeld',
 };
 
 export class GameUI {
@@ -60,6 +60,12 @@ export class GameUI {
   private mgTop = $('mgtop');
   private mgCard = $('mgcard');
   private voteEl = $('vote');
+  private mgVoteEl = $('mgvote');
+  private lastMgVoteKey = '';
+  private mgVoteBar: HTMLElement | null = null;
+  private mgVoteTotal = 0;
+  /** minigame vote: option index that won (shown until the vote card closes) */
+  private mgVoteWon = -1;
   private lastMgKey = '';
   private lastStage = '';
   private lastVoteKey = '';
@@ -71,8 +77,8 @@ export class GameUI {
     this.view = null;
     this.roster = new Map();
     this.myId = -1;
-    this.lastCardsKey = this.lastPanelKey = this.lastDecisionKey = this.lastMgKey = this.lastVoteKey = this.lastInvKey = '';
-    for (const e of [this.cards, this.prompt, this.panel, this.decision, this.inventory, this.mgTop, this.mgCard, this.voteEl]) e.hidden = true;
+    this.lastCardsKey = this.lastPanelKey = this.lastDecisionKey = this.lastMgKey = this.lastVoteKey = this.lastInvKey = this.lastMgVoteKey = '';
+    for (const e of [this.cards, this.prompt, this.panel, this.decision, this.inventory, this.mgTop, this.mgCard, this.voteEl, this.mgVoteEl]) e.hidden = true;
     this.cards.replaceChildren();
     this.round.textContent = '';
     this.toasts.replaceChildren();
@@ -160,6 +166,7 @@ export class GameUI {
           break;
         case 'round': this.bigText(`Runde ${e.round}`, '#ffffff'); break;
         case 'minigame': break; // shown on the results card
+        case 'mgChosen': this.mgVoteWon = e.index; this.lastMgVoteKey = ''; break;
         case 'mapFx': this.mapFx(e); break;
         case 'aborted': this.bigText(e.what === 'minigame' ? '⛔ Minigame abgebrochen' : '⛔ Zug abgebrochen', '#ff8a8d', 'banner', 1800); break;
       }
@@ -214,6 +221,7 @@ export class GameUI {
 
     this.updateMinigame(v);
     this.updateVote(v);
+    this.updateMgVote(v);
     if (this.specEl.hidden === this.spectating) this.specEl.hidden = !this.spectating;
 
     // player cards (during a minigame the minigame scoreboard takes their place)
@@ -414,6 +422,56 @@ export class GameUI {
       }
       this.mgCard.replaceChildren(el('div', 'kicker', `${info?.icon ?? ''} ${info?.name ?? ''}`), el('div', 'title', 'Ergebnis'), list,
         el('div', 'controls', 'Die Platzierung bestimmt die Zugreihenfolge der nächsten Runde.'));
+    }
+  }
+
+  /** Minigame vote (everyone, 2 options) or Spielwahl (one chooser, 3 options). Keys 1-3 / D-pad. */
+  private updateMgVote(v: GameView) {
+    const mv = v.mgVote;
+    if (!mv) {
+      if (!this.mgVoteEl.hidden) { this.mgVoteEl.hidden = true; this.lastMgVoteKey = ''; this.mgVoteWon = -1; }
+      return;
+    }
+    const key = JSON.stringify([mv, this.mgVoteWon]);
+    if (key !== this.lastMgVoteKey) {
+      const fresh = this.lastMgVoteKey === '';
+      this.lastMgVoteKey = key;
+      const solo = mv.chooser >= 0;
+      const canPick = solo ? mv.chooser === this.myId : v.players.some((p) => p.id === this.myId);
+      const mine = mv.votes[this.myId];
+      const opts = el('div', 'opts');
+      mv.options.forEach((id, i) => {
+        const info = getMinigame(id)?.info;
+        const o = el('div', 'opt' + (mine === i ? ' mine' : '') + (this.mgVoteWon === i ? ' won' : ''));
+        const dots = el('div', 'dots');
+        for (const [pid, c] of Object.entries(mv.votes)) {
+          if (c !== i) continue;
+          const d = el('i');
+          d.style.setProperty('--c', this.color(Number(pid)));
+          d.title = this.name(Number(pid));
+          dots.append(d);
+        }
+        o.append(...(canPick ? [el('div', 'key', String(i + 1))] : []), el('div', 'icon', info?.icon ?? '🎮'), el('div', 'name', info?.name ?? id),
+          el('div', 'desc', info?.description ?? ''), dots);
+        opts.append(o);
+      });
+      const decided = this.mgVoteWon >= 0;
+      this.mgVoteEl.classList.toggle('decided', decided);
+      const title = decided ? `${getMinigame(mv.options[this.mgVoteWon])?.info.name ?? ''}!`
+        : solo ? (mv.chooser === this.myId ? 'Du wählst das nächste Minigame' : `${this.name(mv.chooser)} wählt das Minigame`) : 'Welches Minigame?';
+      const foot = decided ? 'Gleich geht\'s los …'
+        : canPick ? (mine === undefined ? `Taste ${mv.options.map((_, i) => i + 1).join(' / ')} (oder Steuerkreuz) zum Wählen` : 'Du kannst noch umentscheiden')
+          : solo ? '🎮 Spielwahl eingesetzt' : 'Zuschauer stimmen nicht ab';
+      const bar = el('div', 'bar');
+      this.mgVoteBar = el('div', 'fill');
+      bar.append(this.mgVoteBar);
+      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, el('div', 'foot', foot), ...(decided ? [] : [bar]));
+      if (fresh || this.mgVoteTotal < v.timeLeftMs) this.mgVoteTotal = Math.max(1, v.timeLeftMs);
+    }
+    this.mgVoteEl.hidden = false;
+    if (this.mgVoteBar && this.mgVoteWon < 0) {
+      const left = Math.max(0, v.timeLeftMs - (performance.now() - this.receivedAt));
+      this.mgVoteBar.style.transform = `scaleX(${Math.min(1, left / this.mgVoteTotal)})`;
     }
   }
 

@@ -162,6 +162,43 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   t.g.turnBody(t.shooter, t.P(t.shooter)).next();
   check('shield ends at own next turn', t.P(t.shooter).shield === false && pick(t.events, 'shield').some((e) => !e.on) || t.P(t.shooter).shield === false); }
 
+// ---------------- Spielwahl, Boostrakete, minigame vote ----------------
+{ const t = setup(5); t.give('mgChoice'); t.use(); t.run(60);
+  check('mgChoice sets the chooser', t.g.view.mgChooser === t.shooter && t.P(t.shooter).items.length === 0);
+  t.give('mgChoice'); t.g.view.itemUsed = false; t.use(); t.run(30);
+  check('second mgChoice fizzles (kept)', pick(t.events, 'fizzle').length === 1 && t.P(t.shooter).items.length === 1);
+  // the chooser picks from 3, only the chooser's pick counts
+  const f = t.g.selectMinigame(); f.next();
+  const mv = t.g.view.mgVote;
+  t.g.handle(t.target, { a: 'mgVote', choice: 0 });
+  t.g.handle(t.shooter, { a: 'mgVote', choice: 2 });
+  for (let i = 0; i < 400; i++) { const r = f.next(); if (r.done) break; }
+  check('Spielwahl: chooser picks 1 of 3', mv?.options.length === 3 && mv.chooser === t.shooter && t.g.chosenMinigame === mv.options[2] && mv.votes[t.target] === undefined,
+    `options ${mv?.options} chosen ${t.g.chosenMinigame}`);
+  check('chooser consumed', t.g.view.mgChooser === -1 && t.g.view.mgVote === null); }
+{ const t = setup(5);
+  const f = t.g.selectMinigame(); f.next();
+  const mv = t.g.view.mgVote;
+  t.g.handle(t.shooter, { a: 'mgVote', choice: 1 }); t.g.handle(t.target, { a: 'mgVote', choice: 1 });
+  t.g.handle(t.target, { a: 'mgVote', choice: 7 }); // invalid: ignored
+  let steps = 0; for (; steps < 2000; steps++) { const r = f.next(); if (r.done) break; }
+  t.run(1); // flush queued events
+  check('vote between 2, majority wins', mv?.options.length === 2 && mv.chooser === -1 && t.g.chosenMinigame === mv.options[1] && pick(t.events, 'mgChosen')[0]?.index === 1,
+    `options ${mv?.options} chosen ${t.g.chosenMinigame}`); }
+{ const t = setup(5); const v = t.g.view;
+  const start = t.P(t.shooter).tile;
+  t.give('rocket'); t.use(); t.run(600);
+  const ev = pick(t.events, 'rocket')[0];
+  const end = t.P(t.shooter).tile;
+  const before = (await import('@party/shared/board.ts')).shortestPath(board, start, v.trophyTile).length - 1;
+  const after = (await import('@party/shared/board.ts')).shortestPath(board, end, v.trophyTile).length - 1;
+  check('rocket flies toward the trophy', !!ev && ev.path[0] === start && end === ev.path[ev.path.length - 1] && after === Math.max(0, before - ITEM_RULES.rocket.tiles),
+    `tile ${start} -> ${end}, trophy distance ${before} -> ${after}, ${ev?.dur.toFixed(2)} s`);
+  const c = t.chars.get(t.shooter)!; const n = board.nodes[end];
+  check('rocket lands on its tile', Math.hypot(c.px - n.x, c.pz - n.z) < 1.5, `pos (${c.px.toFixed(1)}, ${c.pz.toFixed(1)}) tile (${n.x.toFixed(1)}, ${n.z.toFixed(1)})`); }
+{ const t = setup(5); t.P(t.shooter).tile = t.g.view.trophyTile; t.give('rocket'); t.use(); t.run(30);
+  check('rocket on the trophy tile fizzles', pick(t.events, 'fizzle').length === 1 && t.P(t.shooter).items.length === 1); }
+
 // ---------------- special tiles ----------------
 { const b = buildTestBoard();
   const n = b.nodes.find((x) => x.type === 'coins')!;

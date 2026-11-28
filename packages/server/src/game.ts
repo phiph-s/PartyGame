@@ -1,5 +1,5 @@
 import { TICK_RATE } from '@party/shared/constants.ts';
-import { LEASH_RADIUS, usableNext, type BoardDef, type BoardNode } from '@party/shared/board.ts';
+import { LEASH_RADIUS, shortestPath, usableNext, type BoardDef, type BoardNode } from '@party/shared/board.ts';
 import { DEFAULT_MAP, getMap, isMapId } from '@party/shared/maps/index.ts';
 import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
@@ -102,7 +102,7 @@ export class Game {
       phase: 'lobby', hostId: -1, rounds, round: 0, order: [], activeId: -1, step: 'none', timeLeftMs: 0,
       dice: 0, movesLeft: 0, trophyTile: -1, choices: [], players: [], ranking: [],
       itemUsed: false, diceCount: 1, bonusMoves: 0, traps: [], shopOffers: [],
-      mg: null, vote: null, mgPick: '', mgOnly: false, aim: null,
+      mg: null, vote: null, mgPick: '', mgOnly: false, mgVote: null, mgChooser: -1, aim: null,
       mapId: this.view?.mapId ?? DEFAULT_MAP, blocked: [],
     };
   }
@@ -173,6 +173,14 @@ export class Game {
       case 'vote':
         this.vote(id);
         break;
+      case 'mgVote': {
+        const mv = v.mgVote;
+        if (!mv || typeof act.choice !== 'number' || act.choice < 0 || act.choice >= mv.options.length || !Number.isInteger(act.choice)) break;
+        if (mv.chooser >= 0 ? id !== mv.chooser : !this.players.has(id)) break;
+        mv.votes[id] = act.choice;
+        this.sync();
+        break;
+      }
       case 'roll':
         if (v.step === 'roll' && id === v.activeId) {
           this.pending.roll = true;
@@ -326,7 +334,7 @@ export class Game {
   private currentView(): GameView {
     const v = this.view;
     let timeLeftMs = 0;
-    if (this.wait && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop')) {
+    if (this.wait && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop' || v.mgVote)) {
       timeLeftMs = Math.max(0, ((this.waitStart + this.wait.ticks - this.tickNo) / TICK_RATE) * 1000);
     }
     if (v.mg && this.runner) {
@@ -385,6 +393,8 @@ export class Game {
     v.trophyTile = this.pickTrophyTile(-1);
     this.traps.clear();
     this.recentMinigames = [];
+    v.mgChooser = -1;
+    v.mgVote = null;
     this.flow = this.matchFlow();
     this.wait = null;
     this.sync();
@@ -671,6 +681,50 @@ export class Game {
     this.sync();
   }
 
+  /** Boostrakete: lift off, fly along the board path to its last tile, land (trophy tile: buy prompt). */
+  private *rocketFlight(p: BoardPlayer, path: number[]): Flow {
+    const c = this.host.char(p.id);
+    if (!c) return;
+    const pts = path.map((t) => this.nodes[t]);
+    const seg: number[] = [0];
+    for (let i = 1; i < pts.length; i++) seg.push(seg[i - 1] + Math.hypot(pts[i].x - pts[i - 1].x, pts[i].z - pts[i - 1].z));
+    const total = Math.max(1, seg[seg.length - 1]);
+    const dur = 0.5 + total / 16;
+    this.emit({ k: 'rocket', id: p.id, path, dur });
+    c.mode = MODE_SCRIPTED;
+    this.sync();
+    const sx = c.px, sy = c.py, sz = c.pz;
+    const ticks = Math.round(sec(dur));
+    const peak = 5 + total * 0.12;
+    let lx = sx, ly = sy, lz = sz;
+    for (let t = 1; t <= ticks; t++) {
+      // ease in/out along the path, arc on top of the tile heights
+      const u = t / ticks, e = u * u * (3 - 2 * u), d = e * total;
+      let i = 1;
+      while (i < seg.length - 1 && seg[i] < d) i++;
+      const a = pts[i - 1], b = pts[i], k = Math.min(1, Math.max(0, (d - seg[i - 1]) / Math.max(1e-3, seg[i] - seg[i - 1])));
+      const bx = a.x + (b.x - a.x) * k, bz = a.z + (b.z - a.z) * k, by = a.y + (b.y - a.y) * k + STAND_HEIGHT;
+      // start exactly where we stand, blend onto the path quickly
+      const w = Math.min(1, u * 5);
+      c.px = sx + (bx - sx) * w; c.pz = sz + (bz - sz) * w;
+      c.py = (sy + (by - sy) * w) + Math.sin(Math.PI * u) * peak;
+      const dt = 1 / TICK_RATE;
+      c.vx = (c.px - lx) / dt; c.vy = (c.py - ly) / dt; c.vz = (c.pz - lz) / dt;
+      lx = c.px; ly = c.py; lz = c.pz;
+      c.grounded = false;
+      this.host.syncChar(p.id);
+      yield { ticks: 1 };
+    }
+    const to = path[path.length - 1];
+    c.vx = c.vy = c.vz = 0;
+    c.grounded = true;
+    p.tile = to;
+    this.anchorTo(p.id, to, false);
+    this.sync();
+    yield { ticks: sec(0.35) };
+    if (to === this.view.trophyTile) yield* this.shop(p);
+  }
+
   private *shop(p: BoardPlayer): Flow {
     const v = this.view;
     if (p.coins < RULES.trophyCost) return;
@@ -794,6 +848,12 @@ export class Game {
     if (item === 'medkit' && p.hp >= RULES.maxHp) return fizzle();
     if (item === 'tornado' && this.board.trophyCandidates.filter((t) => t !== v.trophyTile).length === 0) return fizzle();
     if (item === 'shield' && p.shield) return fizzle();
+    if (item === 'mgChoice' && v.mgChooser >= 0) return fizzle(); // someone already picks the next one
+    let rocketPath: number[] = [];
+    if (item === 'rocket') {
+      rocketPath = shortestPath(this.board, p.tile, v.trophyTile, v.blocked).slice(0, ITEM_RULES.rocket.tiles + 1);
+      if (rocketPath.length < 2) return fizzle();
+    }
     if (item === 'trophyWarp') {
       warpTo = this.trophyApproach(p.tile);
       if (warpTo < 0) return fizzle();
@@ -821,6 +881,8 @@ export class Game {
       case 'doubleDice': v.diceCount = Math.max(v.diceCount, 2); pause = 0.6; break;
       case 'tripleDice': v.diceCount = 3; pause = 0.6; break;
       case 'turbo': v.bonusMoves += ITEM_RULES.turbo.bonus; pause = 0.6; break;
+      case 'mgChoice': v.mgChooser = p.id; pause = 0.6; break;
+      case 'rocket': yield* this.rocketFlight(p, rocketPath); pause = 0.5; break;
       case 'medkit': {
         const before = p.hp;
         p.hp = Math.min(RULES.maxHp, p.hp + ITEM_RULES.medkit.heal);
@@ -1022,21 +1084,65 @@ export class Game {
     yield { ticks: sec(0.8) };
   }
 
-  private pickMinigame(): string {
-    const v = this.view;
-    if (v.mgPick && getMinigame(v.mgPick)) return v.mgPick;
+  /** `n` different minigames, preferring ones not played recently. */
+  private minigameOptions(n: number): string[] {
     const all = MINIGAMES.map((m) => m.info.id);
-    const fresh = all.filter((id) => !this.recentMinigames.includes(id));
-    const pool = fresh.length ? fresh : all;
-    const id = pool[Math.floor(Math.random() * pool.length)];
-    this.recentMinigames = [...this.recentMinigames, id].slice(-Math.floor(all.length / 2));
-    return id;
+    const fresh = shuffle(all.filter((id) => !this.recentMinigames.includes(id)));
+    const rest = shuffle(all.filter((id) => !fresh.includes(id)));
+    return [...fresh, ...rest].slice(0, Math.min(n, all.length));
   }
 
-  /** Intro card -> play in the sky arena -> results; rewards and next turn order from the ranking. */
+  private chosenMinigame = '';
+
+  /**
+   * Which minigame comes next: the lobby test pick, else the Spielwahl holder picks one of
+   * three, else everyone votes between two (ties and non-voters: random among the best).
+   */
+  private *selectMinigame(): Flow {
+    const v = this.view;
+    if (v.mgPick && getMinigame(v.mgPick)) { this.chosenMinigame = v.mgPick; return; }
+    const chooser = v.mgChooser >= 0 && this.host.isConnected(v.mgChooser) && this.players.has(v.mgChooser) ? v.mgChooser : -1;
+    v.mgChooser = -1;
+    const voters = () => [...this.players.keys()].filter((id) => this.host.isConnected(id));
+    const options = this.minigameOptions(chooser >= 0 ? 3 : 2);
+    let pick = options[0];
+    if (options.length > 1 && voters().length > 0) {
+      const mv = { options, votes: {} as Record<number, number>, chooser };
+      v.mgVote = mv;
+      v.phase = 'minigame';
+      v.step = 'none';
+      v.activeId = -1;
+      this.sync();
+      try {
+        yield {
+          ticks: sec(chooser >= 0 ? TIMEOUTS.mgChoice : TIMEOUTS.mgVote),
+          until: () => chooser >= 0 ? mv.votes[chooser] !== undefined : voters().every((id) => mv.votes[id] !== undefined),
+        };
+        yield { ticks: sec(0.4) }; // the last click registers visibly
+        const counts = options.map((_, i) => Object.values(mv.votes).filter((c) => c === i).length);
+        const best = Math.max(...counts);
+        const top = options.map((_, i) => i).filter((i) => counts[i] === best);
+        const index = chooser >= 0 && mv.votes[chooser] === undefined
+          ? Math.floor(Math.random() * options.length)
+          : top[Math.floor(Math.random() * top.length)];
+        pick = options[index];
+        this.emit({ k: 'mgChosen', id: pick, index, by: chooser });
+        this.sync();
+        yield { ticks: sec(1.6) }; // show the winner
+      } finally {
+        v.mgVote = null;
+      }
+    }
+    const all = MINIGAMES.length;
+    this.recentMinigames = [...this.recentMinigames, pick].slice(-Math.floor(all / 2));
+    this.chosenMinigame = pick;
+  }
+
+  /** Vote / pick -> intro card -> play in the sky arena -> results; rewards and next turn order from the ranking. */
   private *minigame(): Flow {
     const v = this.view;
-    const def = getMinigame(this.pickMinigame())!;
+    yield* this.selectMinigame();
+    const def = getMinigame(this.chosenMinigame)!;
     const players = [...this.players.keys()].filter((id) => this.host.isConnected(id));
     const seed = Math.floor(Math.random() * 0x7fffffff);
     const host = this.host;

@@ -108,6 +108,19 @@ const figures = new Map<number, Figure>();
 const renderPos = { x: 0, y: 0, z: 0 };
 /** camera is not first person this frame (minigame camera / vehicle): draw our own figure */
 let thirdPerson = false, camCrosshair = false;
+/** Boostrakete flights: player id -> end time (ms), for the smoke/fire trail */
+const rockets = new Map<number, number>();
+function rocketTrails() {
+  const now = performance.now();
+  for (const [id, end] of rockets) {
+    if (now > end) { rockets.delete(id); continue; }
+    const p = posOf(id);
+    if (!p) continue;
+    const j = () => (Math.random() - 0.5) * 0.4;
+    effects.spawn('fire', { x: p.x + j(), y: p.y - 0.6, z: p.z + j() }, { x: j() * 2, y: -3 - Math.random() * 2, z: j() * 2 }, 0.32, 0.35, -2, 2);
+    effects.spawn('smoke', { x: p.x + j(), y: p.y - 0.8, z: p.z + j() }, { x: j(), y: -0.5, z: j() }, 0.55, 1.1, -1.5, 1.5);
+  }
+}
 let chaseHd = 0, chaseOn = false;
 const camTarget = new Vector3();
 
@@ -305,6 +318,14 @@ function eventSounds(evs: GameEvent[]) {
         audio.play('boomerang', { at: id === myId ? undefined : e.o });
         if (id === myId) rig.fire();
         for (const h of e.hits) figures.get(h)?.hit(0.6);
+        break;
+      }
+      case 'rocket': {
+        const id = e.id;
+        rockets.set(id, performance.now() + e.dur * 1000);
+        audio.play('turbo', { at: id === myId ? undefined : posOf(id), pitch: 0.7 });
+        audio.play('explosion', { at: id === myId ? undefined : posOf(id), gain: 0.35 });
+        if (id === myId) rig.land(-10);
         break;
       }
       case 'warp': {
@@ -709,6 +730,11 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
       audio.play('click');
     }
   }
+  // minigame vote / Spielwahl: 1-3 (D-pad) picks an option
+  if (g.mgVote && e.slot >= 0 && e.slot < g.mgVote.options.length
+    && (g.mgVote.chooser >= 0 ? g.mgVote.chooser === myId : g.players.some((p) => p.id === myId))) {
+    if (g.mgVote.votes[myId] !== e.slot) { net.sendGame({ a: 'mgVote', choice: e.slot }); audio.play('select'); }
+  }
   if (g.phase === 'minigame') {
     if (e.action) minigames.action('fire');
     if (e.back) minigames.action('alt');
@@ -896,6 +922,7 @@ engine.runRenderLoop(() => {
   const sel = g ? forkSelection(g) : -1;
   if (sel !== lastForkSel) { if (sel >= 0) audio.play('click'); lastForkSel = sel; }
   dice.update(dt);
+  rocketTrails();
   effects.update(dt);
   itemFx.setShields((g?.phase === 'board' ? g.players : []).filter((p) => p.shield).map((p) => ({ id: p.id, pos: posOf(p.id), own: p.id === myId })));
   itemFx.update(dt);

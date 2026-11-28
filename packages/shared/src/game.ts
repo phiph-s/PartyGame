@@ -35,6 +35,9 @@ export const TIMEOUTS = {
   mgResults: 5,
   /** temporary abort vote */
   vote: 20,
+  /** choosing the next minigame: everyone votes between two / the Spielwahl holder picks one of three */
+  mgVote: 10,
+  mgChoice: 12,
   /** time between the throw and the first hop: dice tumble, settle, result reveal */
   diceSettle: 2.7,
 } as const;
@@ -88,6 +91,13 @@ export interface GameView {
   /** lobby test options: force a minigame ('' = random) and skip board turns */
   mgPick: string;
   mgOnly: boolean;
+  /**
+   * Before a minigame: the options (minigame ids) and who picked what (player id -> option index).
+   * chooser >= 0: only that player picks (Spielwahl item), otherwise everyone votes.
+   */
+  mgVote: { options: string[]; votes: Record<number, number>; chooser: number } | null;
+  /** player who used the Spielwahl item and picks the next minigame (-1 = none) */
+  mgChooser: number;
   /** map of this room (see shared/src/maps); the host picks it in the lobby */
   mapId: string;
   /** map gates closed right now (drawbridge raised, walkway collapsed, ...) */
@@ -141,6 +151,8 @@ export type GameEvent =
   | { k: 'round'; round: number }
   | { k: 'minigame'; ranking: number[][] }
   | { k: 'aborted'; what: 'turn' | 'minigame' }
+  /** minigame vote result: the chosen option index (with the minigame id) */
+  | { k: 'mgChosen'; id: string; index: number; by: number }
   /** map specials: a gate opened/closed, wind gust, cannon shot (from -> to tile) */
   | { k: 'mapFx'; fx: 'gateOpen' | 'gateClosed' | 'wind' | 'cannon'; gate?: string; id?: number; from?: number; to?: number }
   // ---- item effects ----
@@ -153,6 +165,8 @@ export type GameEvent =
   /** boomerang flies out along d for len meters and back; hits = everyone it passes */
   | { k: 'boomerang'; id: number; o: Vec3; d: Vec3; len: number; hits: number[] }
   | { k: 'warp'; id: number; from: number; to: number }
+  /** Boostrakete: flies along these tiles (path[0] = start) in `dur` seconds */
+  | { k: 'rocket'; id: number; path: number[]; dur: number }
   /** two players swapped board positions (a now stands on ta, b on tb) */
   | { k: 'swap'; a: number; b: number; ta: number; tb: number }
   | { k: 'itemSteal'; from: number; to: number; item: ItemId }
@@ -175,5 +189,6 @@ export type GameAction =
   | { a: 'vote' }
   | { a: 'mgPick'; id: string }
   | { a: 'mgOnly'; on: boolean }
+  | { a: 'mgVote'; choice: number }
   | { a: 'aim'; item: ItemId | null; ads: boolean }
   | { a: 'map'; id: string };

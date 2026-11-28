@@ -133,7 +133,28 @@ body.scoped #decision, body.scoped #inventory, body.scoped #cards { opacity: 0.1
 
 /* ---- minigames ---- */
 #mgtop { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; pointer-events: none; }
-#mgtop[hidden], #mgcard[hidden], #vote[hidden] { display: none; }
+#mgtop[hidden], #mgcard[hidden], #vote[hidden], #mgvote[hidden] { display: none; }
+/* minigame vote / Spielwahl: options side by side with key badges and voter dots */
+#mgvote { position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); width: min(860px, 94vw); padding: 18px 22px 20px;
+  border-radius: 20px; background: rgba(12, 28, 50, 0.82); backdrop-filter: blur(6px); text-align: center; pointer-events: none;
+  box-shadow: 0 14px 40px rgba(0,0,0,.4), inset 0 0 0 2px rgba(255,255,255,.12); animation: decisionIn .35s cubic-bezier(.2,1.6,.4,1); }
+#mgvote .kicker { text-transform: uppercase; letter-spacing: .14em; font-size: 12px; opacity: .7; }
+#mgvote .title { font-size: 28px; font-weight: 900; margin: 2px 0 12px; }
+#mgvote .opts { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; }
+#mgvote .opt { position: relative; padding: 14px 12px 12px; border-radius: 16px; background: rgba(255,255,255,.07); box-shadow: inset 0 0 0 2px rgba(255,255,255,.1);
+  transition: transform .15s, box-shadow .15s, background .15s, opacity .3s; }
+#mgvote .opt.mine { box-shadow: inset 0 0 0 3px #ffd34d; background: rgba(255,211,77,.12); transform: translateY(-3px); }
+#mgvote .opt.won { box-shadow: inset 0 0 0 3px #9be27a, 0 0 24px rgba(155,226,122,.5); background: rgba(155,226,122,.16); transform: scale(1.05); }
+#mgvote.decided .opt:not(.won) { opacity: .35; }
+#mgvote .opt .key { position: absolute; left: 10px; top: 10px; min-width: 26px; height: 26px; line-height: 26px; border-radius: 8px; background: #ffd34d; color: #1a1a1a; font-weight: 900; font-size: 15px; }
+#mgvote .opt .icon { font-size: 44px; line-height: 1.1; }
+#mgvote .opt .name { font-size: 20px; font-weight: 900; margin-top: 4px; }
+#mgvote .opt .desc { font-size: 13px; line-height: 1.35; opacity: .85; margin-top: 4px; min-height: 3.9em; }
+#mgvote .opt .dots { display: flex; gap: 5px; justify-content: center; margin-top: 8px; min-height: 16px; }
+#mgvote .opt .dots i { width: 14px; height: 14px; border-radius: 50%; background: var(--c); box-shadow: 0 0 0 2px rgba(0,0,0,.35); animation: decisionIn .25s cubic-bezier(.2,1.6,.4,1); }
+#mgvote .foot { margin-top: 12px; font-size: 14px; opacity: .85; }
+#mgvote .bar { height: 5px; border-radius: 3px; background: rgba(255,255,255,.12); margin-top: 10px; overflow: hidden; }
+#mgvote .bar .fill { height: 100%; background: #ffd34d; transform-origin: left; }
 #mgtop .timer { font-size: 30px; font-weight: 900; padding: 2px 16px; border-radius: 12px; background: var(--shade); }
 #mgtop .timer.urgent { color: #ff6b6b; animation: pulse .5s ease-in-out infinite; }
 #mgtop .status { font-size: 18px; font-weight: 800; color: #ffd34d; text-shadow: 0 2px 0 rgba(0,0,0,.4); }
