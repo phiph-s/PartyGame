@@ -1,4 +1,5 @@
-import { Color3, Mesh, MeshBuilder, Quaternion, StandardMaterial, TransformNode, Vector3, type Scene, type ShadowGenerator } from '@babylonjs/core';
+import { Color3, Matrix, Mesh, MeshBuilder, Quaternion, StandardMaterial, TransformNode, Vector3, type Scene, type ShadowGenerator } from '@babylonjs/core';
+import { makeTrophy } from './board.ts';
 import { TILE_RADIUS, type BoardDef } from '@party/shared/board.ts';
 import type { Vec3 } from '@party/shared/items.ts';
 import { Spring } from '@party/shared/spring.ts';
@@ -10,6 +11,14 @@ import { Spring } from '@party/shared/spring.ts';
 interface Tracer { mesh: Mesh; mat: StandardMaterial; life: number; max: number }
 interface Coin { mesh: Mesh; t: number; dur: number; from: () => Vec3; to: () => Vec3; spin: number; onArrive?: () => void; active: boolean }
 interface TrapView { node: TransformNode; pop: Spring; snap: number }
+interface Particle {
+  mesh: Mesh; active: boolean; life: number; max: number;
+  p: Vector3; v: Vector3; spin: Vector3; gravity: number; drag: number;
+  /** blood: leave a splat where it lands */
+  splat: boolean;
+}
+/** Raycast against the static world: hit point + surface normal, or null. */
+export type RayHitFn = (o: Vec3, d: Vec3, maxDist: number) => { point: Vec3; normal: Vec3 } | null;
 
 const UP = new Vector3(0, 1, 0);
 
@@ -25,6 +34,15 @@ export class Effects {
   private ring: Mesh;
   private ringTile = -1;
   private t = 0;
+  private particles: Particle[] = [];
+  private pmat: Record<'blood' | 'dust' | 'gold', StandardMaterial>;
+  private confettiMats: StandardMaterial[] = [];
+  private decals: Mesh[] = [];
+  private decalNext = 0;
+  private decalMat: Record<'hole' | 'blood', StandardMaterial>;
+  private bodyDecals = new Map<number, Mesh[]>();
+  private overhead: { node: TransformNode; pos: () => Vec3 | undefined; until: number; pop: Spring } | null = null;
+  rayHit: RayHitFn = () => null;
 
   constructor(scene: Scene, board: BoardDef, shadow: ShadowGenerator) {
     this.scene = scene;
@@ -65,6 +83,137 @@ export class Effects {
     this.ring.material = ringMat;
     this.ring.isPickable = false;
     this.ring.setEnabled(false);
+
+    const mat = (name: string, c: string, emissive = 0, unlit = false) => {
+      const m = new StandardMaterial(name, scene);
+      m.diffuseColor = Color3.FromHexString(c);
+      m.emissiveColor = Color3.FromHexString(c).scale(emissive);
+      m.specularColor = Color3.Black();
+      m.disableLighting = unlit;
+      return m;
+    };
+    this.pmat = { blood: mat('blood', '#6e0812', 0), dust: mat('dust', '#9a8f7c', 0.1), gold: mat('gold', '#ffc531', 0.5) };
+    this.confettiMats = ['#ff5a5f', '#3fa7ff', '#ffc531', '#4fd67a', '#b06bff', '#ffffff'].map((c, i) => mat('confetti' + i, c, 0.4));
+    for (let i = 0; i < 180; i++) {
+      const mesh = MeshBuilder.CreateBox('particle', { size: 1 }, scene);
+      mesh.isPickable = false;
+      mesh.setEnabled(false);
+      this.particles.push({ mesh, active: false, life: 0, max: 1, p: new Vector3(), v: new Vector3(), spin: new Vector3(), gravity: 0, drag: 0, splat: false });
+    }
+    this.decalMat = { hole: mat('hole', '#16181d'), blood: mat('bloodDecal', '#4a0610', 0) };
+    for (const m of Object.values(this.decalMat)) { m.zOffset = -2; } // draw on top of the surface without z-fighting
+    for (let i = 0; i < 90; i++) {
+      const d = MeshBuilder.CreateCylinder('decal', { height: 0.01, diameter: 1, tessellation: 7 }, scene);
+      d.isPickable = false;
+      d.setEnabled(false);
+      d.rotationQuaternion = new Quaternion();
+      this.decals.push(d);
+    }
+  }
+
+  // ---------------- impacts, blood, decals ----------------
+
+  private spawn(kind: 'blood' | 'dust' | 'gold' | 'confetti', p: Vec3, v: Vec3, size: number, life: number, gravity: number, drag: number, splat = false) {
+    const pt = this.particles.find((x) => !x.active);
+    if (!pt) return;
+    pt.active = true;
+    pt.life = pt.max = life;
+    pt.p.set(p.x, p.y, p.z);
+    pt.v.set(v.x, v.y, v.z);
+    pt.spin.set((Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18, (Math.random() - 0.5) * 18);
+    pt.gravity = gravity;
+    pt.drag = drag;
+    pt.splat = splat;
+    pt.mesh.material = kind === 'confetti' ? this.confettiMats[Math.floor(Math.random() * this.confettiMats.length)] : this.pmat[kind];
+    pt.mesh.scaling.set(size, kind === 'confetti' ? size * 0.25 : size, size);
+    pt.mesh.position.copyFrom(pt.p);
+    pt.mesh.setEnabled(true);
+  }
+
+  /** Flat mark on a surface (bullet hole or blood). Oldest marks get recycled. */
+  decal(kind: 'hole' | 'blood', point: Vec3, normal: Vec3, size: number) {
+    const d = this.decals[this.decalNext];
+    this.decalNext = (this.decalNext + 1) % this.decals.length;
+    d.parent = null;
+    d.material = this.decalMat[kind];
+    const n = new Vector3(normal.x, normal.y, normal.z).normalize();
+    d.position.set(point.x + n.x * 0.012, point.y + n.y * 0.012, point.z + n.z * 0.012);
+    Quaternion.FromUnitVectorsToRef(UP, n, d.rotationQuaternion!);
+    d.rotationQuaternion!.multiplyInPlace(Quaternion.RotationAxis(UP, Math.random() * 6.28));
+    const s = size * (0.75 + Math.random() * 0.5);
+    d.scaling.set(s, 1, s * (kind === 'blood' ? 0.6 + Math.random() * 0.5 : 1));
+    d.setEnabled(true);
+  }
+
+  /** A shot hit the world: hole + dust puff. */
+  impactWorld(o: Vec3, d: Vec3, len: number) {
+    const hit = this.rayHit(o, d, len + 0.6);
+    const point = hit?.point ?? { x: o.x + d.x * len, y: o.y + d.y * len, z: o.z + d.z * len };
+    const normal = hit?.normal ?? { x: -d.x, y: -d.y, z: -d.z };
+    this.decal('hole', point, normal, 0.13);
+    for (let i = 0; i < 5; i++) {
+      const sp = 1.5 + Math.random() * 2.5;
+      this.spawn('dust', point, {
+        x: normal.x * sp + (Math.random() - 0.5) * 2, y: normal.y * sp + Math.random() * 1.5, z: normal.z * sp + (Math.random() - 0.5) * 2,
+      }, 0.05 + Math.random() * 0.05, 0.45, 9, 2.5);
+    }
+  }
+
+  /** A shot hit a player: blood spray along the shot that splats where it lands. */
+  impactBody(point: Vec3, d: Vec3, strength = 1) {
+    const n = Math.round(4 + strength * 4);
+    for (let i = 0; i < n; i++) {
+      const sp = 2 + Math.random() * 4;
+      this.spawn('blood', point, {
+        x: d.x * sp + (Math.random() - 0.5) * 2.2, y: d.y * sp + 0.5 + Math.random() * 2.2, z: d.z * sp + (Math.random() - 0.5) * 2.2,
+      }, 0.05 + Math.random() * 0.06, 1.6, 14, 0.4, true);
+    }
+  }
+
+  /** Bullet hole that sticks to a body (moves with the figure). */
+  bodyDecal(id: number, attach: TransformNode, point: Vec3, d: Vec3) {
+    const list = this.bodyDecals.get(id) ?? [];
+    if (list.length >= 10) list.shift()!.dispose();
+    const m = MeshBuilder.CreateCylinder('bodyHole', { height: 0.01, diameter: 0.11, tessellation: 7 }, this.decals[0].getScene());
+    m.material = this.decalMat.blood;
+    m.isPickable = false;
+    attach.computeWorldMatrix(true);
+    const inv = Matrix.Invert(attach.getWorldMatrix());
+    m.parent = attach;
+    m.position = Vector3.TransformCoordinates(new Vector3(point.x - d.x * 0.03, point.y - d.y * 0.03, point.z - d.z * 0.03), inv);
+    const nLocal = Vector3.TransformNormal(new Vector3(-d.x, -d.y, -d.z), inv).normalize();
+    m.rotationQuaternion = new Quaternion();
+    Quaternion.FromUnitVectorsToRef(UP, nLocal, m.rotationQuaternion);
+    list.push(m);
+    this.bodyDecals.set(id, list);
+  }
+
+  clearBody(id: number) {
+    for (const m of this.bodyDecals.get(id) ?? []) m.dispose();
+    this.bodyDecals.delete(id);
+  }
+
+  // ---------------- celebrations ----------------
+
+  confetti(p: Vec3) {
+    for (let i = 0; i < 70; i++) {
+      const a = Math.random() * Math.PI * 2, r = 1 + Math.random() * 3;
+      this.spawn('confetti', { x: p.x, y: p.y + 1.8, z: p.z }, { x: Math.cos(a) * r, y: 4 + Math.random() * 5, z: Math.sin(a) * r },
+        0.12 + Math.random() * 0.06, 2.2 + Math.random(), 6, 1.6);
+    }
+  }
+
+  /** A trophy floating above a player's head for a few seconds. */
+  trophyOver(pos: () => Vec3 | undefined, seconds = 3.5) {
+    if (!this.overhead) {
+      const node = makeTrophy(this.decals[0].getScene());
+      this.overhead = { node, pos, until: 0, pop: new Spring(5, 0.4, 0) };
+    }
+    const o = this.overhead;
+    o.pos = pos;
+    o.until = this.t + seconds;
+    o.pop.x = 0; o.pop.v = 0; o.pop.target = 1;
+    o.node.setEnabled(true);
   }
 
   /** A glowing line that fades out quickly. */
@@ -136,6 +285,36 @@ export class Effects {
 
   update(dt: number) {
     this.t += dt;
+    for (const pt of this.particles) {
+      if (!pt.active) continue;
+      pt.life -= dt;
+      pt.v.y -= pt.gravity * dt;
+      pt.v.scaleInPlace(Math.max(0, 1 - pt.drag * dt));
+      const step = pt.v.scale(dt);
+      if (pt.splat) {
+        const len = step.length();
+        if (len > 1e-4) {
+          const hit = this.rayHit(pt.p, { x: step.x / len, y: step.y / len, z: step.z / len }, len);
+          if (hit) { this.decal('blood', hit.point, hit.normal, 0.12 + Math.random() * 0.16); pt.life = 0; }
+        }
+      }
+      pt.p.addInPlace(step);
+      pt.mesh.position.copyFrom(pt.p);
+      pt.mesh.rotation.addInPlace(pt.spin.scale(dt));
+      if (pt.life <= 0) { pt.active = false; pt.mesh.setEnabled(false); continue; }
+      if (pt.life < 0.3) pt.mesh.scaling.scaleInPlace(Math.max(0.5, 1 - dt * 5)); // shrink out
+    }
+    if (this.overhead) {
+      const o = this.overhead, p = o.pos();
+      if (this.t > o.until) o.pop.target = 0;
+      const s = Math.max(0.01, o.pop.update(dt));
+      if (!p || (this.t > o.until && s < 0.05)) o.node.setEnabled(false);
+      else {
+        o.node.position.set(p.x, p.y + 1.45 + Math.sin(this.t * 3) * 0.08, p.z);
+        o.node.rotation.y += dt * 2.2;
+        o.node.scaling.setAll(s * 0.8);
+      }
+    }
     for (const tr of this.tracers) {
       if (tr.life <= 0) continue;
       tr.life -= dt;

@@ -71,7 +71,9 @@ export class GameUI {
         case 'kill': this.bigText(`💀 ${this.name(e.by)} erledigt ${this.name(e.id)}`, this.color(e.by)); break;
         case 'coins': this.toast(`${this.name(e.id)} ${e.delta > 0 ? '+' : ''}${e.delta} 🪙`, this.color(e.id)); break;
         case 'hp': this.toast(`${this.name(e.id)} ${e.delta > 0 ? '+' : ''}${e.delta} ❤`, this.color(e.id)); break;
-        case 'trophy': this.bigText(`🏆 ${this.name(e.id)}!`, this.color(e.id)); break;
+        case 'trophy':
+          this.bigText(e.id === this.myId ? '🏆 Trophäe gekauft!' : `🏆 ${this.name(e.id)} holt eine Trophäe!`, this.color(e.id), 'trophy', 3400);
+          break;
         case 'death': this.bigText(`💀 ${this.name(e.id)} → Friedhof`, this.color(e.id)); break;
         case 'trophyMoved': this.toast('Die Trophäe ist weitergezogen …', '#ffc531'); break;
         case 'turn':
@@ -99,12 +101,12 @@ export class GameUI {
     this.bigText(values.length > 1 ? `${values.join(' + ')} = ${sum}` : `${sum}`, this.color(id), 'dice');
   }
 
-  private bigText(text: string, color: string, kind = '') {
+  private bigText(text: string, color: string, kind = '', ms = 1400) {
     this.big.textContent = text;
     this.big.style.setProperty('--c', color);
     this.big.className = 'show ' + kind;
     clearTimeout(this.bigTimer);
-    this.bigTimer = window.setTimeout(() => { this.big.className = ''; }, 1400);
+    this.bigTimer = window.setTimeout(() => { this.big.className = ''; }, ms);
   }
 
   /** Per frame (cheap: DOM only touched when something changed). */

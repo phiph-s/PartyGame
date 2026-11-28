@@ -185,7 +185,7 @@ function buildBoardMesh(scene: Scene, board: BoardDef): Mesh {
   return merged;
 }
 
-function makeTrophy(scene: Scene): TransformNode {
+export function makeTrophy(scene: Scene): TransformNode {
   const mat = new StandardMaterial('gold', scene);
   mat.diffuseColor = hex('#ffc531');
   mat.emissiveColor = hex('#6b4a00');

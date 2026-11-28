@@ -189,7 +189,7 @@ function buildSky(scene: Scene) {
   mat.freeze();
 }
 
-export function buildEnvironment(scene: Scene, level: Level, camera: Camera) {
+export function buildEnvironment(scene: Scene, level: Level, cameras: Camera[]) {
   scene.clearColor = Color4.FromColor3(PALETTE.fog, 1);
   scene.ambientColor = new Color3(0.25, 0.28, 0.32);
   scene.fogMode = Scene.FOGMODE_LINEAR;
@@ -261,7 +261,7 @@ export function buildEnvironment(scene: Scene, level: Level, camera: Camera) {
   });
 
   // Post: MSAA, ACES, a touch of bloom and contrast, soft vignette.
-  const pp = new DefaultRenderingPipeline('pp', true, scene, [camera]);
+  const pp = new DefaultRenderingPipeline('pp', true, scene, cameras);
   pp.samples = 4;
   pp.fxaaEnabled = false;
   pp.bloomEnabled = true;

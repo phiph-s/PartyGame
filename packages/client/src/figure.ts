@@ -157,6 +157,9 @@ export class Figure {
     this.leanF.impulse(-4 * strength);
   }
 
+  /** Node that moves with the body (lean/squash) — bullet holes attach here. */
+  get attach(): TransformNode { return this.pivot; }
+
   /** Crosshair is on this player while aiming. */
   setTargeted(on: boolean) { this.targeted = on; }
 

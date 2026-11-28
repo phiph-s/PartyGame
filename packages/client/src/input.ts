@@ -66,31 +66,31 @@ export class Input {
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => { this.held.clear(); this.mouseButtons = 0; });
-    // Pointer events, not mouse events: mouse compatibility events are suppressed while a
-    // button is held if anything cancels pointerdown, which froze the camera on click.
-    // While one button is held, pressing/releasing another arrives as a pointermove with
-    // changed `buttons` (chorded buttons), not as pointerdown/up. Firefox fills those events
-    // with bogus movementX/Y, which made the camera jump on left+right click. So: if the
-    // button state changed, treat the event as a button event only and ignore its movement.
-    const onPointer = (e: PointerEvent) => {
-      if (!this.locked && !this.free) return;
-      const prev = this.mouseButtons;
-      if (e.buttons !== prev) {
-        this.mouseButtons = e.buttons;
-        this.mouseEdges |= e.buttons & ~prev;
-        return;
-      }
-      if (e.type !== 'pointermove') return;
-      // Safety net against other garbage deltas: no real mouse moves this far in one event.
+    // Mouse input, lessons learned (Firefox + pointer lock):
+    //  - Pointer events are unreliable here: a second button while one is held arrives as a
+    //    "chorded" pointermove with bogus movementX/Y (camera jumped), and `buttons` on
+    //    pointermove can read 0 while a button is still held (ADS dropped when moving).
+    //  - So buttons come from mousedown/mouseup (one event per button, always), movement
+    //    from mousemove. Babylon's own input is detached, so nothing cancels these events.
+    // Bit layout matches MouseEvent.buttons: 1 = left, 2 = right, 4 = middle.
+    const bit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0);
+    const active = () => this.locked || this.free;
+    document.addEventListener('mousedown', (e) => {
+      if (!active()) return;
+      const b = bit(e.button);
+      if (!(this.mouseButtons & b)) this.mouseEdges |= b;
+      this.mouseButtons |= b;
+    });
+    document.addEventListener('mouseup', (e) => { this.mouseButtons &= ~bit(e.button); });
+    document.addEventListener('mousemove', (e) => {
+      if (!active()) return;
+      // Safety net against garbage deltas: no real mouse moves this far in one event.
       if (Math.abs(e.movementX) > 800 || Math.abs(e.movementY) > 800) return;
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
       const ax = Math.abs(e.movementX);
       if (ax > 0 && ax < this.minDelta) this.minDelta = ax;
-    };
-    document.addEventListener('pointerdown', onPointer);
-    document.addEventListener('pointermove', onPointer);
-    document.addEventListener('pointerup', onPointer);
+    });
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.canvas;
@@ -154,6 +154,8 @@ export class Input {
       option: k.has('KeyR') || !!(p & (1 << 3)),
       slot,
       nav,
+      /** toggle the spectator picture-in-picture: V / pad Back */
+      view: k.has('KeyV') || !!(p & (1 << 8)),
     };
     k.clear();
     this.mouseEdges = 0;

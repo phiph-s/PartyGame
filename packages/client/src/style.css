@@ -111,3 +111,22 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe0f7; fon
 #scope::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px;
   border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 6px #ff3b3b; }
 body.scoped #decision, body.scoped #inventory, body.scoped #cards { opacity: 0.12; transition: opacity .1s; }
+
+#hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(160,0,20,0) 45%, rgba(170,0,20,.55) 80%, rgba(120,0,10,.85) 100%); }
+#big.trophy { font-size: 60px; top: 30%; padding: 18px 34px; border-radius: 22px; white-space: nowrap;
+  color: #ffd34d; background: radial-gradient(ellipse at center, rgba(40,25,0,.75), rgba(40,25,0,.35) 70%, transparent);
+  text-shadow: 0 3px 0 #8a5a00, 0 0 30px rgba(255,200,50,.8); }
+#big.trophy.show { animation: trophyPop .6s cubic-bezier(.2,1.8,.4,1), trophyGlow 1.2s ease-in-out .6s infinite alternate; }
+@keyframes trophyPop { from { transform: translate(-50%, -50%) scale(.2) rotate(-8deg); } }
+@keyframes trophyGlow { to { text-shadow: 0 3px 0 #8a5a00, 0 0 50px rgba(255,220,80,1); } }
+
+/* picture-in-picture frame (the 3D view itself is a camera viewport underneath) */
+#pip { position: fixed; pointer-events: none; border-radius: 10px; box-shadow: 0 0 0 3px var(--c, #fff), 0 8px 24px rgba(0,0,0,.35);
+  animation: pipIn .25s cubic-bezier(.2,1.6,.4,1); }
+#pip[hidden] { display: none; }
+@keyframes pipIn { from { opacity: 0; transform: scale(.8); } }
+#pip-label { position: absolute; left: 8px; top: 6px; padding: 2px 8px; border-radius: 6px; font-size: 13px; font-weight: 700;
+  background: rgba(10,25,45,.65); }
+#pip .pip-hint { position: absolute; right: 6px; top: 6px; padding: 1px 6px; border-radius: 5px; font: 700 11px ui-monospace, monospace;
+  background: rgba(10,25,45,.65); opacity: .8; }

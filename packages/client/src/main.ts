@@ -14,6 +14,7 @@ import { Audio } from './audio.ts';
 import { Footsteps } from './footsteps.ts';
 import { DiceRoller } from './world/dice.ts';
 import { Effects } from './world/effects.ts';
+import { PipCamera } from './pip.ts';
 import { Hud } from './hud.ts';
 import { Input, settings } from './input.ts';
 import { Net } from './net.ts';
@@ -64,7 +65,8 @@ const level = buildLevel();
 const world = createLevelWorld(level); // client copy of the static world, for prediction
 const rig = new FirstPersonRig(scene);
 scene.activeCamera = rig.camera;
-const env = buildEnvironment(scene, level, rig.camera);
+const pip = new PipCamera(scene, rig.camera);
+const env = buildEnvironment(scene, level, [rig.camera, pip.camera]);
 const input = new Input(canvas);
 input.free = params.has('free');
 // Until there is a settings menu: ?sens=0.0015 overrides mouse sensitivity (rad per pixel).
@@ -97,6 +99,21 @@ const dice = new DiceRoller(scene, level, env.shadow, {
   onSettle: (values) => { ui.reveal(values, dieOwner); audio.play('reveal'); },
 });
 const effects = new Effects(scene, level.board, env.shadow);
+// static-world raycast with surface normal (bullet holes, blood splats); characters excluded
+const fxRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+effects.rayHit = (o, d, maxDist) => {
+  fxRay.origin = o; fxRay.dir = d;
+  const h = world.castRayAndGetNormal(fxRay, maxDist, true, undefined, (0x0001 << 16) | 0x0001);
+  if (!h) return null;
+  const t = h.timeOfImpact;
+  return { point: { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t }, normal: h.normal };
+};
+const hurtEl = document.getElementById('hurt')!;
+function hurtFlash(strength: number) {
+  hurtEl.style.transition = 'none';
+  hurtEl.style.opacity = String(Math.min(1, 0.35 + strength * 0.4));
+  requestAnimationFrame(() => { hurtEl.style.transition = 'opacity 0.6s ease-out'; hurtEl.style.opacity = '0'; });
+}
 // item use (client side: choosing + aiming; the server resolves)
 let armed = -1;
 let shopSel = 0;
@@ -129,10 +146,21 @@ function eventSounds(evs: GameEvent[]) {
           effects.tracer(o, { x: dx / len, y: dy / len, z: dz / len }, Math.min(len, 400), TRACER_COLOR[e.item] ?? Color3.White(), e.item === 'rifle' ? 0.3 : 0.18);
         }
         if (!own) audio.play(e.item as 'shotgun' | 'rifle' | 'magnet', { at: e.o });
+        const range = ITEM_RANGE[e.item];
+        for (const r of e.rays) {
+          const point = { x: e.o.x + r.d.x * r.len, y: e.o.y + r.d.y * r.len, z: e.o.z + r.d.z * r.len };
+          if (r.hit >= 0) {
+            if (e.item !== 'magnet') effects.impactBody(point, r.d, e.item === 'rifle' ? 1.5 : 0.7);
+            const fig = figures.get(r.hit);
+            if (fig && e.item !== 'magnet') effects.bodyDecal(r.hit, fig.attach, point, r.d);
+          } else if (r.len < range - 0.05 && e.item !== 'magnet') {
+            effects.impactWorld(e.o, r.d, r.len);
+          }
+        }
         const hit = new Set(e.rays.filter((r) => r.hit >= 0).map((r) => r.hit));
         for (const id of hit) {
           const count = e.rays.filter((r) => r.hit === id).length;
-          if (id === myId) { rig.kick(1.5); rig.land(-10); }
+          if (id === myId) { rig.kick(1.5); rig.land(-10); if (e.item !== 'magnet') hurtFlash(count / 3); }
           else figures.get(id)?.hit(Math.min(1.5, 0.5 + count * 0.2));
         }
         if (own && hit.size) audio.play('hitMarker');
@@ -148,8 +176,14 @@ function eventSounds(evs: GameEvent[]) {
       case 'trapHit': effects.trapSnap(e.tile); audio.play('trapHit', { at: env.board.node(e.tile) }); break;
       case 'coins': audio.play(e.delta > 0 ? 'coin' : 'coinLoss', { at: posOf(e.id), gain: e.id === myId ? 1 : 0.7 }); break;
       case 'hp': audio.play(e.delta < 0 ? 'damage' : 'heal', { at: posOf(e.id) }); break;
-      case 'trophy': audio.play('trophy'); break;
-      case 'death': audio.play('death'); break;
+      case 'trophy': {
+        audio.play('trophy');
+        const pos = posOf(e.id);
+        if (pos) effects.confetti(pos);
+        if (e.id !== myId) { const id = e.id; effects.trophyOver(() => posOf(id)); }
+        break;
+      }
+      case 'death': audio.play('death'); effects.clearBody(e.id); break;
       case 'turn': audio.play(e.id === myId ? 'turn' : 'turnOther'); break;
       case 'round': audio.play('round', { gain: 0.6 }); break;
     }
@@ -387,6 +421,7 @@ engine.runRenderLoop(() => {
   yaw += look.yaw;
   pitch = Math.max(-1.54, Math.min(1.54, pitch + look.pitch));
   const edges = input.consumeEdges();
+  if (edges.view) { pip.enabled = !pip.enabled; audio.play('click'); }
   if (edges.action && armed < 0) rig.fire();
   handleActions(edges);
 
@@ -477,6 +512,10 @@ engine.runRenderLoop(() => {
     choices: g?.choices ?? [],
     selected: sel,
   });
+
+  // spectator view of whoever is on the move (not us)
+  const watchId = g && g.phase === 'board' && g.activeId >= 0 && g.activeId !== myId ? g.activeId : -1;
+  pip.update(dt, watchId, watchId >= 0 ? views.get(watchId) : undefined, ui.name(watchId), ui.color(watchId));
 
   env.update(dt);
   ui.update();

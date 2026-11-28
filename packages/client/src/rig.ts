@@ -6,6 +6,8 @@ import { createDieMesh } from './world/dice.ts';
 
 const BASE_FOV = (100 * Math.PI) / 180; // horizontal, stays consistent across aspect ratios
 const VIEWMODEL_GROUP = 1;
+/** Viewmodel meshes live on their own layer: only the first-person camera renders them. */
+export const VIEWMODEL_LAYER = 0x10000000;
 
 /** Low-poly gun from colored boxes, merged (one draw call). Forward is +Z. */
 function buildGun(scene: Scene, parts: [number, number, number, number, number, number, string][]): Mesh {
@@ -88,6 +90,7 @@ export class FirstPersonRig {
     cam.maxZ = 1000;
     cam.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED;
     cam.fov = BASE_FOV;
+    cam.layerMask = 0xffffffff; // world + viewmodel
     this.camera = cam;
 
     this.mat = new StandardMaterial('vmHands', scene);
@@ -102,6 +105,7 @@ export class FirstPersonRig {
       h.parent = this.hands;
       h.material = this.mat;
       h.renderingGroupId = VIEWMODEL_GROUP; // drawn after the world with cleared depth: never clips into walls
+      h.layerMask = VIEWMODEL_LAYER;
       h.isPickable = false;
     }
     scene.setRenderingAutoClearDepthStencil(VIEWMODEL_GROUP, true, true, false);
@@ -109,6 +113,7 @@ export class FirstPersonRig {
     this.heldDie = createDieMesh(scene, 'heldDie');
     this.heldDie.parent = cam;
     this.heldDie.renderingGroupId = VIEWMODEL_GROUP;
+    this.heldDie.layerMask = VIEWMODEL_LAYER;
     this.heldDie.rotationQuaternion = null;
     this.heldDie.setEnabled(false);
 
@@ -116,6 +121,7 @@ export class FirstPersonRig {
       const gun = buildGun(scene, parts!);
       gun.parent = cam;
       gun.renderingGroupId = VIEWMODEL_GROUP;
+      gun.layerMask = VIEWMODEL_LAYER;
       gun.isPickable = false;
       gun.setEnabled(false);
       this.guns.set(id, gun);
