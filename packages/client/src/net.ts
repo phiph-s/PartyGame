@@ -39,6 +39,8 @@ export class Net {
   /** bumped on every join/leave so callbacks of an old socket are ignored */
   private generation = 0;
   rtt = 0;
+  /** server-side input diagnostics from the last pong */
+  serverDiag: { fi: number; fu: number; dr: number; q: number } | null = null;
   status: NetStatus = 'idle';
 
   constructor(handlers: NetHandlers) {
@@ -99,7 +101,10 @@ export class Net {
       }
       const msg = JSON.parse(e.data) as ServerMsg;
       if (msg.t === 'welcome') { session.confirm(this.sentToken, msg.token); this.setStatus('connected'); }
-      if (msg.t === 'pong') this.rtt = this.rtt ? this.rtt * 0.8 + (performance.now() - msg.c) * 0.2 : performance.now() - msg.c;
+      if (msg.t === 'pong') {
+        this.rtt = this.rtt ? this.rtt * 0.8 + (performance.now() - msg.c) * 0.2 : performance.now() - msg.c;
+        if (msg.diag) this.serverDiag = msg.diag;
+      }
       if (msg.t === 'kicked') this.setStatus('kicked');
       this.handlers.onMessage(msg);
     };

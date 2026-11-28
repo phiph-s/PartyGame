@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { LOBBY_GRACE_MS, MAX_PLAYERS, PLAYER_COLORS, REJOIN_GRACE_MS, SNAPSHOT_EVERY, TICK_DT } from '@party/shared/constants.ts';
-import type { InputFrame } from '@party/shared/input.ts';
+import { BTN_FIRE, type InputFrame } from '@party/shared/input.ts';
 import { buildLevel, createLevelWorld, respawnInto, spawnPoint, type Level } from '@party/shared/level.ts';
 import { createCharacterBody, stepCharacter, syncBody, type CharacterBody, type CharState } from '@party/shared/movement.ts';
 import { encodeSnapshot, type PlayerInfo, type RoomPhase, type ServerMsg } from '@party/shared/protocol.ts';
@@ -22,6 +22,8 @@ export interface Player {
   body: CharacterBody;
   inputs: InputFrame[];
   ackSeq: number;
+  /** diagnostics: fire presses (rising edges) received / processed, plus inputs dropped from a full queue */
+  diag: { fireIn: number; fireUsed: number; dropped: number; lastIn: number; lastUsed: number };
   respawn: (s: CharState) => void;
 }
 
@@ -106,6 +108,7 @@ export class Room {
       body: createCharacterBody(this.world, state),
       inputs: [],
       ackSeq: 0,
+      diag: { fireIn: 0, fireUsed: 0, dropped: 0, lastIn: 0, lastUsed: 0 },
       respawn: (() => {
         const fallback = respawnInto(id);
         // minigames decide what falling into the void means (eliminated / respawn point)
@@ -133,7 +136,10 @@ export class Room {
     if (f.seq <= player.ackSeq) return; // old/duplicate
     const last = player.inputs[player.inputs.length - 1];
     if (last && f.seq <= last.seq) return;
-    if (player.inputs.length >= MAX_QUEUED_INPUTS) player.inputs.shift();
+    const d = player.diag;
+    if (f.buttons & BTN_FIRE && !(d.lastIn & BTN_FIRE)) d.fireIn++;
+    d.lastIn = f.buttons;
+    if (player.inputs.length >= MAX_QUEUED_INPUTS) { player.inputs.shift(); d.dropped++; }
     player.inputs.push(f);
   }
 
@@ -146,6 +152,8 @@ export class Room {
         const f = p.inputs.shift()!;
         stepCharacter(p.body, p.state, f, TICK_DT, p.respawn);
         p.ackSeq = f.seq;
+        if (f.buttons & BTN_FIRE && !(p.diag.lastUsed & BTN_FIRE)) p.diag.fireUsed++;
+        p.diag.lastUsed = f.buttons;
         this.game.onInput(p.id, f);
       }
     }

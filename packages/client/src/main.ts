@@ -685,7 +685,7 @@ engine.runRenderLoop(() => {
   env.update(dt);
   ui.update();
   hud.update(dt, { status: net.status, rtt: net.rtt, engine: engineName, pending: me?.pendingCount ?? 0, correction: me?.lastCorrection ?? 0,
-    mouse: `Klicks ${clicksLocal} · gesendet ${clicksSent}\ndpr ${devicePixelRatio} · raw ${input.rawMouse === null ? '?' : input.rawMouse ? 'ja' : 'nein'} · min Δ ${input.minDelta === Infinity ? '-' : input.minDelta.toFixed(2)}`,
+    mouse: `Klicks ${clicksLocal} · gesendet ${clicksSent} · Server: empf. ${net.serverDiag?.fi ?? '-'} verarb. ${net.serverDiag?.fu ?? '-'} · verworfen ${net.serverDiag?.dr ?? '-'} · Queue ${net.serverDiag?.q ?? '-'}\ndpr ${devicePixelRatio} · raw ${input.rawMouse === null ? '?' : input.rawMouse ? 'ja' : 'nein'} · min Δ ${input.minDelta === Infinity ? '-' : input.minDelta.toFixed(2)}`,
   });
   scene.render();
 });

@@ -27,7 +27,8 @@ export type ClientMsg =
 export type ServerMsg =
   | { t: 'welcome'; id: number; token: string; rejoined: boolean; room: string; phase: RoomPhase; players: PlayerInfo[] }
   | { t: 'roster'; players: PlayerInfo[] }
-  | { t: 'pong'; c: number; tick: number }
+  /** diag: server-side counters for the F3 stats (fire presses received/used, dropped inputs, queue length) */
+  | { t: 'pong'; c: number; tick: number; diag?: { fi: number; fu: number; dr: number; q: number } }
   | { t: 'game'; g: GameView }
   | { t: 'events'; ev: GameEvent[] }
   /** minigame custom state (~10 Hz) and one-shot events, defined by each minigame */

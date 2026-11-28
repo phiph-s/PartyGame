@@ -67,7 +67,7 @@ wss.on('connection', (ws: WebSocket) => {
         if (room && player && msg.act && typeof msg.act === 'object') room.game.handle(player.id, msg.act);
         break;
       case 'ping':
-        send(ws, { t: 'pong', c: msg.c, tick: room?.tick ?? 0 });
+        send(ws, { t: 'pong', c: msg.c, tick: room?.tick ?? 0, diag: player ? { fi: player.diag.fireIn, fu: player.diag.fireUsed, dr: player.diag.dropped, q: player.inputs.length } : undefined });
         break;
     }
   });
