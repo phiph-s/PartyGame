@@ -96,7 +96,10 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   check('boomerang range limit', pick(t.events, 'boomerang')[0]?.hits.length === 0 && pick(t.events, 'steal').length === 0); }
 
 // ---------------- special items ----------------
-{ const t = setup(5); t.give('trophyWarp'); t.use(); t.run(10);
+{ const t = setup(5);
+  // start away from the trophy (standing right in front of it, the portal fizzles on purpose)
+  t.P(t.shooter).tile = board.nodes.find((n) => n.type === 'coins' && !n.next.includes(t.g.view.trophyTile) && n.id !== t.g.view.trophyTile)!.id;
+  t.give('trophyWarp'); t.use(); t.run(10);
   const tile = t.P(t.shooter).tile, trophy = t.g.view.trophyTile;
   t.run(100);
   check('trophyWarp: tile before trophy', board.nodes[t.P(t.shooter).tile].next.includes(trophy) && pick(t.events, 'warp').length === 1,
