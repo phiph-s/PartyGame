@@ -28,6 +28,14 @@ const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump'> = {
 
 const STICK_DEADZONE = 0.14;
 
+/** One tick of a press pulse: on for 2 ticks per queued press, always 1 tick off in between. */
+function pulse(p: { pending: number; on: number; last: boolean }): boolean {
+  if (p.on > 0) { p.on--; p.last = true; return true; }
+  if (p.last) { p.last = false; return false; } // gap so the next press is a new edge
+  if (p.pending > 0) { p.pending--; p.on = 1; p.last = true; return true; }
+  return false;
+}
+
 /** Radial deadzone with rescale, so small motions don't jump to 14%. */
 function radial(x: number, y: number, curve: number): [number, number] {
   const m = Math.hypot(x, y);
@@ -48,9 +56,15 @@ export class Input {
    * clicks >= 2 ticks (the server sees a clean edge), jump taps >= 6 ticks (a full hop,
    * not a variable-height mini jump).
    */
-  private fireTicks = 0;
-  private altTicks = 0;
   private jumpTicks = 0;
+  /*
+   * Fire/alt are sent as PULSES, not as the held mouse state: every detected press queues one
+   * pulse (2 ticks on, then at least 1 tick off). Some browsers (seen with Opera GX + pointer
+   * lock) don't deliver a reliable release, which left the button "held" forever and the
+   * server never saw a new press. All server logic only reacts to presses, so pulses are enough.
+   */
+  private fire = { pending: 0, on: 0, last: false };
+  private alt = { pending: 0, on: 0, last: false };
   private padPrev = 0;
   private padEdges = 0;
   private keyEdges = new Set<string>();
@@ -93,10 +107,10 @@ export class Input {
     document.addEventListener('mousedown', (e) => {
       if (!active()) return;
       const b = bit(e.button);
-      if (!(this.mouseButtons & b)) this.mouseEdges |= b;
+      this.mouseEdges |= b; // every press counts, even if a release went missing
       this.mouseButtons |= b;
-      if (b === 1) this.fireTicks = Math.max(this.fireTicks, 2);
-      if (b === 2) this.altTicks = Math.max(this.altTicks, 2);
+      if (b === 1) this.fire.pending = Math.min(3, this.fire.pending + 1);
+      if (b === 2) this.alt.pending = Math.min(3, this.alt.pending + 1);
     });
     document.addEventListener('mouseup', (e) => { this.mouseButtons &= ~bit(e.button); });
     document.addEventListener('mousemove', (e) => {
@@ -141,8 +155,8 @@ export class Input {
     this.padEdges = now & ~this.padPrev;
     this.padPrev = now;
     if (this.padEdges & (1 << 0)) this.jumpTicks = Math.max(this.jumpTicks, 6);
-    if (this.padEdges & ((1 << 5) | (1 << 7))) this.fireTicks = Math.max(this.fireTicks, 2);
-    if (this.padEdges & ((1 << 4) | (1 << 6))) this.altTicks = Math.max(this.altTicks, 2);
+    if (this.padEdges & ((1 << 5) | (1 << 7))) this.fire.pending = Math.min(3, this.fire.pending + 1);
+    if (this.padEdges & ((1 << 4) | (1 << 6))) this.alt.pending = Math.min(3, this.alt.pending + 1);
   }
 
   /** Controller A/Start pressed this frame (used to start without a mouse). */
@@ -225,19 +239,15 @@ export class Input {
     let moveX = h('right') - h('left');
     let moveY = h('fwd') - h('back');
     let buttons = (h('jump') || this.jumpTicks > 0 ? BTN_JUMP : 0)
-      | (this.mouseButtons & 1 || this.fireTicks > 0 ? BTN_FIRE : 0)
-      | (this.mouseButtons & 2 || this.altTicks > 0 ? BTN_ALT : 0);
+      | (pulse(this.fire) ? BTN_FIRE : 0)
+      | (pulse(this.alt) ? BTN_ALT : 0);
     if (this.jumpTicks > 0) this.jumpTicks--;
-    if (this.fireTicks > 0) this.fireTicks--;
-    if (this.altTicks > 0) this.altTicks--;
 
     const p = this.pad();
     if (p) {
       const [lx, ly] = radial(p.axes[0] ?? 0, p.axes[1] ?? 0, 1.0);
       if (lx || ly) { moveX = lx; moveY = -ly; }
       if (p.buttons[0]?.pressed) buttons |= BTN_JUMP;
-      if (p.buttons[7]?.pressed || p.buttons[5]?.pressed) buttons |= BTN_FIRE;
-      if (p.buttons[6]?.pressed || p.buttons[4]?.pressed) buttons |= BTN_ALT;
     }
     return { moveX, moveY, buttons };
   }
