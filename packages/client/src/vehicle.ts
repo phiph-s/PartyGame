@@ -91,17 +91,20 @@ export class VehicleModel {
       }
       this.seat.position.set(0, 0.05, -0.15);
     } else if (kind === VEH_TANK) {
-      box(1.5, 0.55, 2.0, 0, 0.45, 0, mat);
-      box(0.32, 0.5, 2.2, 0.82, 0.3, 0, darkMat!); box(0.32, 0.5, 2.2, -0.82, 0.3, 0, darkMat!); // tracks
+      // compact toy tank (~1.2 x 1.5 m): close to the 0.4 m capsule so it doesn't sink into walls
+      box(0.95, 0.4, 1.3, 0, 0.42, 0, mat);
+      box(0.8, 0.12, 0.3, 0, 0.6, 0.55, light); // glowing front plate: shows the hull direction from above
+      box(0.26, 0.4, 1.5, 0.6, 0.26, 0, darkMat!); box(0.26, 0.4, 1.5, -0.6, 0.26, 0, darkMat!); // tracks
       const tur = new TransformNode('turret', scene);
-      tur.parent = this.root; tur.position.y = 0.85;
+      tur.parent = this.root; tur.position.y = 0.72;
       this.turret = tur;
-      box(1.0, 0.4, 1.0, 0, 0.15, 0, mat, tur);
-      const barrel = MeshBuilder.CreateCylinder('vbar', { diameter: 0.2, height: 1.3, tessellation: 6 }, scene);
-      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.18, 0.95); barrel.parent = tur; barrel.material = darkMat!;
+      const dome = MeshBuilder.CreateCylinder('vtur', { diameter: 0.8, height: 0.3, tessellation: 8 }, scene);
+      dome.position.y = 0.12; dome.parent = tur; dome.material = mat; this.meshes.push(dome);
+      const barrel = MeshBuilder.CreateCylinder('vbar', { diameter: 0.17, height: 0.85, tessellation: 6 }, scene);
+      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.14, 0.6); barrel.parent = tur; barrel.material = darkMat!;
       this.meshes.push(barrel);
-      box(0.3, 0.12, 0.12, 0, 0.18, 1.62, light, tur); // muzzle light
-      this.seat.position.set(0, 0.55, -0.55);
+      box(0.24, 0.1, 0.1, 0, 0.14, 1.02, light, tur); // muzzle light
+      this.seat.position.set(0, 0.42, -0.42);
     } else if (kind === VEH_CYCLE) {
       box(0.5, 0.5, 2.3, 0, 0.55, 0, mat);
       box(0.56, 0.08, 2.0, 0, 0.82, -0.05, light);    // glowing spine
