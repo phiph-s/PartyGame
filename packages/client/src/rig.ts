@@ -186,6 +186,12 @@ export class FirstPersonRig {
     this.handR.setEnabled(!next); // the gun takes the right hand
   }
 
+  /** A minigame view draws its own gun: hide the right hand (unless a board gun already took it). */
+  setRightHandHidden(on: boolean) {
+    const want = !on && !this.weapon;
+    if (this.handR.isEnabled() !== want) this.handR.setEnabled(want);
+  }
+
   /** Muzzle position in world space (where tracers start for our own shots). */
   muzzle(): Vector3 {
     const g = this.weapon ? this.guns.get(this.weapon) : null;

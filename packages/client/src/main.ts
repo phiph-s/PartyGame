@@ -108,6 +108,8 @@ const figures = new Map<number, Figure>();
 const renderPos = { x: 0, y: 0, z: 0 };
 /** camera is not first person this frame (minigame camera / vehicle): draw our own figure */
 let thirdPerson = false, camCrosshair = false;
+/** a minigame view showed its own gun this frame (hide the rig's right hand) */
+let mgGunInHand = false;
 /** Boostrakete flights: player id -> end time (ms), for the smoke/fire trail */
 const rockets = new Map<number, number>();
 function rocketTrails() {
@@ -175,6 +177,8 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   audio, effects,
   hitmarker: (head?: boolean) => showHitmarker(head),
   cooldown: (r: number) => { cooldownNow = r; cooldownSet = true; },
+  aiming: () => input.aimHeld(),
+  gunInHand: () => { mgGunInHand = true; },
 }, () => remotes.serverTick());
 minigames.onEnter = (y) => { yaw = y; pitch = 0.12; };
 minigames.onOut = () => { setDeadOverlay(true, '❌ Ausgeschieden', 'Du schaust jetzt zu'); deadUntil = performance.now() + 1800; };
@@ -537,7 +541,16 @@ function leaveRoom(message = '') {
   hud.hideOverlay();
   rig.setViewmodelVisible(false);
   // menu backdrop: a random minigame arena floating above the island
-  minigames.preview(MINIGAMES[Math.floor(Math.random() * MINIGAMES.length)].info.id, Math.floor(Math.random() * 1e6));
+  // backdrop: a random arena that actually has something to look at (race tracks / the maze draw
+  // their visuals in their views and have almost no visible arena objects)
+  const seed = Math.floor(Math.random() * 1e6);
+  let pick = MINIGAMES[0].info.id;
+  for (let i = 0; i < 12; i++) {
+    const def = MINIGAMES[Math.floor(Math.random() * MINIGAMES.length)];
+    pick = def.info.id;
+    if (def.buildArena(seed).objects.filter((o) => o.visible !== false).length >= 20) break;
+  }
+  minigames.preview(pick, seed);
   menu.show(message);
 }
 menu.onJoin = (room, name) => enterRoom(room, name);
@@ -928,6 +941,8 @@ engine.runRenderLoop(() => {
   itemFx.update(dt);
   minigames.update(dt);
   applyCooldown();
+  rig.setRightHandHidden(mgGunInHand);
+  mgGunInHand = false;
   if (deadUntil && performance.now() > deadUntil) { deadUntil = 0; rig.revive(); setDeadOverlay(false); }
   ui.mgHud = minigames.hudLine;
   ui.spectating = me?.state.mode === MODE_SPECTATE;

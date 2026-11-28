@@ -36,6 +36,10 @@ export interface MgViewContext {
    * fraction (1 = just used, 0 = ready). Not called in a frame = no ring.
    */
   cooldown(remaining: number): void;
+  /** aim button held right now: right mouse button or gamepad LT (for scopes / ADS) */
+  aiming(): boolean;
+  /** call every frame while your view shows its own gun in first person: hides the rig's right hand */
+  gunInHand(): void;
 }
 
 /** A camera a minigame wants instead of first person (top-down, chase cam, ...). */

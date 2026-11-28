@@ -51,7 +51,7 @@ export function createTdmView(): MinigameView {
   const pop = new Spring(7, 0.55, 1);
   let localWeapon = W_RIFLE, localWeaponUntil = -9;
   let lastFire = -9, switchUntil = -9;
-  let scopeHeld = false, scopeK = 0;
+  let scopeK = 0;
   let clock = 0;
   let hurt = 0;
   let killerId = -1;
@@ -64,9 +64,6 @@ export function createTdmView(): MinigameView {
   let deadEl: HTMLDivElement | null = null, flashEl: HTMLDivElement | null = null, scopeEl: HTMLDivElement | null = null;
   const feed: Feed[] = [];
   let lastScoreHtml = '', lastHp = -1, lastWeaponHtml = '', lastDead = '';
-  const onDown = (e: MouseEvent) => { if (e.button === 2) scopeHeld = true; };
-  const onUp = (e: MouseEvent) => { if (e.button === 2) scopeHeld = false; };
-  const onBlur = () => { scopeHeld = false; };
 
   const mat = (scene: Scene, hex: string, glow: number, alpha = 1) => {
     const m = new StandardMaterial('tdmMat', scene);
@@ -251,9 +248,6 @@ export function createTdmView(): MinigameView {
         deadEl.style.cssText = 'position:absolute;top:30%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;font:800 26px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.7);display:none;';
         root.append(flashEl, scopeEl, scoreEl, hpEl, weaponEl, feedEl, bannerEl, deadEl);
         document.body.appendChild(root);
-        window.addEventListener('mousedown', onDown);
-        window.addEventListener('mouseup', onUp);
-        window.addEventListener('blur', onBlur);
       }
     },
 
@@ -367,7 +361,7 @@ export function createTdmView(): MinigameView {
       const dead = isDead(ctx, ctx.myId) || iAmOut;
       // ---- viewmodel ----
       const w = curWeapon(ctx);
-      const scopeWanted = mode === 'sniper' && scopeHeld && playing && !dead;
+      const scopeWanted = mode === 'sniper' && ctx.aiming() && playing && !dead; // RMB or gamepad LT
       scopeK = Math.max(0, Math.min(1, scopeK + (scopeWanted ? dt : -dt) / 0.12));
       const r = recoil.update(dt), pp = Math.max(0.01, pop.update(dt));
       for (const ww of [W_RIFLE, W_SHOTGUN]) {
@@ -376,6 +370,7 @@ export function createTdmView(): MinigameView {
         const show = ww === w && !dead && meta.stage !== 'results' && scopeK < 0.85;
         if (g.isEnabled() !== show) g.setEnabled(show);
         if (!show) continue;
+        ctx.gunInHand();
         const ads = scopeK;
         g.position.set(0.2 * (1 - ads), -0.19 * (1 - ads) - 0.118 * ads - (1 - pp) * 0.25 + r * 0.004, 0.38 - ads * 0.06 - r * 0.02);
         g.rotation.set(-r * 0.05, -0.06 * (1 - ads), 0);
@@ -485,9 +480,6 @@ export function createTdmView(): MinigameView {
       root?.remove();
       root = null;
       if (typeof window !== 'undefined') {
-        window.removeEventListener('mousedown', onDown);
-        window.removeEventListener('mouseup', onUp);
-        window.removeEventListener('blur', onBlur);
       }
       st = null;
     },
