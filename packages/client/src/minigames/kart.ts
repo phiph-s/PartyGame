@@ -1,6 +1,290 @@
-import type { MinigameView } from './types.ts';
+import { Color3, Mesh, MeshBuilder, StandardMaterial, type InstancedMesh } from '@babylonjs/core';
+import { ITEM_NAMES, KART_LAPS, KART_TRACK } from '@party/shared/minigames/kart.ts';
+import { trackAt } from '@party/shared/minigames/timetrial-track.ts';
+import { Boom } from './coinrain.ts';
+import { RaceHud } from './timetrial.ts';
+import { buildTrackMeshes, MeshBuf, type TrackMeshes } from './timetrial-trackmesh.ts';
+import type { MgViewContext, MinigameView } from './types.ts';
 
-/** Kart-Chaos: PLACEHOLDER (being built). */
+interface KState { p: number[]; b: number; o: number[]; r: number[] }
+interface Ev { k: string; id?: number; i?: number; it?: number; n?: number; place?: number; by?: number; x?: number; y?: number; z?: number; dx?: number; dz?: number }
+interface RocketV { mesh: Mesh; i: number; x: number; y: number; z: number; dx: number; dz: number; sx: number; sy: number; sz: number; st: number; live: boolean; trail: number }
+
+const ICONS = ['', '⚡', '🛢️', '🚀'];
+const ROCKET_SPEED = 42;
+
+/** Kart-Chaos view: track meshes, spinning item boxes, oil slicks, homing rockets, race HUD. */
 export function createKartView(): MinigameView {
-  return {};
+  const K = KART_TRACK;
+  let tm: TrackMeshes | null = null;
+  let hud: RaceHud | null = null;
+  let boom: Boom | null = null;
+  const mats: StandardMaterial[] = [];
+  const own: Mesh[] = [];
+  const boxes: { inst: InstancedMesh; x: number; y: number; z: number; off: boolean; pop: number; phase: number }[] = [];
+  const oils = new Map<number, InstancedMesh>();
+  let oilProto: Mesh | null = null;
+  const rockets: RocketV[] = [];
+  let place = 0, racers = 1, lap = 1, item = 0, fin = false, t = 0, popLock = 0;
+  let lastText = '';
+
+  const mat = (ctx: MgViewContext, hex: string, emissive = 0, unlit = false) => {
+    const m = new StandardMaterial('kartMat', ctx.scene);
+    const c = Color3.FromHexString(hex);
+    m.diffuseColor = c; m.emissiveColor = c.scale(emissive); m.specularColor = new Color3(0.1, 0.1, 0.1);
+    m.disableLighting = unlit;
+    mats.push(m);
+    return m;
+  };
+
+  const rocketFor = (i: number) => rockets.find((r) => r.live && r.i === i);
+  const spawnRocket = (ctx: MgViewContext, i: number, x: number, y: number, z: number, dx: number, dz: number) => {
+    if (rocketFor(i)) return;
+    const r = rockets.find((q) => !q.live);
+    if (!r) return;
+    Object.assign(r, { i, x, y, z, dx, dz, sx: x, sy: y, sz: z, st: ctx.playTime(), live: true, trail: 0 });
+    r.mesh.position.set(x, y, z);
+    r.mesh.setEnabled(true);
+  };
+  const killRocket = (i: number) => { const r = rocketFor(i); if (r) { r.live = false; r.mesh.setEnabled(false); } };
+
+  const addOil = (i: number, x: number, y: number, z: number) => {
+    if (oils.has(i) || !oilProto) return;
+    const m = oilProto.createInstance('kartOil' + i);
+    m.position.set(x, y + 0.05, z);
+    m.rotation.y = (i * 1.7) % Math.PI;
+    m.scaling.setAll(0.2);
+    oils.set(i, m);
+  };
+  const removeOil = (i: number) => { const m = oils.get(i); if (m) { m.dispose(); oils.delete(i); } };
+
+  const popup = (html: string, secs = 1.6, force = false) => {
+    if (!force && t < popLock) return;
+    hud?.popup(html, secs);
+    popLock = t + Math.min(secs, 1.2);
+  };
+
+  return {
+    mount(ctx) {
+      tm = buildTrackMeshes(ctx.scene, K, {
+        road: '#555a70', road2: '#5c6178', band: '#ff9f40', under: '#2c3044',
+        curbA: '#ff5a5f', curbB: '#f4f4f4', wallA: '#f4f4f4', wallB: '#4aa8ff',
+        rock: '#b48a6a', grass: '#9be27a', pad: '#ffb02e', ramp: '#ffd36e',
+        cp: '#c9a2ff', banner: '#ffd36e',
+      }, 'kart');
+      boom = new Boom(ctx.scene);
+      // --- item boxes: one rainbow cube, instanced ---
+      const mb = new MeshBuf();
+      const cols = ['#ff5a5f', '#ffd36e', '#9be27a', '#7fd1ff', '#c9a2ff', '#ff9fd1'].map((h) => Color3.FromHexString(h));
+      const s = 0.6;
+      const P = (x: number, y: number, z: number): [number, number, number] => [x * s, y * s, z * s];
+      mb.quad(P(-1, 1, -1), P(1, 1, -1), P(1, 1, 1), P(-1, 1, 1), cols[0], [0, 1, 0]);
+      mb.quad(P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1), cols[1], [0, -1, 0]);
+      mb.quad(P(-1, -1, -1), P(1, -1, -1), P(1, 1, -1), P(-1, 1, -1), cols[2], [0, 0, -1]);
+      mb.quad(P(-1, -1, 1), P(1, -1, 1), P(1, 1, 1), P(-1, 1, 1), cols[3], [0, 0, 1]);
+      mb.quad(P(-1, -1, -1), P(-1, -1, 1), P(-1, 1, 1), P(-1, 1, -1), cols[4], [-1, 0, 0]);
+      mb.quad(P(1, -1, -1), P(1, -1, 1), P(1, 1, 1), P(1, 1, -1), cols[5], [1, 0, 0]);
+      const boxProto = mb.build('kartBox', ctx.scene);
+      const bm = mat(ctx, '#ffffff', 0.35);
+      bm.diffuseColor = Color3.White();
+      boxProto.material = bm;
+      boxProto.setEnabled(false);
+      own.push(boxProto);
+      let bi = 0;
+      for (const row of K.items) for (const lat of row.lats) {
+        const p = trackAt(K, row.d, lat);
+        const inst = boxProto.createInstance('kartBoxI');
+        inst.position.set(p.x, p.y + 1.1, p.z);
+        inst.isPickable = false;
+        ctx.shadow.addShadowCaster(inst, false);
+        boxes.push({ inst, x: p.x, y: p.y + 1.1, z: p.z, off: false, pop: 1, phase: bi++ * 0.7 });
+      }
+      // --- oil slick prototype (dark hexagon puddle) ---
+      oilProto = MeshBuilder.CreateCylinder('kartOil', { diameter: 2.8, height: 0.05, tessellation: 7 }, ctx.scene);
+      oilProto.convertToFlatShadedMesh();
+      const om = mat(ctx, '#2b2140', 0.1);
+      om.specularColor = new Color3(0.9, 0.8, 1);
+      om.specularPower = 24;
+      oilProto.material = om;
+      oilProto.isPickable = false;
+      oilProto.setEnabled(false);
+      own.push(oilProto);
+      // --- rockets ---
+      const rb = new MeshBuf();
+      const red = Color3.FromHexString('#ff4d3a'), white = Color3.FromHexString('#f4f4f4'), dark = Color3.FromHexString('#3b3f5c');
+      rb.box(0, 0, 0, 0, 0.22, 0.22, 0.6, red, red.scale(0.85));
+      rb.box(0, 0, 0.72, 0, 0.15, 0.15, 0.14, white);
+      rb.box(0, 0, -0.55, 0, 0.45, 0.04, 0.12, dark);
+      rb.box(0, 0, -0.55, 0, 0.04, 0.35, 0.12, dark);
+      const rm = mat(ctx, '#ffffff', 0.25);
+      for (let i = 0; i < 10; i++) {
+        const m = rb.build('kartRocket', ctx.scene);
+        m.material = rm;
+        m.setEnabled(false);
+        own.push(m);
+        rockets.push({ mesh: m, i: -1, x: 0, y: 0, z: 0, dx: 0, dz: 1, sx: 0, sy: 0, sz: 0, st: 0, live: false, trail: 0 });
+      }
+      hud = new RaceHud();
+      hud.big.style.fontSize = '44px';
+    },
+
+    state(ctx, s) {
+      const st = s as KState;
+      racers = st.p.length / 4;
+      for (let k = 0; k < st.p.length; k += 4) {
+        if (st.p[k] !== ctx.myId) continue;
+        place = k / 4 + 1;
+        lap = Math.min(KART_LAPS, st.p[k + 1] + 1);
+        item = st.p[k + 2];
+        fin = st.p[k + 3] >= 0;
+      }
+      for (let i = 0; i < boxes.length; i++) {
+        const off = (st.b & (1 << i)) !== 0;
+        if (boxes[i].off && !off) boxes[i].pop = 0;
+        boxes[i].off = off;
+      }
+      const seen = new Set<number>();
+      for (let k = 0; k < st.o.length; k += 4) { seen.add(st.o[k]); addOil(st.o[k], st.o[k + 1], st.o[k + 2], st.o[k + 3]); }
+      for (const i of [...oils.keys()]) if (!seen.has(i)) removeOil(i);
+      const now = ctx.playTime();
+      const live = new Set<number>();
+      for (let k = 0; k < st.r.length; k += 6) {
+        const i = st.r[k];
+        live.add(i);
+        let r = rocketFor(i);
+        if (!r) { spawnRocket(ctx, i, st.r[k + 1], st.r[k + 2], st.r[k + 3], st.r[k + 4], st.r[k + 5]); r = rocketFor(i); }
+        if (r) { r.sx = st.r[k + 1]; r.sy = st.r[k + 2]; r.sz = st.r[k + 3]; r.dx = st.r[k + 4]; r.dz = st.r[k + 5]; r.st = now; }
+      }
+      for (const r of rockets) if (r.live && !live.has(r.i) && now - r.st > 0.5) killRocket(r.i);
+    },
+
+    event(ctx, e) {
+      const ev = e as Ev;
+      const me = ev.id === ctx.myId;
+      const at = ev.id !== undefined ? ctx.posOf(ev.id) : undefined;
+      const here = (gain: number) => ({ at: me ? undefined : at, gain: me ? gain : gain * 0.45 });
+      switch (ev.k) {
+        case 'boost': ctx.audio.play('turbo', here(0.6)); break;
+        case 'jump': ctx.audio.play('hop', { ...here(0.8), pitch: 0.7 }); break;
+        case 'resp': if (me) ctx.audio.play('warp', { gain: 0.5 }); break;
+        case 'box': {
+          const b = ev.i !== undefined ? boxes[ev.i] : undefined;
+          if (b) { b.off = true; ctx.effects.spawn('spark', b, { x: 0, y: 3, z: 0 }, 0.25, 0.4, 6, 1); }
+          if (me && ev.it) { item = ev.it; ctx.audio.play('itemGet', { gain: 0.8 }); popup(`${ICONS[ev.it]} ${ITEM_NAMES[ev.it]}!`, 1.1); }
+          else ctx.audio.play('click', here(0.5));
+          break;
+        }
+        case 'use':
+          if (me) item = 0;
+          ctx.audio.play('turbo', here(1));
+          break;
+        case 'oil':
+          if (me) item = 0;
+          if (ev.i !== undefined && ev.x !== undefined) addOil(ev.i, ev.x, ev.y!, ev.z!);
+          ctx.audio.play('trapSet', here(0.8));
+          break;
+        case 'oilGone': if (ev.i !== undefined) removeOil(ev.i); break;
+        case 'oilHit':
+          if (ev.i !== undefined) removeOil(ev.i);
+          if (at) for (let k = 0; k < 6; k++) ctx.effects.spawn('smoke', at, { x: (Math.random() - 0.5) * 4, y: 2 + Math.random() * 2, z: (Math.random() - 0.5) * 4 }, 0.5, 0.7, -1, 2);
+          ctx.audio.play('trapHit', here(0.9));
+          if (me) popup('Ausgerutscht! 🛢️', 1.2, true);
+          else if (ev.id !== undefined) ctx.figure(ev.id)?.hit(1.2);
+          if (ev.by === ctx.myId && !me) popup('Treffer! 🛢️', 1.2, true);
+          break;
+        case 'rk':
+          if (me) item = 0;
+          if (ev.i !== undefined && ev.x !== undefined) spawnRocket(ctx, ev.i, ev.x, ev.y!, ev.z!, ev.dx!, ev.dz!);
+          ctx.audio.play('grenadeThrow', here(0.9));
+          break;
+        case 'rkHit': case 'rkGone': {
+          if (ev.i !== undefined) killRocket(ev.i);
+          const p = { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 };
+          boom?.fire(p, ev.k === 'rkHit' ? 1.4 : 0.8);
+          ctx.audio.play('explosion', { at: p, gain: ev.k === 'rkHit' ? 0.9 : 0.4 });
+          if (ev.k === 'rkHit') {
+            if (me) popup('Getroffen! 🚀', 1.3, true);
+            else if (ev.id !== undefined) ctx.figure(ev.id)?.hit(1.8);
+            if (ev.by === ctx.myId && !me) { popup('Volltreffer! 🚀', 1.3, true); ctx.hitmarker(); }
+          }
+          break;
+        }
+        case 'lap':
+          if (me && ev.n !== undefined) {
+            lap = ev.n;
+            ctx.audio.play('reveal', { gain: 0.8 });
+            popup(ev.n >= KART_LAPS ? 'Letzte Runde!' : `Runde ${ev.n}/${KART_LAPS}`, 1.6, true);
+          }
+          break;
+        case 'fin':
+          if (at) ctx.effects.confetti(at);
+          if (me) { fin = true; ctx.audio.play('trophy', { gain: 0.9 }); popup(`ZIEL! · ${ev.place}. Platz`, 4, true); }
+          else ctx.audio.play('reveal', { gain: 0.4 });
+          break;
+      }
+    },
+
+    update(ctx, dt) {
+      t += dt;
+      boom?.update(dt);
+      if (tm) { const k = 0.5 + 0.5 * Math.sin(t * 9); tm.glowMat.emissiveColor.set(1, 0.55 + 0.3 * k, 0.1 + 0.2 * k); }
+      // item boxes: spin + bob, pop back in
+      for (const b of boxes) {
+        if (b.off) { b.inst.setEnabled(false); continue; }
+        b.inst.setEnabled(true);
+        b.pop = Math.min(1, b.pop + dt * 3);
+        const k = b.pop < 1 ? 1 + Math.sin(b.pop * Math.PI) * 0.35 : 1;
+        b.inst.scaling.setAll(b.pop * k);
+        b.inst.position.y = b.y + Math.sin(t * 2.2 + b.phase) * 0.18;
+        b.inst.rotation.set(0.5, t * 1.6 + b.phase, 0.35);
+      }
+      for (const m of oils.values()) if (m.scaling.x < 1) m.scaling.setAll(Math.min(1, m.scaling.x + dt * 5));
+      // rockets: extrapolate from the last server position, blend the render position towards it
+      const now = ctx.playTime();
+      const blend = 1 - Math.exp(-12 * dt);
+      for (const r of rockets) {
+        if (!r.live) continue;
+        const age = Math.min(0.4, now - r.st);
+        const tx = r.sx + r.dx * ROCKET_SPEED * age, tz = r.sz + r.dz * ROCKET_SPEED * age;
+        r.x += r.dx * ROCKET_SPEED * dt; r.z += r.dz * ROCKET_SPEED * dt;
+        r.x += (tx - r.x) * blend; r.y += (r.sy - r.y) * blend; r.z += (tz - r.z) * blend;
+        r.mesh.position.set(r.x, r.y, r.z);
+        r.mesh.rotation.set(0, Math.atan2(r.dx, r.dz), t * 12);
+        r.trail -= dt;
+        if (r.trail <= 0) {
+          r.trail = 0.035;
+          const p = { x: r.x - r.dx * 0.8, y: r.y, z: r.z - r.dz * 0.8 };
+          ctx.effects.spawn('fire', p, { x: -r.dx * 3, y: 0.5, z: -r.dz * 3 }, 0.22, 0.25, 0, 3);
+          ctx.effects.spawn('smoke', p, { x: (Math.random() - 0.5), y: 0.8, z: (Math.random() - 0.5) }, 0.35, 0.6, -0.5, 1.5);
+        }
+      }
+      // HUD
+      const playing = ctx.meta().stage === 'play';
+      hud?.update(dt, playing);
+      if (!hud || !playing) return;
+      const text = `${place || '–'}. Platz`;
+      if (text !== lastText) { lastText = text; hud.big.textContent = text; hud.big.style.color = place === 1 ? '#ffd34d' : '#fff'; }
+      const sub = fin ? `Im Ziel · ${racers} Fahrer` : `Runde ${lap}/${KART_LAPS} · von ${racers}`;
+      if (hud.sub.textContent !== sub) hud.sub.textContent = sub;
+    },
+
+    hud() {
+      if (fin) return 'Im Ziel!';
+      return item ? `${ICONS[item]} ${ITEM_NAMES[item]} – Klick zum Einsetzen` : 'Fahr durch eine ❓-Box für ein Item';
+    },
+
+    dispose(ctx) {
+      if (tm) { tm.road.dispose(); tm.glow.dispose(); for (const m of tm.mats) m.dispose(); tm = null; }
+      for (const b of boxes) { ctx.shadow.removeShadowCaster(b.inst, false); b.inst.dispose(); }
+      boxes.length = 0;
+      for (const m of oils.values()) m.dispose();
+      oils.clear();
+      for (const m of own) m.dispose();
+      own.length = 0; rockets.length = 0; oilProto = null;
+      for (const m of mats) m.dispose();
+      mats.length = 0;
+      boom?.dispose(); boom = null;
+      hud?.dispose(); hud = null;
+    },
+  };
 }
