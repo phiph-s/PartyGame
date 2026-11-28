@@ -15,6 +15,8 @@ import { Footsteps } from './footsteps.ts';
 import { DiceRoller } from './world/dice.ts';
 import { Effects } from './world/effects.ts';
 import { PipCamera } from './pip.ts';
+import { MinigameHost } from './minigames/host.ts';
+import { MINIGAMES } from '@party/shared/minigames/index.ts';
 import { Hud } from './hud.ts';
 import { Input, settings } from './input.ts';
 import { Net } from './net.ts';
@@ -108,6 +110,16 @@ effects.rayHit = (o, d, maxDist) => {
   const t = h.timeOfImpact;
   return { point: { x: o.x + d.x * t, y: o.y + d.y * t, z: o.z + d.z * t }, normal: h.normal };
 };
+const minigames = new MinigameHost(scene, env.shadow, world, {
+  scene, shadow: env.shadow,
+  get myId() { return myId; },
+  posOf: (id) => posOf(id),
+  figure: (id) => figures.get(id),
+  eye: () => ({ pos: rig.camera.position, dir: lookDir() }),
+  name: (id) => ui.name(id),
+  color: (id) => ui.color(id),
+  audio, effects,
+}, () => remotes.serverTick());
 const hurtEl = document.getElementById('hurt')!;
 function hurtFlash(strength: number) {
   hurtEl.style.transition = 'none';
@@ -217,11 +229,14 @@ const net = new Net(
           ui.setView(msg.g);
           env.board.setTrophyTile(msg.g.phase === 'lobby' ? -1 : msg.g.trophyTile);
           effects.setTraps(msg.g.phase === 'lobby' ? [] : msg.g.traps);
+          minigames.setMeta(msg.g.mg);
           break;
         case 'events':
           ui.onEvents(msg.ev);
           eventSounds(msg.ev);
           break;
+        case 'mg': minigames.onState(msg.s); break;
+        case 'mgEv': minigames.onEvents(msg.e); break;
         case 'kicked':
           hud.showOverlay('Getrennt', msg.reason === 'session_taken' ? 'Diese Sitzung wurde in einem anderen Tab geöffnet.' : 'Raum ist voll.');
           break;
@@ -369,6 +384,22 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
     }
   }
   if (g.phase === 'end' && host && e.start) net.sendGame({ a: 'toLobby' });
+  if (g.phase === 'lobby' && host) {
+    if (e.mgNext) {
+      const ids = ['', ...MINIGAMES.map((m) => m.info.id)];
+      net.sendGame({ a: 'mgPick', id: ids[(ids.indexOf(g.mgPick) + 1) % ids.length] });
+      audio.play('click');
+    }
+    if (e.mgOnly) { net.sendGame({ a: 'mgOnly', on: !g.mgOnly }); audio.play('click'); }
+  }
+  if (g.phase === 'minigame') {
+    if (e.action) minigames.action('fire');
+    if (e.back) minigames.action('alt');
+  }
+  if (e.vote && (g.phase === 'board' || g.phase === 'minigame') && !g.vote?.yes.includes(myId)) {
+    net.sendGame({ a: 'vote' });
+    audio.play('select');
+  }
   if (g.phase === 'board' && g.activeId === myId) {
     if (g.step === 'roll' && !localThrow && handleItemInput(g, e)) return;
     if (g.step === 'roll' && e.action && !localThrow) {
@@ -499,6 +530,8 @@ engine.runRenderLoop(() => {
   if (sel !== lastForkSel) { if (sel >= 0) audio.play('click'); lastForkSel = sel; }
   dice.update(dt);
   effects.update(dt);
+  minigames.update(dt);
+  ui.mgHud = minigames.hudLine;
   audio.listener = rig.camera.position;
 
   const onBoard = g?.phase === 'board' && g.activeId >= 0;

@@ -30,6 +30,9 @@ export type ServerMsg =
   | { t: 'pong'; c: number; tick: number }
   | { t: 'game'; g: GameView }
   | { t: 'events'; ev: GameEvent[] }
+  /** minigame custom state (~10 Hz) and one-shot events, defined by each minigame */
+  | { t: 'mg'; s: unknown }
+  | { t: 'mgEv'; e: unknown[] }
   | { t: 'error'; msg: string }
   | { t: 'kicked'; reason: 'session_taken' | 'room_full' | 'timeout' };
 
@@ -77,7 +80,7 @@ export interface Snapshot {
   players: SnapshotPlayer[];
 }
 
-const PLAYER_BYTES = 1 + 4 + 1 + 1 + 14 * 4; // id, ack, flags, mode, pos, vel, yaw, pitch, coyote, buffer, anchor, leash
+const PLAYER_BYTES = 1 + 4 + 1 + 1 + 16 * 4; // id, ack, flags, mode, pos, vel, yaw, pitch, coyote, buffer, anchor, leash, killY, knockback
 const FLAG_GROUNDED = 1, FLAG_JUMP_HELD = 2, FLAG_CONNECTED = 4;
 
 /*
@@ -97,7 +100,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     v.setUint32(o, p.ackSeq, true); o += 4;
     v.setUint8(o, (c.grounded ? FLAG_GROUNDED : 0) | (c.jumpHeld ? FLAG_JUMP_HELD : 0) | (p.connected ? FLAG_CONNECTED : 0)); o += 1;
     v.setUint8(o, c.mode); o += 1;
-    for (const n of [c.px, c.py, c.pz, c.vx, c.vy, c.vz, c.yaw, c.pitch, c.coyote, c.jumpBuffer, c.ax, c.ay, c.az, c.leash]) {
+    for (const n of [c.px, c.py, c.pz, c.vx, c.vy, c.vz, c.yaw, c.pitch, c.coyote, c.jumpBuffer, c.ax, c.ay, c.az, c.leash, c.ky, c.kb]) {
       v.setFloat32(o, n, true); o += 4;
     }
   }
@@ -117,7 +120,7 @@ export function decodeSnapshot(v: DataView): Snapshot {
     const f = () => { const n = v.getFloat32(o, true); o += 4; return n; };
     const state: CharState = {
       px: f(), py: f(), pz: f(), vx: f(), vy: f(), vz: f(), yaw: f(), pitch: f(), coyote: f(), jumpBuffer: f(),
-      ax: f(), ay: f(), az: f(), leash: f(),
+      ax: f(), ay: f(), az: f(), leash: f(), ky: f(), kb: f(),
       grounded: (flags & FLAG_GROUNDED) !== 0,
       jumpHeld: (flags & FLAG_JUMP_HELD) !== 0,
       mode,

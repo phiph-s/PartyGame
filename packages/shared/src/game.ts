@@ -1,4 +1,5 @@
 import type { ItemId, Vec3 } from './items.ts';
+import type { MinigameMeta } from './minigames/types.ts';
 
 /*
  * Board game rules + the public game state the server syncs to clients.
@@ -29,7 +30,11 @@ export const TIMEOUTS = {
   shop: 15,
   itemShop: 20,
   afk: 1.5,
-  minigame: 6,
+  /** minigame: intro card (name, goal, controls) and results screen */
+  mgIntro: 6,
+  mgResults: 5,
+  /** temporary abort vote */
+  vote: 20,
   /** time between the throw and the first hop: dice tumble, settle, result reveal */
   diceSettle: 2.7,
 } as const;
@@ -72,6 +77,13 @@ export interface GameView {
   traps: { tile: number; owner: number }[];
   /** itemShop step: what's on offer */
   shopOffers: ItemId[];
+  /** running minigame (phase 'minigame') */
+  mg: MinigameMeta | null;
+  /** temporary: vote to abort the current turn/minigame (for testing / when something is stuck) */
+  vote: { by: number; yes: number[]; needed: number; timeLeftMs: number } | null;
+  /** lobby test options: force a minigame ('' = random) and skip board turns */
+  mgPick: string;
+  mgOnly: boolean;
 }
 
 /** One traced shot ray, for visuals: from origin along d for len meters; hit = player id or -1. */
@@ -117,7 +129,8 @@ export type GameEvent =
   | { k: 'trophyMoved'; tile: number }
   | { k: 'turn'; id: number }
   | { k: 'round'; round: number }
-  | { k: 'minigame'; ranking: number[] };
+  | { k: 'minigame'; ranking: number[][] }
+  | { k: 'aborted'; what: 'turn' | 'minigame' };
 
 export type GameAction =
   | { a: 'start' }
@@ -127,4 +140,7 @@ export type GameAction =
   | { a: 'shopBuy'; item: ItemId | null }
   | { a: 'choose'; tile: number }
   | { a: 'shop'; buy: boolean }
-  | { a: 'toLobby' };
+  | { a: 'toLobby' }
+  | { a: 'vote' }
+  | { a: 'mgPick'; id: string }
+  | { a: 'mgOnly'; on: boolean };

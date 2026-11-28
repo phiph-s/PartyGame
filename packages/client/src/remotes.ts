@@ -34,6 +34,11 @@ export class RemoteBuffer {
     if (this.snaps.length > BUFFER_SIZE) this.snaps.shift();
   }
 
+  /** Estimated current server tick (no interpolation delay). */
+  serverTick(): number {
+    return this.offset === null ? 0 : (performance.now() / 1000) * TICK_RATE + this.offset;
+  }
+
   get latest(): Snapshot | undefined { return this.snaps[this.snaps.length - 1]; }
 
   /** Interpolated state of every player except `exclude`. */

@@ -7,6 +7,7 @@ import { createCharacterBody, stepCharacter, syncBody, type CharacterBody, type 
 import { encodeSnapshot, type PlayerInfo, type RoomPhase, type ServerMsg } from '@party/shared/protocol.ts';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Game } from './game.ts';
+import { ArenaColliders } from '@party/shared/minigames/arena.ts';
 
 const MAX_QUEUED_INPUTS = 30;
 
@@ -53,6 +54,7 @@ export class Room {
         const hit = this.world.castRay(new RAPIER.Ray(o, d), max, true, undefined, (0x0001 << 16) | 0x0001);
         return hit ? hit.timeOfImpact : max;
       },
+      addArena: (def) => new ArenaColliders(this.world, def),
     }, this.level.board);
   }
 
@@ -96,7 +98,11 @@ export class Room {
       body: createCharacterBody(this.world, state),
       inputs: [],
       ackSeq: 0,
-      respawn: respawnInto(id),
+      respawn: (() => {
+        const fallback = respawnInto(id);
+        // minigames decide what falling into the void means (eliminated / respawn point)
+        return (s: CharState) => { if (!this.game.onFall(id)) fallback(s); };
+      })(),
     };
     this.players.set(id, player);
     this.byToken.set(player.token, player);
@@ -132,6 +138,7 @@ export class Room {
         const f = p.inputs.shift()!;
         stepCharacter(p.body, p.state, f, TICK_DT, p.respawn);
         p.ackSeq = f.seq;
+        this.game.onInput(p.id, f);
       }
     }
     this.game.tick();

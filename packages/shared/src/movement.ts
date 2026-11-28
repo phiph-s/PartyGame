@@ -18,6 +18,10 @@ export interface CharState {
   mode: number;
   ax: number; ay: number; az: number;
   leash: number;
+  /** fall below this height -> respawn callback (water on the island, the void below minigame arenas) */
+  ky: number;
+  /** knockback/stun seconds left: while > 0 the player barely controls their velocity */
+  kb: number;
 }
 
 export const MODE_FREE = 0;
@@ -45,6 +49,7 @@ export const MOVE = {
   coyoteTime: 0.1,
   jumpBufferTime: 0.12,
   killY: -0.6, // capsule center below this = in deep water -> respawn
+  knockControl: 5, // accel while knocked back (so a punch actually sends you flying)
 } as const;
 
 export const CAPSULE_RADIUS = 0.4;
@@ -82,7 +87,7 @@ export function createCharacterBody(world: RAPIER.World, s: CharState): Characte
 export function newCharState(x: number, y: number, z: number, yaw = 0): CharState {
   return {
     px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, grounded: false, coyote: 0, jumpBuffer: 0, jumpHeld: false,
-    mode: MODE_FREE, ax: 0, ay: 0, az: 0, leash: 0,
+    mode: MODE_FREE, ax: 0, ay: 0, az: 0, leash: 0, ky: MOVE.killY, kb: 0,
   };
 }
 
@@ -93,6 +98,7 @@ export function copyCharState(dst: CharState, src: CharState): CharState {
   dst.grounded = src.grounded; dst.coyote = src.coyote;
   dst.jumpBuffer = src.jumpBuffer; dst.jumpHeld = src.jumpHeld;
   dst.mode = src.mode; dst.ax = src.ax; dst.ay = src.ay; dst.az = src.az; dst.leash = src.leash;
+  dst.ky = src.ky; dst.kb = src.kb;
   return dst;
 }
 
@@ -143,9 +149,10 @@ export function stepCharacter(
   const hasInput = ml > 0.01;
 
   let accel: number;
-  if (s.grounded) accel = hasInput ? MOVE.groundAccel : MOVE.groundDecel;
+  if (s.kb > 0) { accel = MOVE.knockControl; s.kb = Math.max(0, s.kb - dt); }
+  else if (s.grounded) accel = hasInput ? MOVE.groundAccel : MOVE.groundDecel;
   else accel = hasInput ? MOVE.airAccel : MOVE.airDecel;
-  if (hasInput && tx * s.vx + tz * s.vz < 0) accel *= MOVE.turnBoost;
+  if (hasInput && tx * s.vx + tz * s.vz < 0 && s.kb <= 0) accel *= MOVE.turnBoost;
 
   const dvx = tx - s.vx, dvz = tz - s.vz;
   const dl = Math.hypot(dvx, dvz);
@@ -188,11 +195,11 @@ export function stepCharacter(
 
   s.px += m.x; s.py += m.y; s.pz += m.z;
 
-  if (s.py < MOVE.killY) respawn(s);
+  if (s.py < s.ky) respawn(s);
 
   // Canonicalize to f32 so the state round-trips through the wire bit-exactly.
   s.px = fr(s.px); s.py = fr(s.py); s.pz = fr(s.pz);
   s.vx = fr(s.vx); s.vy = fr(s.vy); s.vz = fr(s.vz);
-  s.coyote = fr(s.coyote); s.jumpBuffer = fr(s.jumpBuffer);
+  s.coyote = fr(s.coyote); s.jumpBuffer = fr(s.jumpBuffer); s.kb = fr(s.kb);
   syncBody(body, s);
 }

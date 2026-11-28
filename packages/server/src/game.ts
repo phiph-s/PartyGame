@@ -3,6 +3,12 @@ import { LEASH_RADIUS, type BoardDef, type BoardNode } from '@party/shared/board
 import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, type CharState } from '@party/shared/movement.ts';
 import type { ServerMsg } from '@party/shared/protocol.ts';
+import type { InputFrame } from '@party/shared/input.ts';
+import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
+import { getMinigame, MINIGAMES } from '@party/shared/minigames/index.ts';
+import type { ArenaDef } from '@party/shared/minigames/types.ts';
+import { MINIGAME_SERVERS } from './minigames/index.ts';
+import { MinigameRunner } from './minigames/runner.ts';
 import { coneDir, ITEM_IDS, ITEM_RULES, ITEMS, magnetSteal, randomItem, rayCapsule, type ItemId, type Vec3 } from '@party/shared/items.ts';
 
 /** What the game needs from the room (keeps Game testable and transport-agnostic). */
@@ -15,6 +21,8 @@ export interface GameHost {
   broadcast(msg: ServerMsg): void;
   /** distance along a ray until static world geometry blocks it (maxDist if nothing) */
   blockedDistance(o: Vec3, d: Vec3, maxDist: number): number;
+  /** add minigame arena colliders to the room's physics world */
+  addArena(def: ArenaDef): ArenaColliders;
 }
 
 interface UseRequest { slot: number; aim?: { o: Vec3; d: Vec3 }; tile?: number }
@@ -64,6 +72,10 @@ export class Game {
     use?: UseRequest; shopAnswered?: boolean; shopBuy?: ItemId | null;
   } = {};
   private traps = new Map<number, number>(); // tile -> owner
+  private runner: MinigameRunner | null = null;
+  private recentMinigames: string[] = [];
+  private abortRequested = false;
+  private voteEnd = 0;
 
   constructor(host: GameHost, board: BoardDef) {
     this.host = host;
@@ -80,6 +92,7 @@ export class Game {
       phase: 'lobby', hostId: -1, rounds, round: 0, order: [], activeId: -1, step: 'none', timeLeftMs: 0,
       dice: 0, movesLeft: 0, trophyTile: -1, choices: [], players: [], ranking: [],
       itemUsed: false, diceCount: 1, traps: [], shopOffers: [],
+      mg: null, vote: null, mgPick: '', mgOnly: false,
     };
   }
 
@@ -117,6 +130,15 @@ export class Game {
       case 'toLobby':
         if (v.phase === 'end' && id === v.hostId) this.toLobby();
         break;
+      case 'mgPick':
+        if (v.phase === 'lobby' && id === v.hostId && (act.id === '' || getMinigame(act.id))) { v.mgPick = act.id; this.sync(); }
+        break;
+      case 'mgOnly':
+        if (v.phase === 'lobby' && id === v.hostId) { v.mgOnly = !!act.on; this.sync(); }
+        break;
+      case 'vote':
+        this.vote(id);
+        break;
       case 'roll':
         if (v.step === 'roll' && id === v.activeId) {
           this.pending.roll = true;
@@ -143,8 +165,74 @@ export class Game {
     }
   }
 
+  // ---------------- minigame hooks (called by the room) ----------------
+
+  /** every processed player input */
+  onInput(id: number, f: InputFrame) { this.runner?.input(id, f); }
+
+  /** a character fell below its kill height; true = handled by the minigame */
+  onFall(id: number): boolean { return this.runner ? this.runner.fell(id) : false; }
+
+  // ---------------- temporary abort vote ----------------
+
+  private voters(): number[] { return this.host.connectedIds(); }
+
+  private vote(id: number) {
+    const v = this.view;
+    if (v.phase !== 'board' && v.phase !== 'minigame') return;
+    if (!v.vote) {
+      v.vote = { by: id, yes: [id], needed: Math.floor(this.voters().length / 2) + 1, timeLeftMs: 0 };
+      this.voteEnd = this.tickNo + sec(TIMEOUTS.vote);
+    } else if (!v.vote.yes.includes(id)) {
+      v.vote.yes.push(id);
+    }
+    this.sync();
+  }
+
+  private updateVote() {
+    const vt = this.view.vote;
+    if (!vt) return;
+    vt.needed = Math.floor(this.voters().length / 2) + 1;
+    vt.yes = vt.yes.filter((id) => this.host.isConnected(id));
+    if (vt.yes.length >= vt.needed) {
+      this.abortRequested = true;
+      this.view.vote = null;
+      this.sync();
+    } else if (this.tickNo >= this.voteEnd) {
+      this.view.vote = null;
+      this.sync();
+    }
+  }
+
+  /**
+   * Run a sub-flow that a successful abort vote can cut short. Cleanup lives in the
+   * sub-flow's `finally` blocks (generator.return() runs them).
+   */
+  private *abortable(gen: Flow, what: 'turn' | 'minigame'): Flow {
+    this.abortRequested = false;
+    try {
+      for (;;) {
+        const r = gen.next();
+        if (r.done) return;
+        const w = r.value;
+        yield { ...w, until: () => (w.until?.() ?? false) || this.abortRequested };
+        if (this.abortRequested) {
+          this.abortRequested = false;
+          gen.return();
+          this.emit({ k: 'aborted', what });
+          this.sync();
+          yield { ticks: sec(0.5) };
+          return;
+        }
+      }
+    } finally {
+      gen.return(); // also clean up if the whole match is torn down
+    }
+  }
+
   tick() {
     this.tickNo++;
+    this.updateVote();
     if (this.flow) {
       // Advance as long as waits are satisfied (several zero-length steps can chain in one tick).
       for (let guard = 0; guard < 32; guard++) {
@@ -155,6 +243,8 @@ export class Game {
         this.waitStart = this.tickNo;
       }
     }
+    // minigame meta (scores, eliminations, ...) changes often: re-send the view at most ~10 Hz
+    if (this.runner?.metaDirty && this.tickNo % 6 === 0) { this.runner.metaDirty = false; this.dirty = true; }
     if (this.events.length) {
       this.host.broadcast({ t: 'events', ev: this.events });
       this.events = [];
@@ -202,11 +292,19 @@ export class Game {
   private currentView(): GameView {
     const v = this.view;
     let timeLeftMs = 0;
-    if (this.wait && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop' || v.phase === 'minigame')) {
+    if (this.wait && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop')) {
       timeLeftMs = Math.max(0, ((this.waitStart + this.wait.ticks - this.tickNo) / TICK_RATE) * 1000);
     }
+    if (v.mg && this.runner) {
+      const left = v.mg.stage === 'play'
+        ? (this.runner.def.info.duration - this.runner.playTime) * 1000
+        : this.wait ? ((this.waitStart + this.wait.ticks - this.tickNo) / TICK_RATE) * 1000 : 0;
+      v.mg.timeLeftMs = Math.max(0, left);
+    }
+    if (v.vote) v.vote.timeLeftMs = Math.max(0, ((this.voteEnd - this.tickNo) / TICK_RATE) * 1000);
     return {
       ...v, timeLeftMs,
+      mg: v.mg ? { ...v.mg, scores: { ...v.mg.scores }, out: [...v.mg.out], off: [...v.mg.off] } : null,
       players: [...this.players.values()].map((p) => ({ ...p, items: [...p.items] })),
       traps: [...this.traps].map(([tile, owner]) => ({ tile, owner })),
     };
@@ -247,17 +345,20 @@ export class Game {
     }
     const v = this.view;
     v.phase = 'board';
-    v.order = shuffle([...ids]); // round 1: random; afterwards: minigame placement (see minigamePlaceholder)
+    v.order = shuffle([...ids]); // round 1: random; afterwards: minigame placement (see minigame())
     v.round = 0;
     v.ranking = [];
     v.trophyTile = this.pickTrophyTile(-1);
     this.traps.clear();
+    this.recentMinigames = [];
     this.flow = this.matchFlow();
     this.wait = null;
     this.sync();
   }
 
   private toLobby() {
+    this.runner?.dispose();
+    this.runner = null;
     for (const id of this.players.keys()) {
       const c = this.host.char(id);
       if (c) c.mode = MODE_FREE;
@@ -265,8 +366,10 @@ export class Game {
     this.players.clear();
     this.flow = null;
     this.wait = null;
-    const rounds = this.view.rounds;
+    const { rounds, mgPick, mgOnly } = this.view;
     this.view = this.lobbyView(rounds);
+    this.view.mgPick = mgPick;
+    this.view.mgOnly = mgOnly;
     this.onRosterChanged();
   }
 
@@ -283,10 +386,12 @@ export class Game {
       this.emit({ k: 'round', round: r });
       this.sync();
       yield { ticks: sec(1.2) };
-      for (const id of v.order) {
-        if (this.players.has(id)) yield* this.turn(id);
+      if (!v.mgOnly) {
+        for (const id of v.order) {
+          if (this.players.has(id)) yield* this.abortable(this.turn(id), 'turn');
+        }
       }
-      yield* this.minigamePlaceholder();
+      yield* this.abortable(this.minigame(), 'minigame');
     }
     v.phase = 'end';
     v.step = 'none';
@@ -298,8 +403,21 @@ export class Game {
   }
 
   private *turn(id: number): Flow {
-    const v = this.view;
     const p = this.players.get(id)!;
+    try {
+      yield* this.turnBody(id, p);
+    } finally {
+      // normal end or aborted: player back on their tile, nothing left dangling
+      const c = this.host.char(id);
+      this.anchorTo(id, p.tile, c?.mode === MODE_SCRIPTED);
+      const v = this.view;
+      v.step = 'none'; v.activeId = -1; v.choices = []; v.shopOffers = [];
+      this.sync();
+    }
+  }
+
+  private *turnBody(id: number, p: BoardPlayer): Flow {
+    const v = this.view;
     v.activeId = id;
     v.dice = 0;
     v.movesLeft = 0;
@@ -588,25 +706,87 @@ export class Game {
     yield { ticks: sec(0.8) };
   }
 
-  /** Stand-in until the minigame framework exists (milestone 3): random placement. */
-  private *minigamePlaceholder(): Flow {
+  private pickMinigame(): string {
     const v = this.view;
-    v.phase = 'minigame';
-    v.step = 'none';
-    v.activeId = -1;
-    this.sync();
-    yield { ticks: sec(TIMEOUTS.minigame) };
-    const ranking = shuffle([...this.players.keys()]);
-    ranking.forEach((id, i) => {
-      const reward = RULES.minigameRewards[i] ?? 0;
-      const p = this.players.get(id)!;
-      if (reward) { p.coins += reward; this.emit({ k: 'coins', id, delta: reward }); }
+    if (v.mgPick && getMinigame(v.mgPick)) return v.mgPick;
+    const all = MINIGAMES.map((m) => m.info.id);
+    const fresh = all.filter((id) => !this.recentMinigames.includes(id));
+    const pool = fresh.length ? fresh : all;
+    const id = pool[Math.floor(Math.random() * pool.length)];
+    this.recentMinigames = [...this.recentMinigames, id].slice(-Math.floor(all.length / 2));
+    return id;
+  }
+
+  /** Intro card -> play in the sky arena -> results; rewards and next turn order from the ranking. */
+  private *minigame(): Flow {
+    const v = this.view;
+    const def = getMinigame(this.pickMinigame())!;
+    const players = [...this.players.keys()].filter((id) => this.host.isConnected(id));
+    const seed = Math.floor(Math.random() * 0x7fffffff);
+    const host = this.host;
+    const runner = new MinigameRunner(def, MINIGAME_SERVERS[def.info.id](), seed, players, {
+      char: (id) => host.char(id),
+      syncChar: (id) => host.syncChar(id),
+      isConnected: (id) => host.isConnected(id),
+      blockedDistance: (o, d, m) => host.blockedDistance(o, d, m),
+      addArena: (a) => host.addArena(a),
+      sendState: (st) => host.broadcast({ t: 'mg', s: st }),
+      sendEvents: (e) => host.broadcast({ t: 'mgEv', e }),
     });
-    this.emit({ k: 'minigame', ranking });
-    // Turn order of the next round = minigame placement (winner rolls first).
-    v.order = ranking;
-    v.phase = 'board';
-    this.sync();
-    yield { ticks: sec(2) };
+    this.runner = runner;
+    let completed = false;
+    try {
+      v.phase = 'minigame';
+      v.step = 'none';
+      v.activeId = -1;
+      v.mg = runner.meta;
+      runner.placePlayers();
+      this.sync();
+      yield { ticks: sec(TIMEOUTS.mgIntro) };
+
+      runner.start(this.tickNo);
+      this.sync();
+      while (!runner.done()) {
+        yield { ticks: 1 };
+        runner.tick();
+      }
+      runner.flush(true);
+
+      const ranking = runner.ranking();
+      // players without a place (e.g. disconnected before the start) come last
+      const ranked = new Set(ranking.flat());
+      const missing = [...this.players.keys()].filter((id) => !ranked.has(id));
+      if (missing.length) ranking.push(missing);
+      runner.meta.ranking = ranking;
+      runner.meta.stage = 'results';
+      // rewards by place; tied players share the better place
+      let place = 0;
+      for (const group of ranking) {
+        const reward = RULES.minigameRewards[place] ?? 0;
+        for (const id of group) {
+          const p = this.players.get(id);
+          if (p && reward) this.addCoins(p, reward);
+        }
+        place += group.length;
+      }
+      this.emit({ k: 'minigame', ranking });
+      // next round: winners roll first (ties in random order)
+      v.order = ranking.flatMap((g) => shuffle([...g]));
+      for (const id of v.order) {
+        const c = host.char(id);
+        if (c) c.mode = MODE_SCRIPTED; // freeze while the results show
+      }
+      this.sync();
+      completed = true;
+      yield { ticks: sec(TIMEOUTS.mgResults) };
+    } finally {
+      runner.dispose();
+      this.runner = null;
+      v.mg = null;
+      v.phase = 'board';
+      for (const [id, p] of this.players) this.anchorTo(id, p.tile, true);
+      if (!completed) this.sync();
+      this.sync();
+    }
   }
 }

@@ -1,5 +1,6 @@
 import { RULES, TIMEOUTS, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { ITEMS, ITEM_RULES, type ItemId } from '@party/shared/items.ts';
+import { getMinigame } from '@party/shared/minigames/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 
 /*
@@ -38,6 +39,14 @@ export class GameUI {
   armed = -1;
   shopSel = 0;
   aimInfo = '';
+  /** extra line from the running minigame's view */
+  mgHud = '';
+  private mgTop = $('mgtop');
+  private mgCard = $('mgcard');
+  private voteEl = $('vote');
+  private lastMgKey = '';
+  private lastStage = '';
+  private lastVoteKey = '';
 
   name(id: number) { return this.roster.get(id)?.name ?? `#${id}`; }
   color(id: number) { return this.roster.get(id)?.color ?? '#fff'; }
@@ -51,6 +60,15 @@ export class GameUI {
   setView(v: GameView) {
     this.view = v;
     this.receivedAt = performance.now();
+    const stage = v.mg?.stage ?? '';
+    if (stage === 'play' && this.lastStage === 'intro') this.bigText('LOS!', '#ffd34d', 'banner', 900);
+    this.lastStage = stage;
+  }
+
+  /** ms left of the minigame stage, counting down locally between updates */
+  private mgLeft(): number {
+    const m = this.view?.mg;
+    return m ? Math.max(0, m.timeLeftMs - (performance.now() - this.receivedAt)) : 0;
   }
 
   private timeLeft(): number {
@@ -81,7 +99,8 @@ export class GameUI {
           else this.toast(`${this.name(e.id)} ist dran`, this.color(e.id));
           break;
         case 'round': this.bigText(`Runde ${e.round}`, '#ffffff'); break;
-        case 'minigame': this.toast(`Minigame: ${e.ranking.map((id, i) => `${i + 1}. ${this.name(id)}`).join('  ')} · so geht's weiter`, '#ffffff'); break;
+        case 'minigame': break; // shown on the results card
+        case 'aborted': this.bigText(e.what === 'minigame' ? '⛔ Minigame abgebrochen' : '⛔ Zug abgebrochen', '#ff8a8d', 'banner', 1800); break;
       }
     }
   }
@@ -116,9 +135,14 @@ export class GameUI {
     const me = this.myId;
     const active = v.activeId === me;
 
-    // player cards
+    this.updateMinigame(v);
+    this.updateVote(v);
+
+    // player cards (during a minigame the minigame scoreboard takes their place)
     const cardsKey = JSON.stringify([v.players, v.activeId, v.phase, v.order]);
-    if (cardsKey !== this.lastCardsKey) {
+    if (v.phase === 'minigame') { this.cards.hidden = true; this.lastCardsKey = ''; }
+    else if (cardsKey !== this.lastCardsKey) {
+      this.cards.hidden = false;
       this.lastCardsKey = cardsKey;
       // cards in turn order, numbered (order = last minigame placement)
       const byOrder = [...v.players].sort((a, b) => v.order.indexOf(a.id) - v.order.indexOf(b.id));
@@ -183,7 +207,7 @@ export class GameUI {
     // center panels: lobby / minigame placeholder / end
     let panelKey = v.phase;
     if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + this.roster.size;
-    if (v.phase === 'minigame') panelKey += t;
+    if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}`;
     if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId;
     if (panelKey !== this.lastPanelKey) {
       this.lastPanelKey = panelKey;
@@ -195,7 +219,7 @@ export class GameUI {
     const key = JSON.stringify([items, usable, this.armed, v.phase]);
     if (key === this.lastInvKey) return;
     this.lastInvKey = key;
-    this.inventory.hidden = v.phase !== 'board' && v.phase !== 'minigame';
+    this.inventory.hidden = v.phase !== 'board';
     this.inventory.replaceChildren(...Array.from({ length: ITEM_RULES.maxItems }, (_, i) => {
       const it = items[i];
       const slot = el('div', 'slot' + (it ? '' : ' empty') + (usable && it ? ' usable' : '') + (this.armed === i ? ' armed' : ''));
@@ -256,10 +280,77 @@ export class GameUI {
     d.append(bar);
   }
 
+  /** Minigame HUD: intro card, timer/status/scoreboard while playing, results card. */
+  private updateMinigame(v: GameView) {
+    const m = v.mg;
+    this.mgTop.hidden = !m || m.stage !== 'play';
+    this.mgCard.hidden = !m || m.stage === 'play';
+    if (!m) { this.lastMgKey = ''; return; }
+    const info = getMinigame(m.id)?.info;
+    const secs = Math.ceil(this.mgLeft() / 1000);
+    const key = JSON.stringify([m.stage, m.scores, m.out, m.status, m.ranking, secs, this.mgHud]);
+    if (key === this.lastMgKey) return;
+    this.lastMgKey = key;
+    if (m.stage === 'play') {
+      const board = el('div', 'mgscores');
+      const sorted = [...m.participants].sort((a, b) => (m.scores[b] ?? 0) - (m.scores[a] ?? 0));
+      for (const id of sorted) {
+        const out = m.out.includes(id);
+        const row = el('div', 'row' + (out ? ' out' : '') + (id === this.myId ? ' me' : ''));
+        row.style.setProperty('--c', this.color(id));
+        row.append(el('span', 'n', this.name(id)), el('span', 's', out ? '✖' : `${m.scores[id] ?? 0}`));
+        board.append(row);
+      }
+      this.mgTop.replaceChildren(
+        el('div', 'timer' + (secs <= 5 ? ' urgent' : ''), `${info?.icon ?? ''} ${secs}s`),
+        ...(m.status ? [el('div', 'status', m.status)] : []),
+        ...(this.mgHud ? [el('div', 'hudline', this.mgHud)] : []),
+        board,
+      );
+    } else if (m.stage === 'intro') {
+      this.mgCard.replaceChildren(
+        el('div', 'icon', info?.icon ?? '🎮'),
+        el('div', 'kicker', 'Minigame'),
+        el('div', 'title', info?.name ?? m.id),
+        el('div', 'desc', info?.description ?? ''),
+        el('div', 'controls', info?.controls ?? ''),
+        el('div', 'count', secs > 0 ? `Los in ${secs}` : 'Los!'),
+      );
+    } else {
+      const list = el('ol');
+      let place = 0;
+      for (const group of m.ranking) {
+        const reward = RULES.minigameRewards[place] ?? 0;
+        for (const id of group) {
+          const li = el('li', id === this.myId ? 'me' : '');
+          li.style.setProperty('--c', this.color(id));
+          li.append(el('span', 'place', `${place + 1}.`), el('span', 'n', this.name(id)), el('span', 'r', reward ? `+${reward} 🪙` : ''));
+          list.append(li);
+        }
+        place += group.length;
+      }
+      this.mgCard.replaceChildren(el('div', 'kicker', `${info?.icon ?? ''} ${info?.name ?? ''}`), el('div', 'title', 'Ergebnis'), list,
+        el('div', 'controls', 'Die Platzierung bestimmt die Zugreihenfolge der nächsten Runde.'));
+    }
+  }
+
+  private updateVote(v: GameView) {
+    const vt = v.vote;
+    const left = vt ? Math.ceil(Math.max(0, vt.timeLeftMs - (performance.now() - this.receivedAt)) / 1000) : 0;
+    const key = vt ? `${vt.yes.join(',')}/${vt.needed}/${left}` : '';
+    if (key === this.lastVoteKey) return;
+    this.lastVoteKey = key;
+    this.voteEl.hidden = !vt;
+    if (!vt) return;
+    const what = v.phase === 'minigame' ? 'Minigame' : 'Zug';
+    const voted = vt.yes.includes(this.myId);
+    this.voteEl.textContent = `⛔ ${this.name(vt.by)} will den ${what} abbrechen · ${vt.yes.length}/${vt.needed} · ${voted ? 'du hast zugestimmt' : 'X = zustimmen'} · ${left}s`;
+  }
+
   private renderPanel(v: GameView, t: number) {
     const p = this.panel;
     p.replaceChildren();
-    p.hidden = v.phase === 'board';
+    p.hidden = v.phase === 'board' || v.phase === 'minigame';
     const isHost = v.hostId === this.myId;
     if (v.phase === 'lobby') {
       p.append(el('h2', '', 'Lobby'));
@@ -272,11 +363,11 @@ export class GameUI {
       }
       p.append(list);
       p.append(el('p', '', `Runden: ${v.rounds}`));
-      p.append(el('p', 'hint', isHost ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl ändern' : 'Warte auf den Host …'));
-    } else if (v.phase === 'minigame') {
-      p.append(el('h2', '', 'Minigame'));
-      p.append(el('p', '', 'Platzhalter – das Minigame-Framework kommt in Meilenstein 3.'));
-      p.append(el('p', 'hint', `Zufällige Platzierung in ${t}s`));
+      const mg = v.mgPick ? getMinigame(v.mgPick)?.info : null;
+      p.append(el('p', 'testopt', `Minigame: ${mg ? `${mg.icon} ${mg.name}` : 'Zufall'}${v.mgOnly ? ' · nur Minigames' : ''}`));
+      p.append(el('p', 'hint', isHost
+        ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl\nTest: M Minigame wählen · N nur Minigames'
+        : 'Warte auf den Host …'));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));
       const list = el('ol');

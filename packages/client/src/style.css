@@ -130,3 +130,35 @@ body.scoped #decision, body.scoped #inventory, body.scoped #cards { opacity: 0.1
   background: rgba(10,25,45,.65); }
 #pip .pip-hint { position: absolute; right: 6px; top: 6px; padding: 1px 6px; border-radius: 5px; font: 700 11px ui-monospace, monospace;
   background: rgba(10,25,45,.65); opacity: .8; }
+
+/* ---- minigames ---- */
+#mgtop { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; pointer-events: none; }
+#mgtop[hidden], #mgcard[hidden], #vote[hidden] { display: none; }
+#mgtop .timer { font-size: 30px; font-weight: 900; padding: 2px 16px; border-radius: 12px; background: var(--shade); }
+#mgtop .timer.urgent { color: #ff6b6b; animation: pulse .5s ease-in-out infinite; }
+#mgtop .status { font-size: 18px; font-weight: 800; color: #ffd34d; text-shadow: 0 2px 0 rgba(0,0,0,.4); }
+#mgtop .hudline { font-size: 15px; font-weight: 700; padding: 3px 12px; border-radius: 10px; background: var(--shade); }
+#mgtop .mgscores { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 80vw; }
+#mgtop .row { display: flex; gap: 8px; padding: 3px 10px; border-radius: 9px; background: var(--shade); border-bottom: 3px solid var(--c); font-size: 14px; }
+#mgtop .row .s { font-weight: 900; }
+#mgtop .row.me .n { font-weight: 800; }
+#mgtop .row.out { opacity: .45; }
+#mgcard { position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); min-width: 380px; max-width: 560px; padding: 22px 30px;
+  border-radius: 20px; background: rgba(12, 28, 50, 0.8); backdrop-filter: blur(6px); text-align: center; pointer-events: none;
+  box-shadow: 0 14px 40px rgba(0,0,0,.4), inset 0 0 0 2px rgba(255,255,255,.12); animation: decisionIn .35s cubic-bezier(.2,1.6,.4,1); }
+#mgcard .icon { font-size: 56px; line-height: 1; animation: wobble 1.2s ease-in-out infinite; }
+#mgcard .kicker { text-transform: uppercase; letter-spacing: .14em; font-size: 12px; opacity: .7; margin-top: 6px; }
+#mgcard .title { font-size: 34px; font-weight: 900; margin: 2px 0 8px; }
+#mgcard .desc { font-size: 16px; line-height: 1.4; }
+#mgcard .controls { font-size: 13px; opacity: .8; margin-top: 10px; }
+#mgcard .count { margin-top: 14px; font-size: 22px; font-weight: 900; color: #ffd34d; }
+#mgcard ol { list-style: none; padding: 0; margin: 6px 0 0; display: grid; gap: 4px; text-align: left; }
+#mgcard li { display: grid; grid-template-columns: 32px 1fr auto; gap: 8px; padding: 5px 10px; border-radius: 9px; background: rgba(255,255,255,.07); border-left: 4px solid var(--c); }
+#mgcard li.me { background: rgba(255,197,49,.15); }
+#mgcard li .place { font-weight: 900; }
+#mgcard li .r { color: #ffd34d; font-weight: 800; }
+#vote { position: fixed; left: 50%; top: 96px; transform: translateX(-50%); padding: 6px 14px; border-radius: 10px; font-weight: 700; font-size: 14px;
+  background: rgba(120, 10, 20, 0.75); box-shadow: 0 0 0 2px #ff6b6b; pointer-events: none; white-space: nowrap; }
+#panel .testopt { color: #ffd34d; font-weight: 700; }
+#panel .hint { white-space: pre-line; }
+#cards[hidden] { display: none; }

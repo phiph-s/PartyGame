@@ -2,7 +2,7 @@ import type RAPIER from '@dimforge/rapier3d-compat';
 import { TICK_DT } from '@party/shared/constants.ts';
 import type { InputFrame } from '@party/shared/input.ts';
 import { respawnInto } from '@party/shared/level.ts';
-import { copyCharState, createCharacterBody, newCharState, stepCharacter, syncBody, type CharacterBody, type CharState } from '@party/shared/movement.ts';
+import { copyCharState, createCharacterBody, MOVE, newCharState, stepCharacter, syncBody, type CharacterBody, type CharState } from '@party/shared/movement.ts';
 import type { SnapshotPlayer } from '@party/shared/protocol.ts';
 
 const MAX_PENDING = 180;
@@ -32,7 +32,9 @@ export class LocalPlayer {
     this.state = newCharState(0, 5, 0);
     this.prev = newCharState(0, 5, 0);
     this.body = createCharacterBody(world, this.state);
-    this.respawn = respawnInto(id);
+    const fallback = respawnInto(id);
+    // In a minigame arena the server decides what falling means (eliminated/respawn): don't guess.
+    this.respawn = (s) => { if (s.ky <= MOVE.killY + 0.01) fallback(s); };
   }
 
   /** One fixed tick with a fresh (already quantized) input. */

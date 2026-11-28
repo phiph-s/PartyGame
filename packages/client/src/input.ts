@@ -156,6 +156,11 @@ export class Input {
       nav,
       /** toggle the spectator picture-in-picture: V / pad Back */
       view: k.has('KeyV') || !!(p & (1 << 8)),
+      /** temporary: vote to abort the current turn/minigame */
+      vote: k.has('KeyX'),
+      /** lobby (host): next forced minigame / toggle minigames-only */
+      mgNext: k.has('KeyM'),
+      mgOnly: k.has('KeyN'),
     };
     k.clear();
     this.mouseEdges = 0;

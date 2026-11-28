@@ -1,0 +1,182 @@
+import { Color3, Mesh, MeshBuilder, StandardMaterial, VertexBuffer, type Scene, type ShadowGenerator } from '@babylonjs/core';
+import type RAPIER from '@dimforge/rapier3d-compat';
+import { ArenaColliders } from '@party/shared/minigames/arena.ts';
+import { getMinigame } from '@party/shared/minigames/index.ts';
+import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
+import type { MgViewContext, MinigameView } from './types.ts';
+import { MINIGAME_VIEWS } from './index.ts';
+
+type CtxBase = Omit<MgViewContext, 'def' | 'arena' | 'meshes' | 'meta' | 'playTime'>;
+
+interface Falling { mesh: Mesh; t: number }
+
+/**
+ * Client side of the minigame framework: builds the arena (meshes + prediction
+ * colliders) when a minigame starts, keeps switched-off/kinematic objects in sync,
+ * forwards state/events to the minigame's view and cleans everything up afterwards.
+ */
+export class MinigameHost {
+  private scene: Scene;
+  private shadow: ShadowGenerator;
+  private world: RAPIER.World;
+  private base: CtxBase;
+  private serverTick: () => number;
+  private key = '';
+  private def: MinigameDef | null = null;
+  private arena: ArenaDef | null = null;
+  private meshes: (Mesh | null)[] = [];
+  private colliders: ArenaColliders | null = null;
+  private view: MinigameView | null = null;
+  private ctx: MgViewContext | null = null;
+  private meta: MinigameMeta | null = null;
+  private off = new Set<number>();
+  private falling: Falling[] = [];
+  private mat: StandardMaterial;
+
+  constructor(scene: Scene, shadow: ShadowGenerator, world: RAPIER.World, base: CtxBase, serverTick: () => number) {
+    this.scene = scene;
+    this.shadow = shadow;
+    this.world = world;
+    this.base = base;
+    this.serverTick = serverTick;
+    this.mat = new StandardMaterial('arenaMat', scene);
+    this.mat.diffuseColor = Color3.White();
+    this.mat.specularColor = new Color3(0.08, 0.08, 0.08);
+  }
+
+  get active() { return !!this.view; }
+  get hudLine(): string { return this.ctx && this.view?.hud ? this.view.hud(this.ctx) : ''; }
+
+  /** Called with every GameView: starts, syncs and ends minigames. */
+  setMeta(meta: MinigameMeta | null) {
+    const key = meta ? `${meta.id}:${meta.seed}` : '';
+    if (key !== this.key) {
+      this.teardown();
+      this.key = key;
+      if (meta) this.setup(meta);
+    }
+    this.meta = meta;
+    if (meta) this.syncOff(meta.off);
+  }
+
+  /** local button press during the minigame (instant feedback only) */
+  action(a: 'fire' | 'alt' | 'jump') {
+    if (this.ctx && this.meta?.stage === 'play') this.view?.action?.(this.ctx, a);
+  }
+
+  onState(s: unknown) { if (this.ctx && this.view?.state) this.view.state(this.ctx, s); }
+  onEvents(es: unknown[]) {
+    if (!this.ctx) return;
+    for (const e of es) {
+      const ev = e as { k?: string; id?: number };
+      if (ev.k === 'out' && typeof ev.id === 'number') this.base.audio.play('death', { gain: ev.id === this.base.myId ? 1 : 0.5 });
+      this.view?.event?.(this.ctx, e);
+    }
+  }
+
+  private playTime(): number {
+    if (!this.meta || this.meta.stage === 'intro') return -1;
+    return (this.serverTick() - this.meta.playTick) / 60;
+  }
+
+  private setup(meta: MinigameMeta) {
+    const def = getMinigame(meta.id);
+    if (!def) return;
+    this.def = def;
+    this.arena = def.buildArena(meta.seed);
+    this.colliders = new ArenaColliders(this.world, this.arena);
+    this.meshes = this.arena.objects.map((o, i) => {
+      if (o.visible === false) return null;
+      const m = o.kind === 'box'
+        ? MeshBuilder.CreateBox('arena' + i, { width: o.hx * 2, height: o.hy * 2, depth: o.hz * 2 }, this.scene)
+        : MeshBuilder.CreateCylinder('arena' + i, { diameter: o.hx * 2, height: o.hy * 2, tessellation: o.tess ?? 12 }, this.scene);
+      m.convertToFlatShadedMesh();
+      const c = Color3.FromHexString(o.color);
+      const n = m.getTotalVertices(), col = new Float32Array(n * 4);
+      for (let v = 0; v < n; v++) {
+        // faces facing up a bit brighter, sides darker: reads well from above
+        const k = 0.92 + ((Math.floor(v / 3) * 2654435761) >>> 0) / 4294967296 * 0.12;
+        col.set([c.r * k, c.g * k, c.b * k, 1], v * 4);
+      }
+      m.setVerticesData(VertexBuffer.ColorKind, col);
+      m.material = this.mat;
+      m.position.set(o.x, o.y, o.z);
+      m.rotation.y = o.yaw ?? 0;
+      m.receiveShadows = true;
+      m.isPickable = false;
+      this.shadow.addShadowCaster(m, false);
+      if (!o.kinematic) m.freezeWorldMatrix();
+      return m;
+    });
+    this.off.clear();
+    this.ctx = {
+      ...this.base,
+      def,
+      arena: this.arena,
+      meshes: this.meshes,
+      meta: () => this.meta!,
+      playTime: () => this.playTime(),
+    };
+    const factory = MINIGAME_VIEWS[def.info.id];
+    this.view = factory ? factory() : {};
+    this.view.mount?.(this.ctx);
+  }
+
+  private syncOff(off: number[]) {
+    const want = new Set(off);
+    for (const i of want) {
+      if (this.off.has(i)) continue;
+      const m = this.meshes[i];
+      if (m) { m.unfreezeWorldMatrix(); this.falling.push({ mesh: m, t: 0 }); }
+    }
+    for (const i of this.off) {
+      if (want.has(i)) continue;
+      const m = this.meshes[i], o = this.arena?.objects[i];
+      if (m && o) {
+        this.falling = this.falling.filter((f) => f.mesh !== m);
+        m.setEnabled(true);
+        m.position.set(o.x, o.y, o.z);
+        m.scaling.setAll(1);
+      }
+    }
+    this.off = want;
+    this.colliders?.setOff(off);
+  }
+
+  update(dt: number) {
+    if (!this.ctx || !this.def || !this.arena) return;
+    const t = this.playTime();
+    if (this.def.animate && t >= 0) {
+      this.def.animate(this.arena, t, (i, x, y, z, yaw) => {
+        this.colliders?.move(i, x, y, z, yaw);
+        const m = this.meshes[i];
+        if (m) { m.position.set(x, y, z); m.rotation.y = yaw; }
+      });
+      this.colliders?.refresh();
+    }
+    // switched-off objects drop away and shrink
+    for (const f of this.falling) {
+      f.t += dt;
+      f.mesh.position.y -= dt * (2 + f.t * 18);
+      f.mesh.scaling.setAll(Math.max(0.01, 1 - f.t * 0.9));
+      if (f.t > 1.1) f.mesh.setEnabled(false);
+    }
+    this.falling = this.falling.filter((f) => f.t <= 1.1);
+    this.view?.update?.(this.ctx, dt);
+  }
+
+  private teardown() {
+    if (this.ctx) this.view?.dispose?.(this.ctx);
+    for (const m of this.meshes) if (m) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
+    this.meshes = [];
+    this.colliders?.dispose();
+    this.colliders = null;
+    this.view = null;
+    this.ctx = null;
+    this.def = null;
+    this.arena = null;
+    this.falling = [];
+    this.off.clear();
+  }
+}
+
