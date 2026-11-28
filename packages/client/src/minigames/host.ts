@@ -8,6 +8,15 @@ import { MINIGAME_VIEWS } from './index.ts';
 
 type CtxBase = Omit<MgViewContext, 'def' | 'arena' | 'meshes' | 'meta' | 'playTime'>;
 
+/** A bug in one minigame view must not take down the whole client: log once per hook, carry on. */
+const reported = new Set<string>();
+function safe<T>(label: string, fn: () => T): T | undefined {
+  try { return fn(); } catch (err) {
+    if (!reported.has(label)) { reported.add(label); console.error(`[minigame] ${label} failed`, err); }
+    return undefined;
+  }
+}
+
 interface Falling { mesh: Mesh; t: number }
 
 /**
@@ -48,32 +57,40 @@ export class MinigameHost {
   onEnter: (yaw: number) => void = () => {};
 
   get active() { return !!this.view; }
-  get hudLine(): string { return this.ctx && this.view?.hud ? this.view.hud(this.ctx) : ''; }
+  get hudLine(): string {
+    const ctx = this.ctx, view = this.view;
+    return ctx && view?.hud ? safe('hud', () => view.hud!(ctx)) ?? '' : '';
+  }
 
   /** Called with every GameView: starts, syncs and ends minigames. */
   setMeta(meta: MinigameMeta | null) {
     const key = meta ? `${meta.id}:${meta.seed}` : '';
+    this.meta = meta; // set first: views may read ctx.meta() in mount()
     if (key !== this.key) {
       this.teardown();
       this.key = key;
       if (meta) this.setup(meta);
     }
-    this.meta = meta;
     if (meta) this.syncOff(meta.off);
   }
 
   /** local button press during the minigame (instant feedback only) */
   action(a: 'fire' | 'alt' | 'jump') {
-    if (this.ctx && this.meta?.stage === 'play') this.view?.action?.(this.ctx, a);
+    const ctx = this.ctx, view = this.view;
+    if (ctx && view?.action && this.meta?.stage === 'play') safe('action', () => view.action!(ctx, a));
   }
 
-  onState(s: unknown) { if (this.ctx && this.view?.state) this.view.state(this.ctx, s); }
+  onState(s: unknown) {
+    const ctx = this.ctx, view = this.view;
+    if (ctx && view?.state) safe('state', () => view.state!(ctx, s));
+  }
   onEvents(es: unknown[]) {
     if (!this.ctx) return;
     for (const e of es) {
       const ev = e as { k?: string; id?: number };
       if (ev.k === 'out' && typeof ev.id === 'number') this.base.audio.play('death', { gain: ev.id === this.base.myId ? 1 : 0.5 });
-      this.view?.event?.(this.ctx, e);
+      const ctx = this.ctx, view = this.view;
+      if (view?.event) safe('event', () => view.event!(ctx, e));
     }
   }
 
@@ -131,7 +148,8 @@ export class MinigameHost {
     }
     const factory = MINIGAME_VIEWS[def.info.id];
     this.view = factory ? factory() : {};
-    this.view.mount?.(this.ctx);
+    const ctx = this.ctx, view = this.view;
+    if (view.mount) safe('mount', () => view.mount!(ctx));
   }
 
   private syncOff(off: number[]) {
@@ -174,11 +192,13 @@ export class MinigameHost {
       if (f.t > 1.1) f.mesh.setEnabled(false);
     }
     this.falling = this.falling.filter((f) => f.t <= 1.1);
-    this.view?.update?.(this.ctx, dt);
+    const ctx = this.ctx, view = this.view;
+    if (view?.update) safe('update', () => view.update!(ctx, dt));
   }
 
   private teardown() {
-    if (this.ctx) this.view?.dispose?.(this.ctx);
+    const ctx = this.ctx, view = this.view;
+    if (ctx && view?.dispose) safe('dispose', () => view.dispose!(ctx));
     for (const m of this.meshes) if (m) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
     this.meshes = [];
     this.colliders?.dispose();

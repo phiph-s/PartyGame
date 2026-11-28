@@ -3,9 +3,12 @@
 Ein Minigame besteht aus **drei Dateien mit derselben id**, eingetragen in den drei Registries
 (`packages/*/src/minigames/index.ts`).
 
-Aktuell 11 Minigames: crumble (Bröckelboden), coinrain (Münzregen), hotpotato (Bombenpost),
+Aktuell 21 Minigames: crumble (Bröckelboden), coinrain (Münzregen), hotpotato (Bombenpost),
 sweeper (Balken-Karussell), kingofhill (Hügelkönig), gallery (Schießbude), quickdraw (Reaktionsduell),
-colorchaos (Farbchaos), memory (Merk-Pfad), parkour (Parkour-Rennen), sumo (Sumo-Ring).
+colorchaos (Farbchaos), memory (Merk-Pfad), parkour (Parkour-Rennen), sumo (Sumo-Ring),
+lava (Lava steigt), doors (Türchen-Glück), stacker (Turmbauer), simon (Simon sagt),
+snowball (Schneeballschlacht), pairs (Paare finden), paint (Farbspur), boulders (Kugelhagel),
+soccer (Ballkönig), trampoline (Trampolin-Turm).
 
 | Datei | Inhalt | läuft auf |
 |---|---|---|
