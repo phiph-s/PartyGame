@@ -10,14 +10,157 @@ interface KState { p: number[]; b: number; o: number[]; r: number[] }
 interface Ev { k: string; id?: number; i?: number; it?: number; n?: number; place?: number; by?: number; x?: number; y?: number; z?: number; dx?: number; dz?: number }
 interface RocketV { mesh: Mesh; i: number; x: number; y: number; z: number; dx: number; dz: number; sx: number; sy: number; sz: number; st: number; live: boolean; trail: number }
 
-const ICONS = ['', '⚡', '🛢️', '🚀'];
 const ROCKET_SPEED = 42;
+
+/** own flat item icons (crisp at any size, no emoji font needed) */
+const SVG = (body: string) => `<svg viewBox="0 0 64 64" width="100%" height="100%" aria-hidden="true">${body}</svg>`;
+const ITEM_SVG = [
+  '',
+  // Turbo: chunky lightning bolt
+  SVG('<path d="M37 4 13 36h15l-5 24 28-34H35l6-22z" fill="#ffd34d" stroke="#7a4b00" stroke-width="3.5" stroke-linejoin="round"/>'
+    + '<path d="M34 10 20 31h9" fill="none" stroke="#fff6c9" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>'),
+  // Ölfleck: glossy purple drop over a puddle
+  SVG('<ellipse cx="32" cy="52" rx="24" ry="7" fill="#2b2140" stroke="#120c1f" stroke-width="3"/>'
+    + '<path d="M32 6C24 20 16 28 16 37a16 16 0 0 0 32 0c0-9-8-17-16-31z" fill="#4a3770" stroke="#120c1f" stroke-width="3.5" stroke-linejoin="round"/>'
+    + '<path d="M24 34c0 5 3 9 7 10" fill="none" stroke="#c9a2ff" stroke-width="3.5" stroke-linecap="round"/>'),
+  // Rakete: red rocket, diagonal, with fins and a flame
+  SVG('<g transform="rotate(45 32 32)"><path d="M26 46c0 6 3 12 6 14 3-2 6-8 6-14z" fill="#ff9f40" stroke="#8a2a00" stroke-width="2.5" stroke-linejoin="round"/>'
+    + '<path d="M24 40 15 48l1-12 8-6zM40 40l9 8-1-12-8-6z" fill="#3b3f5c" stroke="#15172a" stroke-width="2.5" stroke-linejoin="round"/>'
+    + '<path d="M32 3c-7 7-9 17-9 26v15h18V29c0-9-2-19-9-26z" fill="#ff4d3a" stroke="#6e1208" stroke-width="3" stroke-linejoin="round"/>'
+    + '<path d="M26.5 12h11c-1.5-3-3.2-6-5.5-8.5-2.3 2.5-4 5.5-5.5 8.5z" fill="#f4f4f4"/>'
+    + '<circle cx="32" cy="24" r="4.5" fill="#7fd1ff" stroke="#6e1208" stroke-width="2.5"/></g>'),
+];
+
+const SLOT_CSS = `
+.kslot { position: fixed; right: 22px; bottom: 22px; width: 116px; height: 116px; pointer-events: none; z-index: 6;
+  font-family: var(--font, system-ui, sans-serif); color: #fff; text-align: center; }
+.kslot .box { position: absolute; inset: 0; border-radius: 26px; background: var(--panel-strong, rgba(14,26,48,.88));
+  box-shadow: var(--lift, 0 8px 24px rgba(0,0,0,.28)), inset 0 0 0 3px rgba(255,255,255,.16); transition: box-shadow .2s, opacity .2s; }
+.kslot .box::before { content: ''; position: absolute; inset: 9px; border-radius: 19px; background: rgba(255,255,255,.05);
+  box-shadow: inset 0 0 0 2px rgba(255,255,255,.08); }
+.kslot .ic { position: absolute; inset: 18px; filter: drop-shadow(0 4px 0 rgba(0,0,0,.35)); }
+.kslot .q { position: absolute; inset: 0; display: grid; place-items: center; font-size: 46px; font-weight: 700; color: rgba(255,255,255,.18); }
+.kslot .name { position: absolute; left: 50%; bottom: -12px; transform: translateX(-50%); white-space: nowrap; font-size: 15px; font-weight: 700;
+  padding: 1px 10px; border-radius: 999px; background: var(--panel-strong, rgba(14,26,48,.88)); box-shadow: inset 0 0 0 2px rgba(255,255,255,.14); }
+.kslot .hint { position: absolute; left: 50%; top: -15px; transform: translateX(-50%); white-space: nowrap; font-size: 13px; font-weight: 700;
+  padding: 1px 10px; border-radius: 999px; background: #ffd34d; color: #3a2500; box-shadow: 0 3px 0 rgba(0,0,0,.3);
+  animation: kslotHint 1s ease-in-out infinite; }
+.kslot.empty .box { opacity: .55; }
+.kslot.empty .name, .kslot.empty .hint, .kslot.rolling .hint, .kslot.rolling .name { display: none; }
+.kslot.full .box { box-shadow: var(--lift, 0 8px 24px rgba(0,0,0,.28)), inset 0 0 0 3px #ffd34d, 0 0 22px rgba(255,211,77,.45); }
+.kslot.rolling .box { box-shadow: var(--lift, 0 8px 24px rgba(0,0,0,.28)), inset 0 0 0 3px #fff, 0 0 26px rgba(255,255,255,.4); }
+.kslot.rolling .ic { filter: blur(.6px) drop-shadow(0 4px 0 rgba(0,0,0,.35)); }
+.kslot .pop { animation: kslotPop .32s cubic-bezier(.2,1.8,.4,1); }
+.kslot .tick { animation: kslotTick .09s ease-out; }
+.kslot .used { animation: kslotUse .38s ease-out forwards; }
+.kslot .flash { position: absolute; inset: -6px; border-radius: 32px; background: radial-gradient(circle, rgba(255,255,255,.95), rgba(255,211,77,0) 70%); opacity: 0; }
+.kslot .flash.go { animation: kslotFlash .4s ease-out; }
+@keyframes kslotPop { 0% { transform: scale(.4); } 100% { transform: scale(1); } }
+@keyframes kslotTick { 0% { transform: translateY(-14px); opacity: .4; } 100% { transform: none; opacity: 1; } }
+@keyframes kslotUse { 0% { transform: scale(1); opacity: 1; } 35% { transform: scale(1.35); opacity: 1; } 100% { transform: scale(.2) translateY(-30px); opacity: 0; } }
+@keyframes kslotFlash { 0% { opacity: 1; transform: scale(.7); } 100% { opacity: 0; transform: scale(1.5); } }
+@keyframes kslotHint { 0%, 100% { transform: translateX(-50%) translateY(0); } 50% { transform: translateX(-50%) translateY(-3px); } }
+`;
+
+/** Item slot bottom right: big icon in a rounded box, a short roulette on pickup, a pop when used. */
+class ItemSlot {
+  root = document.createElement('div');
+  private ic = document.createElement('div');
+  private q = document.createElement('div');
+  private name = document.createElement('div');
+  private hint = document.createElement('div');
+  private flash = document.createElement('div');
+  private css = document.createElement('style');
+  private shown = -1;
+  private roll = 0; // remaining roulette time
+  private rollNext = 0;
+  private rollIdx = 1;
+  private target = 0;
+  private usedT = 0;
+  onTick: (() => void) | null = null;
+  onLand: (() => void) | null = null;
+
+  constructor() {
+    this.css.textContent = SLOT_CSS;
+    this.root.className = 'kslot empty';
+    const box = document.createElement('div');
+    box.className = 'box';
+    this.q.className = 'q'; this.q.textContent = '?';
+    this.ic.className = 'ic';
+    this.name.className = 'name';
+    this.hint.className = 'hint'; this.hint.textContent = 'Klick / RT';
+    this.flash.className = 'flash';
+    this.root.append(box, this.flash, this.q, this.ic, this.name, this.hint);
+    document.head.append(this.css);
+    document.body.append(this.root);
+  }
+  private restart(el: HTMLElement, cls: string) { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); }
+  private show(it: number, anim: 'pop' | 'tick' | '') {
+    this.ic.innerHTML = ITEM_SVG[it] ?? '';
+    this.ic.classList.remove('used');
+    if (anim) this.restart(this.ic, anim);
+    this.shown = it;
+  }
+  /** a box was picked up: spin through the icons, land on `it` */
+  pick(it: number) {
+    if (this.roll > 0) return;
+    this.target = it;
+    this.roll = 1.0; this.rollNext = 0; this.usedT = 0;
+    this.root.className = 'kslot rolling';
+    this.q.style.display = 'none';
+  }
+  /** the held item was fired */
+  use() {
+    if (this.shown <= 0 && !this.roll) return;
+    this.roll = 0; this.target = 0;
+    this.restart(this.ic, 'used');
+    this.restart(this.flash, 'go');
+    this.usedT = 0.38;
+    this.root.className = 'kslot empty';
+    this.q.style.display = 'none';
+  }
+  /** every frame with the authoritative held item (0 = none) */
+  update(dt: number, item: number, visible: boolean) {
+    this.root.style.display = visible ? '' : 'none';
+    if (this.roll > 0) {
+      if (!item) { this.roll = 0; } // used (or lost) mid-spin
+      else {
+        this.target = item;
+        this.roll -= dt; this.rollNext -= dt;
+        if (this.roll <= 0) { this.roll = 0; this.land(); return; }
+        if (this.rollNext <= 0) {
+          // slows down towards the end
+          this.rollNext = 0.06 + (1 - this.roll) * 0.12;
+          this.rollIdx = this.rollIdx % 3 + 1;
+          this.show(this.rollIdx, 'tick');
+          this.onTick?.();
+        }
+        return;
+      }
+    }
+    if (this.usedT > 0) { this.usedT -= dt; if (this.usedT > 0) return; }
+    if (item !== this.shown || (item && !this.root.classList.contains('full'))) {
+      if (item && this.shown <= 0) { this.pick(item); return; } // got one (state came before the event)
+      if (item) { this.target = item; this.land(false); }
+      else if (this.shown !== 0) { this.ic.innerHTML = ''; this.shown = 0; this.root.className = 'kslot empty'; this.q.style.display = ''; }
+    }
+  }
+  private land(sound = true) {
+    this.show(this.target, 'pop');
+    this.name.textContent = ITEM_NAMES[this.target] ?? '';
+    this.root.className = 'kslot full';
+    this.q.style.display = 'none';
+    if (sound) this.onLand?.();
+  }
+  dispose() { this.root.remove(); this.css.remove(); }
+}
 
 /** Kart-Chaos view: track meshes, spinning item boxes, oil slicks, homing rockets, race HUD. */
 export function createKartView(): MinigameView {
   const K = KART_TRACK;
   let tm: TrackMeshes | null = null;
   let hud: RaceHud | null = null;
+  let slot: ItemSlot | null = null;
   let boom: Boom | null = null;
   const mats: StandardMaterial[] = [];
   const own: Mesh[] = [];
@@ -124,6 +267,13 @@ export function createKartView(): MinigameView {
         own.push(m);
         rockets.push({ mesh: m, i: -1, x: 0, y: 0, z: 0, dx: 0, dz: 1, sx: 0, sy: 0, sz: 0, st: 0, live: false, trail: 0 });
       }
+      slot = new ItemSlot();
+      slot.onTick = () => ctx.audio.play('click', { gain: 0.25, pitch: 1.6 });
+      slot.onLand = () => ctx.audio.play('itemGet', { gain: 0.8 });
+      // debug (?free): fake a pickup / use for headless screenshots (local display only)
+      if (new URLSearchParams(location.search).has('free')) {
+        Object.assign(window, { kartItem: (it: number) => { if (it) { item = it; slot?.pick(it); } else { item = 0; slot?.use(); } } });
+      }
       hud = new RaceHud();
       hud.big.style.fontSize = '44px';
     },
@@ -170,16 +320,16 @@ export function createKartView(): MinigameView {
         case 'box': {
           const b = ev.i !== undefined ? boxes[ev.i] : undefined;
           if (b) { b.off = true; ctx.effects.spawn('spark', b, { x: 0, y: 3, z: 0 }, 0.25, 0.4, 6, 1); }
-          if (me && ev.it) { item = ev.it; ctx.audio.play('itemGet', { gain: 0.8 }); popup(`${ICONS[ev.it]} ${ITEM_NAMES[ev.it]}!`, 1.1); }
+          if (me && ev.it) { item = ev.it; slot?.pick(ev.it); }
           else ctx.audio.play('click', here(0.5));
           break;
         }
         case 'use':
-          if (me) item = 0;
+          if (me) { item = 0; slot?.use(); }
           ctx.audio.play('turbo', here(1));
           break;
         case 'oil':
-          if (me) item = 0;
+          if (me) { item = 0; slot?.use(); }
           if (ev.i !== undefined && ev.x !== undefined) addOil(ev.i, ev.x, ev.y!, ev.z!);
           ctx.audio.play('trapSet', here(0.8));
           break;
@@ -193,7 +343,7 @@ export function createKartView(): MinigameView {
           if (ev.by === ctx.myId && !me) popup('Treffer! 🛢️', 1.2, true);
           break;
         case 'rk':
-          if (me) item = 0;
+          if (me) { item = 0; slot?.use(); }
           if (ev.i !== undefined && ev.x !== undefined) spawnRocket(ctx, ev.i, ev.x, ev.y!, ev.z!, ev.dx!, ev.dz!);
           ctx.audio.play('grenadeThrow', here(0.9));
           break;
@@ -261,6 +411,7 @@ export function createKartView(): MinigameView {
       // HUD
       const playing = ctx.meta().stage === 'play';
       hud?.update(dt, playing);
+      slot?.update(dt, fin ? 0 : item, playing && !fin);
       if (!hud || !playing) return;
       const text = `${place || '–'}. Platz`;
       if (text !== lastText) { lastText = text; hud.big.textContent = text; hud.big.style.color = place === 1 ? '#ffd34d' : '#fff'; }
@@ -270,7 +421,7 @@ export function createKartView(): MinigameView {
 
     hud() {
       if (fin) return 'Im Ziel!';
-      return item ? `${ICONS[item]} ${ITEM_NAMES[item]} – Klick zum Einsetzen` : 'Fahr durch eine ❓-Box für ein Item';
+      return item ? '' : 'Fahr durch eine ❓-Box für ein Item';
     },
 
     dispose(ctx) {
@@ -285,6 +436,7 @@ export function createKartView(): MinigameView {
       mats.length = 0;
       boom?.dispose(); boom = null;
       hud?.dispose(); hud = null;
+      slot?.dispose(); slot = null;
     },
   };
 }

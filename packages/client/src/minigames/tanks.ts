@@ -1,6 +1,7 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, type Scene } from '@babylonjs/core';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { castWalls, newTravel, TANKS, tankWalls, travel, travelFrom, type TankBullet, type TankWall, type WallHit } from '@party/shared/minigames/tanks.ts';
+import { settings } from '../input.ts';
 import { Boom } from './coinrain.ts';
 import type { MgViewContext, MinigameView } from './types.ts';
 
@@ -10,6 +11,10 @@ interface MSlot { i: number; o: number; t: number; base: Mesh; lamp: Mesh; ring:
 interface Puff { mesh: Mesh; mat: StandardMaterial; t: number; size: number }
 
 const BULLET_Y = TANKS.floorY + 0.72;
+/** world units the cursor moves per radian of look input (mouse 0.003 rad/px -> ~0.024 u/px, about a desktop cursor) */
+const CURSOR_GAIN = 8;
+/** closer than this to the tank the cursor gives no reliable direction: keep the last aim */
+const CURSOR_DEAD = 0.9;
 
 /**
  * Panzerduell view: fixed top-down room camera, pooled bullets (flown locally with the shared
@@ -30,6 +35,13 @@ export function createTanksView(): MinigameView {
   let off = new Set<number>();
   let boom: Boom | null = null;
   let aim1: Mesh | null = null, aim2: Mesh | null = null, aimDot: Mesh | null = null, aimMat: StandardMaterial | null = null;
+  /** virtual mouse cursor on the floor (pointer lock hides the OS cursor) */
+  let reticle: Mesh | null = null;
+  let curX = 0, curZ = 0, curInit = false, aimY = 0;
+  /** debug (?free, no pointer lock in headless tests): fake mouse pixels for the cursor */
+  let nudgeX = 0, nudgeY = 0;
+  const debug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('free');
+  if (debug) Object.assign(window, { tkNudge: (x: number, y: number) => { nudgeX += x; nudgeY += y; }, tkCursor: () => ({ x: curX, z: curZ, yaw: aimY }) });
   let st: TState = { b: [], m: [], l: {}, sp: {} };
   let lastFire = -9, puffNext = 0, clock = 0, myLives: number = TANKS.lives;
   let myYaw = 0, camX: number = ARENA_ORIGIN.x, camZ: number = ARENA_ORIGIN.z;
@@ -106,6 +118,17 @@ export function createTanksView(): MinigameView {
       m.base.setEnabled(true);
     }
   };
+  const clampX = (x: number) => Math.max(ARENA_ORIGIN.x - TANKS.hx + 0.3, Math.min(ARENA_ORIGIN.x + TANKS.hx - 0.3, x));
+  const clampZ = (z: number) => Math.max(ARENA_ORIGIN.z - TANKS.hz + 0.3, Math.min(ARENA_ORIGIN.z + TANKS.hz - 0.3, z));
+  /** start the cursor a few meters in front of the tank (towards the room center if that's a wall) */
+  const placeCursor = (x: number, z: number, yaw: number) => {
+    let dx = Math.sin(yaw), dz = Math.cos(yaw);
+    const cx = ARENA_ORIGIN.x - x, cz = ARENA_ORIGIN.z - z, cl = Math.hypot(cx, cz);
+    if (cl > 1 && dx * cx + dz * cz < 0) { dx = cx / cl; dz = cz / cl; }
+    curX = clampX(x + dx * 4); curZ = clampZ(z + dz * 4);
+    aimY = Math.atan2(curX - x, curZ - z);
+    curInit = true;
+  };
   const set = (b: TankBullet, w: number[]) => {
     b.i = w[0]; b.o = w[1]; b.x = w[2]; b.z = w[3]; b.dx = w[4]; b.dz = w[5]; b.n = w[6]; b.t = w[7];
   };
@@ -170,6 +193,27 @@ export function createTanksView(): MinigameView {
       aim2 = MeshBuilder.CreateBox('tkAim2', { width: 0.08, height: 0.01, depth: 1 }, scene);
       aimDot = MeshBuilder.CreateTorus('tkAimDot', { diameter: 0.55, thickness: 0.1, tessellation: 12 }, scene);
       for (const m of [aim1, aim2, aimDot]) { m.material = aimMat; m.isPickable = false; m.setEnabled(false); meshes.push(m); }
+      // cursor reticle: dark outline ring + ring and ticks in my color + center dot, drawn on top of
+      // everything (rendering group 1) so walls never hide it
+      const col = Color3.FromHexString(me);
+      const outline = unlit(scene, Color3.FromHexString('#1d2030'), 0.85);
+      const bright = unlit(scene, Color3.Lerp(col, Color3.White(), 0.15));
+      reticle = new Mesh('tkReticle', scene);
+      const parts: Mesh[] = [];
+      const add = (m: Mesh, mat: StandardMaterial, y: number) => { m.material = mat; m.parent = reticle; m.position.y = y; parts.push(m); return m; };
+      add(MeshBuilder.CreateTorus('tkRetO', { diameter: 1.3, thickness: 0.32, tessellation: 28 }, scene), outline, 0);
+      add(MeshBuilder.CreateTorus('tkRetI', { diameter: 1.3, thickness: 0.2, tessellation: 28 }, scene), bright, 0.14);
+      add(MeshBuilder.CreateCylinder('tkRetD', { diameter: 0.26, height: 0.02, tessellation: 12 }, scene), outline, 0);
+      add(MeshBuilder.CreateCylinder('tkRetC', { diameter: 0.14, height: 0.02, tessellation: 12 }, scene), bright, 0.14);
+      for (let k = 0; k < 4; k++) {
+        const a = k * Math.PI / 2;
+        const o = add(MeshBuilder.CreateBox('tkRetTO', { width: 0.26, height: 0.01, depth: 0.52 }, scene), outline, 0);
+        const t = add(MeshBuilder.CreateBox('tkRetT', { width: 0.14, height: 0.01, depth: 0.42 }, scene), bright, 0.14);
+        for (const m of [o, t]) { m.position.x = Math.sin(a) * 0.95; m.position.z = Math.cos(a) * 0.95; m.rotation.y = a; }
+      }
+      for (const m of parts) { m.isPickable = false; m.renderingGroupId = 1; meshes.push(m); }
+      reticle.setEnabled(false);
+      meshes.push(reticle);
     },
 
     state(ctx, s) {
@@ -278,9 +322,14 @@ export function createTanksView(): MinigameView {
       // aim line for my tank
       const meOut = ctx.meta().out.includes(ctx.myId) || ctx.meta().stage !== 'play';
       const p = ctx.posOf(ctx.myId);
-      if (!aim1 || !aim2 || !aimDot) return;
-      if (meOut || !p) { aim1.setEnabled(false); aim2.setEnabled(false); aimDot.setEnabled(false); return; }
-      const yaw = myYaw;
+      if (!aim1 || !aim2 || !aimDot || !reticle) return;
+      if (meOut || !p) { aim1.setEnabled(false); aim2.setEnabled(false); aimDot.setEnabled(false); reticle.setEnabled(false); return; }
+      if (!curInit) placeCursor(p.x, p.z, myYaw);
+      reticle.setEnabled(true);
+      reticle.position.set(curX, TANKS.floorY + 0.05, curZ);
+      reticle.rotation.y = clock * 0.8;
+      reticle.scaling.setAll(1 + 0.06 * Math.sin(clock * 6) + (now - lastFire < 0.15 ? 0.25 * (1 - (now - lastFire) / 0.15) : 0));
+      const yaw = aimY;
       const dx = Math.sin(yaw), dz = Math.cos(yaw);
       const sx = p.x + dx * TANKS.muzzle, sz = p.z + dz * TANKS.muzzle;
       const y = TANKS.floorY + 0.02;
@@ -308,6 +357,19 @@ export function createTanksView(): MinigameView {
         aimDot.position.set(p.x + dx * hit.t, y, p.z + dz * hit.t);
       }
       if (aimMat) aimMat.alpha = 0.6 + 0.12 * Math.sin(clock * 6);
+    },
+
+    aimYaw(ctx, me) {
+      if (!curInit) placeCursor(me.pos.x, me.pos.z, me.yaw);
+      // the mouse moves a cursor on the floor like on a desktop: right = +X (screen right),
+      // up = +Z (screen up / away); invert-Y is a first-person setting, undo it for a cursor
+      let dp = settings.invertY ? -me.dPitch : me.dPitch, dy = me.dYaw;
+      if (nudgeX || nudgeY) { dy += nudgeX * settings.mouseSens; dp += nudgeY * settings.mouseSens; nudgeX = nudgeY = 0; }
+      curX = clampX(curX + dy * CURSOR_GAIN);
+      curZ = clampZ(curZ - dp * CURSOR_GAIN);
+      const dx = curX - me.pos.x, dz = curZ - me.pos.z;
+      if (dx * dx + dz * dz > CURSOR_DEAD * CURSOR_DEAD) aimY = Math.atan2(dx, dz);
+      return aimY;
     },
 
     camera(ctx, me) {
