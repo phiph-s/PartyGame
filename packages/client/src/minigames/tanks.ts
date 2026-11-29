@@ -3,7 +3,7 @@ import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { castWalls, newTravel, TANKS, tankWalls, travel, travelFrom, type TankBullet, type TankWall, type WallHit } from '@party/shared/minigames/tanks.ts';
 import { settings } from '../input.ts';
 import { Boom } from './coinrain.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 interface TState { b: number[][]; m: number[][]; l: Record<number, number>; sp: Record<number, number> }
 interface BSlot { b: TankBullet | null; body: Mesh; ring: Mesh; trail: Mesh; dead: boolean }
@@ -20,6 +20,9 @@ const CURSOR_DEAD = 0.9;
  * Panzerduell view: fixed top-down room camera, pooled bullets (flown locally with the shared
  * `travel`, re-synced from every state/bounce), short glowing trails, an aim line with the first
  * bounce for your own tank, mines with blinking lamps, shield rings for spawn protection.
+ * Split-screen ready: bullets / mines / puffs / shields are shared; every local player (SeatView) has
+ * its own virtual cursor (aimYaw), room camera drifting towards its tank, aim line + reticle (only in
+ * its own view), HUD line and hit feedback.
  */
 export function createTanksView(): MinigameView {
   const mats: StandardMaterial[] = [];
@@ -34,17 +37,13 @@ export function createTanksView(): MinigameView {
   let corks = new Set<number>();
   let off = new Set<number>();
   let boom: Boom | null = null;
-  let aim1: Mesh | null = null, aim2: Mesh | null = null, aimDot: Mesh | null = null, aimMat: StandardMaterial | null = null;
-  /** virtual mouse cursor on the floor (pointer lock hides the OS cursor) */
-  let reticle: Mesh | null = null;
-  let curX = 0, curZ = 0, curInit = false, aimY = 0;
-  /** debug (?free, no pointer lock in headless tests): fake mouse pixels for the cursor */
-  let nudgeX = 0, nudgeY = 0;
+  /** debug (?free, no pointer lock in headless tests): fake mouse pixels for a seat's cursor */
   const debug = typeof location !== 'undefined' && new URLSearchParams(location.search).has('free');
-  if (debug) Object.assign(window, { tkNudge: (x: number, y: number) => { nudgeX += x; nudgeY += y; }, tkCursor: () => ({ x: curX, z: curZ, yaw: aimY }) });
+  const nudges = new Map<number, (x: number, y: number) => void>();
+  const cursors = new Map<number, () => { x: number; z: number; yaw: number }>();
+  if (debug) Object.assign(window, { tkNudge: (x: number, y: number, seat = 0) => nudges.get(seat)?.(x, y), tkCursor: (seat = 0) => cursors.get(seat)?.() });
   let st: TState = { b: [], m: [], l: {}, sp: {} };
-  let lastFire = -9, puffNext = 0, clock = 0, myLives: number = TANKS.lives;
-  let myYaw = 0, camX: number = ARENA_ORIGIN.x, camZ: number = ARENA_ORIGIN.z;
+  let puffNext = 0, clock = 0;
   /** popped since the last state (a late event must not bring them back) */
   const popped = new Set<number>();
   const tr = newTravel();
@@ -120,15 +119,6 @@ export function createTanksView(): MinigameView {
   };
   const clampX = (x: number) => Math.max(ARENA_ORIGIN.x - TANKS.hx + 0.3, Math.min(ARENA_ORIGIN.x + TANKS.hx - 0.3, x));
   const clampZ = (z: number) => Math.max(ARENA_ORIGIN.z - TANKS.hz + 0.3, Math.min(ARENA_ORIGIN.z + TANKS.hz - 0.3, z));
-  /** start the cursor a few meters in front of the tank (towards the room center if that's a wall) */
-  const placeCursor = (x: number, z: number, yaw: number) => {
-    let dx = Math.sin(yaw), dz = Math.cos(yaw);
-    const cx = ARENA_ORIGIN.x - x, cz = ARENA_ORIGIN.z - z, cl = Math.hypot(cx, cz);
-    if (cl > 1 && dx * cx + dz * cz < 0) { dx = cx / cl; dz = cz / cl; }
-    curX = clampX(x + dx * 4); curZ = clampZ(z + dz * 4);
-    aimY = Math.atan2(curX - x, curZ - z);
-    curInit = true;
-  };
   const set = (b: TankBullet, w: number[]) => {
     b.i = w[0]; b.o = w[1]; b.x = w[2]; b.z = w[3]; b.dx = w[4]; b.dz = w[5]; b.n = w[6]; b.t = w[7];
   };
@@ -185,50 +175,21 @@ export function createTanksView(): MinigameView {
         sh.isPickable = false; sh.setEnabled(false);
         meshes.push(sh); shields.push(sh);
       }
-      // aim line: two flat strips (to the first wall, then the bounce) + a dot at the bounce
-      const me = ctx.color(ctx.myId);
-      aimMat = unlit(scene, Color3.FromHexString(me), 0.7);
-      aimMat.zOffset = -2;
-      aim1 = MeshBuilder.CreateBox('tkAim1', { width: 0.12, height: 0.01, depth: 1 }, scene);
-      aim2 = MeshBuilder.CreateBox('tkAim2', { width: 0.08, height: 0.01, depth: 1 }, scene);
-      aimDot = MeshBuilder.CreateTorus('tkAimDot', { diameter: 0.55, thickness: 0.1, tessellation: 12 }, scene);
-      for (const m of [aim1, aim2, aimDot]) { m.material = aimMat; m.isPickable = false; m.setEnabled(false); meshes.push(m); }
-      // cursor reticle: dark outline ring + ring and ticks in my color + center dot, drawn on top of
-      // everything (rendering group 1) so walls never hide it
-      const col = Color3.FromHexString(me);
-      const outline = unlit(scene, Color3.FromHexString('#1d2030'), 0.85);
-      const bright = unlit(scene, Color3.Lerp(col, Color3.White(), 0.15));
-      reticle = new Mesh('tkReticle', scene);
-      const parts: Mesh[] = [];
-      const add = (m: Mesh, mat: StandardMaterial, y: number) => { m.material = mat; m.parent = reticle; m.position.y = y; parts.push(m); return m; };
-      add(MeshBuilder.CreateTorus('tkRetO', { diameter: 1.3, thickness: 0.32, tessellation: 28 }, scene), outline, 0);
-      add(MeshBuilder.CreateTorus('tkRetI', { diameter: 1.3, thickness: 0.2, tessellation: 28 }, scene), bright, 0.14);
-      add(MeshBuilder.CreateCylinder('tkRetD', { diameter: 0.26, height: 0.02, tessellation: 12 }, scene), outline, 0);
-      add(MeshBuilder.CreateCylinder('tkRetC', { diameter: 0.14, height: 0.02, tessellation: 12 }, scene), bright, 0.14);
-      for (let k = 0; k < 4; k++) {
-        const a = k * Math.PI / 2;
-        const o = add(MeshBuilder.CreateBox('tkRetTO', { width: 0.26, height: 0.01, depth: 0.52 }, scene), outline, 0);
-        const t = add(MeshBuilder.CreateBox('tkRetT', { width: 0.14, height: 0.01, depth: 0.42 }, scene), bright, 0.14);
-        for (const m of [o, t]) { m.position.x = Math.sin(a) * 0.95; m.position.z = Math.cos(a) * 0.95; m.rotation.y = a; }
-      }
-      for (const m of parts) { m.isPickable = false; m.renderingGroupId = 1; meshes.push(m); }
-      reticle.setEnabled(false);
-      meshes.push(reticle);
     },
 
     state(ctx, s) {
       st = s as TState;
       off = new Set(ctx.meta().off);
       applyState(ctx);
-      myLives = st.l[ctx.myId] ?? myLives;
     },
 
+    /** shared side: bullets, puffs, booms, sounds of remote tanks (a local player's own feedback: SeatView) */
     event(ctx, e) {
       const ev = e as { k: string; i?: number; o?: number; id?: number; by?: number; x: number; z: number; lives?: number; why?: string; b?: number[] };
       if (ev.b) upsert(ctx, ev.b);
       const at = { x: ev.x, y: BULLET_Y, z: ev.z };
       if (ev.k === 'shot') {
-        if (ev.o !== ctx.myId) ctx.audio.play('shotgun', { at, gain: 0.35, pitch: 1.7 });
+        if (ev.o === undefined || !ctx.isLocal(ev.o)) ctx.audio.play('shotgun', { at, gain: 0.35, pitch: 1.7 });
         puff(ev.x, ev.z, 0.45, Color3.FromHexString('#fff1b8'));
       } else if (ev.k === 'bounce') {
         ctx.audio.play('diceHit', { at, gain: 0.55, pitch: 1.6 });
@@ -240,29 +201,16 @@ export function createTanksView(): MinigameView {
         puff(ev.x, ev.z, ev.why === 'clash' ? 0.8 : 0.5, ev.why === 'clash' ? Color3.FromHexString('#ffd36e') : Color3.FromHexString('#d8d0c0'));
       } else if (ev.k === 'hit') {
         boom?.fire(at, 1.3);
-        const mine = ev.id === ctx.myId;
-        ctx.audio.play('trapHit', { at, gain: mine ? 1 : 0.8, pitch: 0.7 });
-        if (mine) { ctx.audio.play('damage'); myLives = ev.lives ?? myLives; }
-        if (ev.by === ctx.myId && !mine) ctx.hitmarker(ev.lives === 0);
+        const local = ev.id !== undefined && ctx.isLocal(ev.id);
+        ctx.audio.play('trapHit', { at, gain: local ? 1 : 0.8, pitch: 0.7 });
         if (ev.id !== undefined) ctx.figure(ev.id)?.hit(1.4);
       } else if (ev.k === 'boom') {
         boom?.fire({ x: ev.x, y: TANKS.floorY + 0.5, z: ev.z }, 2.2);
         ctx.audio.play('trapHit', { at, gain: 1, pitch: 0.45 });
         ctx.audio.play('diceHit', { at, gain: 0.9, pitch: 0.3 });
       } else if (ev.k === 'mine') {
-        ctx.audio.play('trapSet', { at, gain: ev.o === ctx.myId ? 0.8 : 0.4 });
+        ctx.audio.play('trapSet', { at, gain: ev.o !== undefined && ctx.isLocal(ev.o) ? 0.8 : 0.4 });
       }
-    },
-
-    action(ctx, a) {
-      if (a !== 'fire') return;
-      const now = ctx.playTime();
-      if (now - lastFire < TANKS.fireCooldown) return;
-      if (ctx.meta().out.includes(ctx.myId)) return;
-      const mine = bslots.reduce((n, s) => n + (s.b && s.b.o === ctx.myId ? 1 : 0), 0);
-      if (mine >= TANKS.maxBullets) { ctx.audio.play('click', { gain: 0.4 }); return; }
-      lastFire = now;
-      ctx.audio.play('shotgun', { gain: 0.45, pitch: 1.8 });
     },
 
     update(ctx, dt) {
@@ -319,77 +267,170 @@ export function createTanksView(): MinigameView {
         sh.rotation.y = clock * 2;
       }
       for (; si < shields.length; si++) shields[si].setEnabled(false);
-      // aim line for my tank
-      const meOut = ctx.meta().out.includes(ctx.myId) || ctx.meta().stage !== 'play';
-      const p = ctx.posOf(ctx.myId);
-      if (!aim1 || !aim2 || !aimDot || !reticle) return;
-      if (meOut || !p) { aim1.setEnabled(false); aim2.setEnabled(false); aimDot.setEnabled(false); reticle.setEnabled(false); return; }
-      if (!curInit) placeCursor(p.x, p.z, myYaw);
-      reticle.setEnabled(true);
-      reticle.position.set(curX, TANKS.floorY + 0.05, curZ);
-      reticle.rotation.y = clock * 0.8;
-      reticle.scaling.setAll(1 + 0.06 * Math.sin(clock * 6) + (now - lastFire < 0.15 ? 0.25 * (1 - (now - lastFire) / 0.15) : 0));
-      const yaw = aimY;
-      const dx = Math.sin(yaw), dz = Math.cos(yaw);
-      const sx = p.x + dx * TANKS.muzzle, sz = p.z + dz * TANKS.muzzle;
-      const y = TANKS.floorY + 0.02;
-      castWalls(walls, isOff, p.x, p.z, dx, dz, 30, TANKS.bulletR, hit);
-      const L = Math.max(0, Math.min(hit.t, 30) - TANKS.muzzle);
-      aim1.setEnabled(L > 0.05);
-      aim1.scaling.z = L;
-      aim1.position.set(sx + dx * L / 2, y, sz + dz * L / 2);
-      aim1.rotation.y = yaw;
-      if (hit.t < 30 && !corks.has(hit.wall)) {
-        const hx = p.x + dx * hit.t, hz = p.z + dz * hit.t;
-        const dot = dx * hit.nx + dz * hit.nz;
-        const rx = dx - 2 * dot * hit.nx, rz = dz - 2 * dot * hit.nz;
-        castWalls(walls, isOff, hx, hz, rx, rz, 5, TANKS.bulletR, hit);
-        const L2 = Math.min(hit.t, 5);
-        aim2.setEnabled(true);
-        aim2.scaling.z = Math.max(0.05, L2);
-        aim2.position.set(hx + rx * L2 / 2, y, hz + rz * L2 / 2);
-        aim2.rotation.y = Math.atan2(rx, rz);
-        aimDot.setEnabled(true);
-        aimDot.position.set(hx, y, hz);
-      } else {
-        aim2.setEnabled(false);
-        aimDot.setEnabled(hit.t < 30);
-        aimDot.position.set(p.x + dx * hit.t, y, p.z + dz * hit.t);
-      }
-      if (aimMat) aimMat.alpha = 0.6 + 0.12 * Math.sin(clock * 6);
     },
 
-    aimYaw(ctx, me) {
-      if (!curInit) placeCursor(me.pos.x, me.pos.z, me.yaw);
-      // the mouse moves a cursor on the floor like on a desktop: right = +X (screen right),
-      // up = +Z (screen up / away); invert-Y is a first-person setting, undo it for a cursor
-      let dp = settings.invertY ? -me.dPitch : me.dPitch, dy = me.dYaw;
-      if (nudgeX || nudgeY) { dy += nudgeX * settings.mouseSens; dp += nudgeY * settings.mouseSens; nudgeX = nudgeY = 0; }
-      curX = clampX(curX + dy * CURSOR_GAIN);
-      curZ = clampZ(curZ - dp * CURSOR_GAIN);
-      const dx = curX - me.pos.x, dz = curZ - me.pos.z;
-      if (dx * dx + dz * dz > CURSOR_DEAD * CURSOR_DEAD) aimY = Math.atan2(dx, dz);
-      return aimY;
-    },
+    /** one local tank driver: virtual cursor, aim line, own room camera, HUD line */
+    seat(): SeatView {
+      let aim1: Mesh | null = null, aim2: Mesh | null = null, aimDot: Mesh | null = null, aimMat: StandardMaterial | null = null;
+      /** virtual mouse cursor on the floor (pointer lock hides the OS cursor) */
+      let reticle: Mesh | null = null;
+      let curX = 0, curZ = 0, curInit = false, aimY = 0;
+      let nudgeX = 0, nudgeY = 0;
+      let lastFire = -9, myLives: number = TANKS.lives;
+      let myYaw = 0, camX: number = ARENA_ORIGIN.x, camZ: number = ARENA_ORIGIN.z;
+      const mine: Mesh[] = [];
+      /** start the cursor a few meters in front of the tank (towards the room center if that's a wall) */
+      const placeCursor = (x: number, z: number, yaw: number) => {
+        let dx = Math.sin(yaw), dz = Math.cos(yaw);
+        const cx = ARENA_ORIGIN.x - x, cz = ARENA_ORIGIN.z - z, cl = Math.hypot(cx, cz);
+        if (cl > 1 && dx * cx + dz * cz < 0) { dx = cx / cl; dz = cz / cl; }
+        curX = clampX(x + dx * 4); curZ = clampZ(z + dz * 4);
+        aimY = Math.atan2(curX - x, curZ - z);
+        curInit = true;
+      };
+      const myBullets = (id: number) => bslots.reduce((n, s) => n + (s.b && s.b.o === id ? 1 : 0), 0);
+      return {
+        mount(sc) {
+          const scene = sc.scene;
+          // aim line: two flat strips (to the first wall, then the bounce) + a dot at the bounce
+          const me = sc.color(sc.myId);
+          aimMat = unlit(scene, Color3.FromHexString(me), 0.7);
+          aimMat.zOffset = -2;
+          aim1 = MeshBuilder.CreateBox('tkAim1', { width: 0.12, height: 0.01, depth: 1 }, scene);
+          aim2 = MeshBuilder.CreateBox('tkAim2', { width: 0.08, height: 0.01, depth: 1 }, scene);
+          aimDot = MeshBuilder.CreateTorus('tkAimDot', { diameter: 0.55, thickness: 0.1, tessellation: 12 }, scene);
+          for (const m of [aim1, aim2, aimDot]) { m.material = aimMat; m.isPickable = false; m.setEnabled(false); mine.push(m); }
+          // cursor reticle: dark outline ring + ring and ticks in my color + center dot, drawn on top of
+          // everything (rendering group 1) so walls never hide it
+          const col = Color3.FromHexString(me);
+          const outline = unlit(scene, Color3.FromHexString('#1d2030'), 0.85);
+          const bright = unlit(scene, Color3.Lerp(col, Color3.White(), 0.15));
+          reticle = new Mesh('tkReticle', scene);
+          const parts: Mesh[] = [];
+          const add = (m: Mesh, mat: StandardMaterial, y: number) => { m.material = mat; m.parent = reticle; m.position.y = y; parts.push(m); return m; };
+          add(MeshBuilder.CreateTorus('tkRetO', { diameter: 1.3, thickness: 0.32, tessellation: 28 }, scene), outline, 0);
+          add(MeshBuilder.CreateTorus('tkRetI', { diameter: 1.3, thickness: 0.2, tessellation: 28 }, scene), bright, 0.14);
+          add(MeshBuilder.CreateCylinder('tkRetD', { diameter: 0.26, height: 0.02, tessellation: 12 }, scene), outline, 0);
+          add(MeshBuilder.CreateCylinder('tkRetC', { diameter: 0.14, height: 0.02, tessellation: 12 }, scene), bright, 0.14);
+          for (let k = 0; k < 4; k++) {
+            const a = k * Math.PI / 2;
+            const o = add(MeshBuilder.CreateBox('tkRetTO', { width: 0.26, height: 0.01, depth: 0.52 }, scene), outline, 0);
+            const t = add(MeshBuilder.CreateBox('tkRetT', { width: 0.14, height: 0.01, depth: 0.42 }, scene), bright, 0.14);
+            for (const m of [o, t]) { m.position.x = Math.sin(a) * 0.95; m.position.z = Math.cos(a) * 0.95; m.rotation.y = a; }
+          }
+          for (const m of parts) { m.isPickable = false; m.renderingGroupId = 1; mine.push(m); }
+          reticle.setEnabled(false);
+          mine.push(reticle);
+          // my cursor + aim line: only in my view
+          for (const m of [aim1, aim2, aimDot, reticle]) sc.onlyMe(m);
+          nudges.set(sc.seatIndex, (x, y) => { nudgeX += x; nudgeY += y; });
+          cursors.set(sc.seatIndex, () => ({ x: curX, z: curZ, yaw: aimY }));
+        },
 
-    camera(ctx, me) {
-      myYaw = me.yaw;
-      const { x: ox, z: oz } = ARENA_ORIGIN;
-      // whole room in view, drifting a little towards my tank
-      const out = ctx.meta().out.includes(ctx.myId);
-      const fx = out ? 0 : Math.max(-1, Math.min(1, (me.pos.x - ox) / TANKS.hx));
-      const fz = out ? 0 : Math.max(-1, Math.min(1, (me.pos.z - oz) / TANKS.hz));
-      camX += (ox + fx * 1.5 - camX) * Math.min(1, me.dt * 3);
-      camZ += (oz + fz * 1.0 - camZ) * Math.min(1, me.dt * 3);
-      return { pos: { x: camX, y: TANKS.floorY + 28, z: camZ - 10.5 }, target: { x: camX, y: TANKS.floorY, z: camZ + 0.4 }, fov: 1.05 };
-    },
+        state(sc) {
+          myLives = st.l[sc.myId] ?? myLives;
+        },
 
-    hud(ctx) {
-      if (ctx.meta().out.includes(ctx.myId)) return 'Ausgeschieden – schau zu!';
-      const mine = bslots.reduce((n, s) => n + (s.b && s.b.o === ctx.myId ? 1 : 0), 0);
-      const mn = mslots.reduce((n, m) => n + (m.i && m.o === ctx.myId ? 1 : 0), 0);
-      const hearts = '♥'.repeat(Math.max(0, myLives)) + '♡'.repeat(Math.max(0, TANKS.lives - myLives));
-      return `${hearts}  ·  Kugeln ${'●'.repeat(TANKS.maxBullets - mine)}${'○'.repeat(mine)}  ·  Minen ${TANKS.maxMines - mn}`;
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; by?: number; lives?: number };
+          if (ev.k !== 'hit') return;
+          const hitMe = ev.id === sc.myId;
+          if (hitMe) { sc.audio.play('damage'); myLives = ev.lives ?? myLives; }
+          if (ev.by === sc.myId && !hitMe) sc.hitmarker(ev.lives === 0);
+        },
+
+        action(sc, a) {
+          if (a !== 'fire') return;
+          const now = sc.playTime();
+          if (now - lastFire < TANKS.fireCooldown) return;
+          if (sc.meta().out.includes(sc.myId)) return;
+          if (myBullets(sc.myId) >= TANKS.maxBullets) { sc.audio.play('click', { gain: 0.4 }); return; }
+          lastFire = now;
+          sc.audio.play('shotgun', { gain: 0.45, pitch: 1.8 });
+        },
+
+        update(sc) {
+          const now = sc.playTime();
+          // aim line for my tank
+          const meOut = sc.meta().out.includes(sc.myId) || sc.meta().stage !== 'play';
+          const p = sc.posOf(sc.myId);
+          if (!aim1 || !aim2 || !aimDot || !reticle) return;
+          if (meOut || !p) { aim1.setEnabled(false); aim2.setEnabled(false); aimDot.setEnabled(false); reticle.setEnabled(false); return; }
+          if (!curInit) placeCursor(p.x, p.z, myYaw);
+          reticle.setEnabled(true);
+          reticle.position.set(curX, TANKS.floorY + 0.05, curZ);
+          reticle.rotation.y = clock * 0.8;
+          reticle.scaling.setAll(1 + 0.06 * Math.sin(clock * 6) + (now - lastFire < 0.15 ? 0.25 * (1 - (now - lastFire) / 0.15) : 0));
+          const yaw = aimY;
+          const dx = Math.sin(yaw), dz = Math.cos(yaw);
+          const sx = p.x + dx * TANKS.muzzle, sz = p.z + dz * TANKS.muzzle;
+          const y = TANKS.floorY + 0.02;
+          castWalls(walls, isOff, p.x, p.z, dx, dz, 30, TANKS.bulletR, hit);
+          const L = Math.max(0, Math.min(hit.t, 30) - TANKS.muzzle);
+          aim1.setEnabled(L > 0.05);
+          aim1.scaling.z = L;
+          aim1.position.set(sx + dx * L / 2, y, sz + dz * L / 2);
+          aim1.rotation.y = yaw;
+          if (hit.t < 30 && !corks.has(hit.wall)) {
+            const hx = p.x + dx * hit.t, hz = p.z + dz * hit.t;
+            const dot = dx * hit.nx + dz * hit.nz;
+            const rx = dx - 2 * dot * hit.nx, rz = dz - 2 * dot * hit.nz;
+            castWalls(walls, isOff, hx, hz, rx, rz, 5, TANKS.bulletR, hit);
+            const L2 = Math.min(hit.t, 5);
+            aim2.setEnabled(true);
+            aim2.scaling.z = Math.max(0.05, L2);
+            aim2.position.set(hx + rx * L2 / 2, y, hz + rz * L2 / 2);
+            aim2.rotation.y = Math.atan2(rx, rz);
+            aimDot.setEnabled(true);
+            aimDot.position.set(hx, y, hz);
+          } else {
+            aim2.setEnabled(false);
+            aimDot.setEnabled(hit.t < 30);
+            aimDot.position.set(p.x + dx * hit.t, y, p.z + dz * hit.t);
+          }
+          if (aimMat) aimMat.alpha = 0.6 + 0.12 * Math.sin(clock * 6);
+        },
+
+        aimYaw(_sc, me) {
+          if (!curInit) placeCursor(me.pos.x, me.pos.z, me.yaw);
+          // the mouse / right stick moves a cursor on the floor like on a desktop: right = +X (screen right),
+          // up = +Z (screen up / away); invert-Y is a first-person setting, undo it for a cursor
+          let dp = settings.invertY ? -me.dPitch : me.dPitch, dy = me.dYaw;
+          if (nudgeX || nudgeY) { dy += nudgeX * settings.mouseSens; dp += nudgeY * settings.mouseSens; nudgeX = nudgeY = 0; }
+          curX = clampX(curX + dy * CURSOR_GAIN);
+          curZ = clampZ(curZ - dp * CURSOR_GAIN);
+          const dx = curX - me.pos.x, dz = curZ - me.pos.z;
+          if (dx * dx + dz * dz > CURSOR_DEAD * CURSOR_DEAD) aimY = Math.atan2(dx, dz);
+          return aimY;
+        },
+
+        camera(sc, me) {
+          myYaw = me.yaw;
+          const { x: ox, z: oz } = ARENA_ORIGIN;
+          // whole room in view, drifting a little towards my tank
+          const out = sc.meta().out.includes(sc.myId);
+          const fx = out ? 0 : Math.max(-1, Math.min(1, (me.pos.x - ox) / TANKS.hx));
+          const fz = out ? 0 : Math.max(-1, Math.min(1, (me.pos.z - oz) / TANKS.hz));
+          camX += (ox + fx * 1.5 - camX) * Math.min(1, me.dt * 3);
+          camZ += (oz + fz * 1.0 - camZ) * Math.min(1, me.dt * 3);
+          return { pos: { x: camX, y: TANKS.floorY + 28, z: camZ - 10.5 }, target: { x: camX, y: TANKS.floorY, z: camZ + 0.4 }, fov: 1.05, fitV: true };
+        },
+
+        hud(sc) {
+          if (sc.meta().out.includes(sc.myId)) return 'Ausgeschieden – schau zu!';
+          const nb = myBullets(sc.myId);
+          const mn = mslots.reduce((n, m) => n + (m.i && m.o === sc.myId ? 1 : 0), 0);
+          const hearts = '♥'.repeat(Math.max(0, myLives)) + '♡'.repeat(Math.max(0, TANKS.lives - myLives));
+          return `${hearts}  ·  Kugeln ${'●'.repeat(Math.max(0, TANKS.maxBullets - nb))}${'○'.repeat(nb)}  ·  Minen ${TANKS.maxMines - mn}`;
+        },
+
+        dispose(sc) {
+          for (const m of mine) m.dispose();
+          mine.length = 0;
+          nudges.delete(sc.seatIndex);
+          cursors.delete(sc.seatIndex);
+        },
+      };
     },
 
     dispose() {

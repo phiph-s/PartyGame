@@ -149,7 +149,8 @@ const seatOf = (id: number): Seat | undefined => (id < 0 ? undefined : seats.fin
 const isLocal = (id: number) => !!seatOf(id);
 const posOf = (id: number): Vec3 | undefined => seatOf(id)?.renderPos ?? views.get(id);
 
-// The minigame view framework is bound to the primary seat (stage 1 of split-screen).
+// Minigame views: the shared ctx is bound to the primary seat (views that aren't split-screen ready
+// only work for seat 0); split-screen ready views get a SeatContext per seat (Seat.link, see setSeats).
 const minigames = new MinigameHost(scene, env.shadow, world, {
   scene, shadow: env.shadow,
   get myId() { return primary().myId; },
@@ -167,7 +168,9 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   hotbar: (slots, active = -1) => { primary().ui.mgHotbar = slots ? { slots, active } : null; },
 }, () => remotes.serverTick());
 minigames.onEnter = (y) => { const s = primary(); s.yaw = y; s.pitch = 0.12; };
-minigames.onOut = () => primary().eliminated();
+minigames.onOut = (id) => seatOf(id)?.eliminated();
+/** tell the minigame host who plays on this screen (after seats change or get their id) */
+const syncSeatLinks = () => minigames.setSeats(seats.map((s) => s.link));
 
 const seatWorld: SeatWorld = {
   scene, world, audio, dice, footsteps, minigames, canvas, views,
@@ -199,14 +202,15 @@ function createSeat(index: number, input: InputSource, root: HTMLElement, pad: P
   const script = kbm.free ? new VirtualInput() : null;
   seats.push(createSeat(0, script ? new MergedInput(kbm, script) : kbm, seatsEl.querySelector<HTMLElement>('.seat')!, null, script));
 }
+syncSeatLinks();
 kbm.claimed = (i) => seats.some((s) => s.pad?.index === i);
 
 const MAX_SEATS = 4;
 
-// Split-screen: DOM a minigame view appends to <body> is the primary's HUD (stage 1: the views are
-// bound to seat 0), so it goes into seat 0's container and stays inside that player's view.
+// Split-screen: DOM a minigame view that isn't split-screen ready (no MinigameView.seat) appends to
+// <body> is the primary's HUD, so it goes into seat 0's container and stays inside that player's view.
 new MutationObserver((muts) => {
-  if (seats.length < 2 || !minigames.active) return;
+  if (seats.length < 2 || !minigames.active || minigames.perSeat) return;
   for (const m of muts) {
     for (const n of m.addedNodes) {
       if (n instanceof HTMLElement && n.parentElement === document.body && !n.classList.contains('seat-label')) primary().root.append(n);
@@ -224,6 +228,7 @@ function addSeat(input: PadInput | VirtualInput): Seat | null {
   const pad = input instanceof PadInput ? input : null, script = input instanceof VirtualInput ? input : null;
   const seat = createSeat(index, input, root, pad, script);
   seats.push(seat);
+  syncSeatLinks();
   const suffix = ` ${index + 1}`;
   const name = prefs.name.slice(0, 16 - suffix.length).trimEnd() + suffix;
   seat.net.join(room, name, `${room}#${index}`);
@@ -237,6 +242,7 @@ function removeSeat(seat: Seat, why = '', quiet = false) {
   const i = seats.indexOf(seat);
   if (i <= 0) return;
   seats.splice(i, 1);
+  syncSeatLinks();
   seat.release();
   if (!quiet) audio.play('click');
   if (why) primary().ui.toastSelf(why);
@@ -269,6 +275,7 @@ function onMessage(seat: Seat, msg: ServerMsg) {
   switch (msg.t) {
     case 'welcome':
       seat.welcome(msg.id, roster.length && !seat.primary ? roster : msg.players);
+      syncSeatLinks();
       if (seat.primary) {
         roster = msg.players;
         hud.setRoster(roster, seat.myId);
@@ -282,15 +289,9 @@ function onMessage(seat: Seat, msg: ServerMsg) {
       else removeSeat(seat, msg.reason === 'room_full' ? '🎮 Die Lobby ist voll – kein Platz für weitere Spieler' : '');
       return;
     case 'mgEv':
-      // private events (p) belong to the seat's own player: the minigame view is the primary's (stage 1)
-      if (!seat.primary) return;
-      minigames.onEvents(msg.e);
-      if (!msg.p) {
-        for (const e of msg.e as { k?: string; id?: number }[]) {
-          const s = e.k === 'out' && typeof e.id === 'number' ? seatOf(e.id) : undefined;
-          if (s && !s.primary) s.eliminated();
-        }
-      }
+      // private events (p) belong to the seat's own player; public ones come once (primary's stream)
+      if (msg.p) minigames.onPrivate(seat.index, msg.e);
+      else if (seat.primary) minigames.onEvents(msg.e);
       return;
   }
   if (!seat.primary) return;
@@ -563,6 +564,7 @@ function syncMap(g: GameView) {
 function resetRoomState() {
   while (seats.length > 1) removeSeat(seats[seats.length - 1], '', true);
   primary().reset();
+  syncSeatLinks();
   game = null;
   roster = [];
   remotes.clear();
@@ -827,13 +829,13 @@ engine.runRenderLoop(() => {
   const mgKey = g?.mg ? `${g.mg.id}:${g.mg.seed}` : '';
   if (mgKey !== lastArenaKey) {
     lastArenaKey = mgKey;
-    p0.ui.mgHotbar = null;
+    for (const s of seats) s.ui.mgHotbar = null;
     effects.clearDecals(ARENA_ORIGIN.y - 30);
     for (const id of figures.keys()) effects.clearBody(id);
   }
   minigames.update(dt);
   for (const s of seats) s.presentLate(g, opts);
-  p0.ui.mgHud = minigames.hudLine;
+  for (const s of seats) s.ui.mgHud = minigames.hudLine(s.index);
   audio.listener = p0.rig.camera.position;
 
   // fastest route from my tile to the trophy (board phase only); the world arrows follow the primary
@@ -919,7 +921,7 @@ if (kbm.free) {
   };
   Object.assign(window, {
     setLook: (y: number, p: number) => { primary().yaw = y; primary().pitch = p; },
-    getGame: () => game, myId: () => primary().myId, dice, posOf, itemFx, env,
+    getGame: () => game, myId: () => primary().myId, dice, posOf, itemFx, env, minigames,
     /** add a split-screen player driven by a scripted input (no gamepad needed) */
     addSeat: () => { const s = addSeat(new VirtualInput()); return s ? seats.indexOf(s) : -1; },
     seat: seatApi,

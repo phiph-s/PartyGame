@@ -19,7 +19,8 @@ export const PIP_CAMERA_MASK = (0x0fffffff & ~PIP_HIDDEN_LAYER) | PIP_GUN_LAYER;
  * Split-screen: every seat camera sees only its own SEAT bit (all default world meshes have it,
  * 0x0FFFFFFF) plus its own viewmodel bit. A local player's own figure clears its seat's bit, so it
  * is invisible in its own view but visible in the other seats' views.
- * Seat 0 keeps VIEWMODEL_LAYER (minigame views parent guns to the camera 'fp' with that layer) and
+ * Seat 0 keeps VIEWMODEL_LAYER (older minigame code parents guns to the camera 'fp' with it; split-screen
+ * ready views use SeatContext.attachViewmodel) and
  * also sees PIP_HIDDEN_LAYER (the PiP only exists with one seat). Seat 3 reuses PIP_GUN_LAYER for its
  * viewmodel: the PiP is off with more than one seat.
  */

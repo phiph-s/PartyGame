@@ -15,7 +15,7 @@ import type { Audio } from './audio.ts';
 import type { Footsteps } from './footsteps.ts';
 import { GameUI } from './gameui.ts';
 import type { Edges, InputSource, PadInput, VirtualInput } from './input.ts';
-import type { MinigameHost } from './minigames/host.ts';
+import type { MinigameHost, SeatLink } from './minigames/host.ts';
 import type { CameraInput, CameraPose } from './minigames/types.ts';
 import { Net, type NetHandlers } from './net.ts';
 import { LocalPlayer } from './prediction.ts';
@@ -28,7 +28,8 @@ import type { buildEnvironment } from './world/environment.ts';
  * One local player ("seat"). With split-screen there are up to four in one tab, each with its own
  * connection, prediction, camera + viewmodel, HUD container and input source. Everything shared
  * (scene, world view, remotes, dice, effects, minigame host) lives in main and is reached via SeatWorld.
- * Seat index 0 is the primary seat: it owns keyboard + mouse, the minigame view hooks and audio.
+ * Seat index 0 is the primary seat: it owns keyboard + mouse and audio (and the hooks of minigame views
+ * that are not split-screen ready, see MinigameView.seat).
  */
 
 type Env = ReturnType<typeof buildEnvironment>;
@@ -137,7 +138,30 @@ export class Seat {
     this.cooldownEl = q('cooldown');
     this.crosshair = q('crosshair');
     this.scopeEl = q('scope');
+    const seat = this, w = this.w;
+    this.link = {
+      index: this.index,
+      get myId() { return seat.myId; },
+      hudRoot: this.root,
+      camera: this.rig.camera,
+      eye: () => ({ pos: seat.rig.camera.position, dir: seat.lookDir() }),
+      name: (id) => seat.ui.name(id),
+      color: (id) => seat.ui.color(id),
+      hitmarker: (head) => seat.showHitmarker(head),
+      cooldown: (r) => seat.setCooldown(r),
+      aiming: () => seat.input.aimHeld(),
+      gunInHand: () => { seat.mgGunInHand = true; },
+      send: (d) => seat.net.sendGame({ a: 'mgMsg', d }),
+      hotbar: (slots, active = -1) => { seat.ui.mgHotbar = slots ? { slots, active } : null; },
+      view: () => {
+        const vp = seat.rig.camera.viewport, cw = w.canvas.clientWidth * vp.width, ch = w.canvas.clientHeight * vp.height;
+        return { w: cw, h: ch, aspect: ch > 0 ? cw / ch : 16 / 9, fovScale: seat.rig.fovScale, vmX: seat.rig.vmX, vmY: seat.rig.vmY };
+      },
+    };
   }
+
+  /** what the minigame host needs from this seat (per-seat minigame views) */
+  readonly link: SeatLink;
 
   get primary() { return this.index === 0; }
 
@@ -255,8 +279,8 @@ export class Seat {
     const look = this.look;
     this.acc += dt;
     let n = 0;
-    // a minigame may aim for us (top-down cursor): override the yaw that goes into the input (primary only)
-    const aimYaw = this.primary ? w.minigames.aimYaw({ pos: this.renderPos, state: me.state, yaw: this.yaw, pitch: this.pitch, dt, dYaw: look.yaw, dPitch: look.pitch }) : undefined;
+    // a minigame may aim for us (top-down cursor): override the yaw that goes into the input
+    const aimYaw = w.minigames.aimYaw(this.index, { pos: this.renderPos, state: me.state, yaw: this.yaw, pitch: this.pitch, dt, dYaw: look.yaw, dPitch: look.pitch });
     while (this.acc >= TICK_DT && n++ < 8) {
       const f = quantizeInput({ seq: ++this.seq, ...this.input.sampleTick(), yaw: aimYaw ?? this.yaw, pitch: this.pitch });
       opts.onTick?.(f.buttons);
@@ -285,7 +309,7 @@ export class Seat {
     this.rig.update(dt, rp, me.state, this.yaw, this.pitch, look);
     // minigame / vehicle camera instead of first person
     const camIn: CameraInput = { pos: rp, state: me.state, yaw: this.yaw, pitch: this.pitch, dt, dYaw: look.yaw, dPitch: look.pitch };
-    let pose = this.primary ? w.minigames.camera(camIn) : undefined;
+    let pose = w.minigames.camera(this.index, camIn);
     if (pose === undefined) pose = this.vehicleCamera(camIn);
     this.thirdPerson = !!pose && !opts.ceremony && !opts.menu;
     this.camCrosshair = !!pose?.crosshair;
@@ -293,7 +317,11 @@ export class Seat {
       const cam = this.rig.camera;
       cam.position.set(pose.pos.x, pose.pos.y, pose.pos.z);
       cam.setTarget(this.camTarget.set(pose.target.x, pose.target.y, pose.target.z));
-      if (pose.fov) cam.fov = this.rig.fovScale === 1 ? pose.fov : Math.min(2.5, pose.fov * this.rig.fovScale);
+      if (pose.fov && pose.fitV) {
+        // same vertical extent as on a 16:9 screen (never narrower than asked)
+        const a = this.link.view().aspect;
+        cam.fov = Math.min(2.8, Math.max(pose.fov, 2 * Math.atan(Math.tan(pose.fov / 2) / (16 / 9) * a)));
+      } else if (pose.fov) cam.fov = this.rig.fovScale === 1 ? pose.fov : Math.min(2.5, pose.fov * this.rig.fovScale);
     }
     // own footsteps (non-positional) only for the primary seat: it owns the audio listener
     if (this.primary) w.footsteps.update(this.myId, rp, me.state, dt, true);
@@ -304,7 +332,7 @@ export class Seat {
     const s = me.state;
     if (s.mode !== MODE_VEHICLE || !s.vc) { this.chaseOn = false; return null; }
     const p = me.pos;
-    if (s.vc === VEH_TANK) return { pos: { x: p.x, y: p.y + 24, z: p.z - 10 }, target: p, fov: 1.1 };
+    if (s.vc === VEH_TANK) return { pos: { x: p.x, y: p.y + 24, z: p.z - 10 }, target: p, fov: 1.1, fitV: true };
     if (!this.chaseOn) { this.chaseHd = s.hd; this.chaseOn = true; }
     this.chaseHd = lerpAngle(this.chaseHd, s.hd, 1 - Math.exp(-7 * me.dt));
     const sn = Math.sin(this.chaseHd), cs = Math.cos(this.chaseHd);
@@ -354,14 +382,15 @@ export class Seat {
       && (g.mgVote.chooser >= 0 ? g.mgVote.chooser === myId : g.players.some((p) => p.id === myId))) {
       if (g.mgVote.votes[myId] !== e.slot) { net.sendGame({ a: 'mgVote', choice: e.slot }); audio.play('select'); }
     }
-    // minigame view hooks: primary seat only (stage 1); the server still gets every seat's buttons
-    if (g.phase === 'minigame' && this.primary) {
-      const mg = this.w.minigames;
-      if (e.action) mg.action('fire');
-      if (e.back) mg.action('alt');
-      if (e.slot >= 0 && !g.mgVote) mg.action('slot', e.slot);
-      if (e.wheel) mg.action('cycle', e.wheel);
-      if (e.cancel) mg.action('cycle', 1);
+    // minigame view hooks (instant feedback; the server gets the buttons through the input stream).
+    // The host routes them to this seat's SeatView (or, for views that aren't split-screen ready, seat 0 only)
+    if (g.phase === 'minigame') {
+      const mg = this.w.minigames, i = this.index;
+      if (e.action) mg.action(i, 'fire');
+      if (e.back) mg.action(i, 'alt');
+      if (e.slot >= 0 && !g.mgVote) mg.action(i, 'slot', e.slot);
+      if (e.wheel) mg.action(i, 'cycle', e.wheel);
+      if (e.cancel) mg.action(i, 'cycle', 1);
     }
     if (e.vote && (g.phase === 'board' || g.phase === 'minigame') && !g.vote?.yes.includes(myId)) {
       net.sendGame({ a: 'vote' });

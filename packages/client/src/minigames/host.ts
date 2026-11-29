@@ -1,12 +1,40 @@
-import { Color3, Mesh, MeshBuilder, StandardMaterial, VertexBuffer, type Scene, type ShadowGenerator } from '@babylonjs/core';
+import { AbstractMesh, Color3, Mesh, MeshBuilder, StandardMaterial, VertexBuffer, type Camera, type Scene, type ShadowGenerator, type TransformNode } from '@babylonjs/core';
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { ArenaColliders } from '@party/shared/minigames/arena.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
 import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
-import type { CameraInput, CameraPose, MgViewContext, MinigameView } from './types.ts';
+import { SEAT_LAYERS, SEAT_VIEWMODEL_LAYERS } from '../rig.ts';
+import type { CameraInput, CameraPose, MgAction, MgViewContext, MinigameView, SeatContext, SeatView } from './types.ts';
 import { MINIGAME_VIEWS } from './index.ts';
 
-type CtxBase = Omit<MgViewContext, 'def' | 'arena' | 'meshes' | 'meta' | 'playTime'>;
+type CtxBase = Omit<MgViewContext, 'def' | 'arena' | 'meshes' | 'meta' | 'playTime' | 'locals' | 'isLocal' | 'hideFor'>;
+
+/** What the host needs from one local player (split-screen seat); main provides one per seat. */
+export interface SeatLink {
+  index: number;
+  readonly myId: number;
+  hudRoot: HTMLElement;
+  camera: Camera;
+  eye: MgViewContext['eye'];
+  name: MgViewContext['name'];
+  color: MgViewContext['color'];
+  hitmarker: MgViewContext['hitmarker'];
+  cooldown: MgViewContext['cooldown'];
+  aiming: MgViewContext['aiming'];
+  gunInHand: MgViewContext['gunInHand'];
+  send: MgViewContext['send'];
+  hotbar: MgViewContext['hotbar'];
+  view: SeatContext['view'];
+}
+
+interface SeatSlot { key: string; index: number; ctx: SeatContext; view: SeatView }
+
+/** the node itself (if it is a mesh) and every mesh below it */
+function meshesOf(n: AbstractMesh | TransformNode): AbstractMesh[] {
+  const out = n.getChildMeshes(false);
+  if (n instanceof AbstractMesh) out.push(n);
+  return out;
+}
 
 /** A bug in one minigame view must not take down the whole client: log once per hook, carry on. */
 const reported = new Set<string>();
@@ -37,6 +65,10 @@ export class MinigameHost {
   private colliders: ArenaColliders | null = null;
   private view: MinigameView | null = null;
   private ctx: MgViewContext | null = null;
+  /** local players (seat order), see setSeats */
+  private links: SeatLink[] = [];
+  /** per-seat parts of a split-screen ready view (MinigameView.seat) */
+  private seatViews: SeatSlot[] = [];
   private meta: MinigameMeta | null = null;
   private off = new Set<number>();
   private falling: Falling[] = [];
@@ -53,22 +85,47 @@ export class MinigameHost {
     this.mat.specularColor = new Color3(0.08, 0.08, 0.08);
   }
 
-  /** we got eliminated in the running minigame */
-  onOut: () => void = () => {};
+  /** a local player got eliminated in the running minigame */
+  onOut: (id: number) => void = () => {};
 
   /** called when we enter a new minigame with the yaw our spawn faces */
   onEnter: (yaw: number) => void = () => {};
 
   get active() { return !!this.view; }
-  /** the running view's camera wish (see MinigameView.camera) */
-  camera(me: CameraInput): CameraPose | null | undefined {
+  /** the running view has per-seat parts (MinigameView.seat): its DOM lives in the seats' HUDs */
+  get perSeat() { return !!this.view?.seat; }
+
+  /** Local players changed (seat added / removed / got its id). Cheap when nothing changed. */
+  setSeats(links: SeatLink[]) {
+    this.links = links;
+    this.syncSeatViews();
+  }
+
+  isLocal(id: number) { return id >= 0 && this.links.some((l) => l.myId === id); }
+
+  private slotOf(seat: number) { return this.seatViews.find((s) => s.index === seat); }
+
+  /** the running view's camera wish for one seat (see MinigameView.camera / SeatView.camera) */
+  camera(seat: number, me: CameraInput): CameraPose | null | undefined {
     const ctx = this.ctx, view = this.view;
-    if (!ctx || !view?.camera) return undefined;
+    if (!ctx || !view) return undefined;
+    if (view.seat) {
+      const sl = this.slotOf(seat);
+      return sl?.view.camera ? safe('seat.camera', () => sl.view.camera!(sl.ctx, me)) : undefined;
+    }
+    if (seat !== 0 || !view.camera) return undefined;
     return safe('camera', () => view.camera!(ctx, me));
   }
-  get hudLine(): string {
+
+  /** extra HUD line of one seat */
+  hudLine(seat: number): string {
     const ctx = this.ctx, view = this.view;
-    return ctx && view?.hud ? safe('hud', () => view.hud!(ctx)) ?? '' : '';
+    if (!ctx || !view) return '';
+    if (view.seat) {
+      const sl = this.slotOf(seat);
+      return sl?.view.hud ? safe('seat.hud', () => sl.view.hud!(sl.ctx)) ?? '' : '';
+    }
+    return seat === 0 && view.hud ? safe('hud', () => view.hud!(ctx)) ?? '' : '';
   }
 
   /** Called with every GameView: starts, syncs and ends minigames. */
@@ -83,33 +140,114 @@ export class MinigameHost {
     if (meta) this.syncOff(meta.off);
   }
 
-  /** local button press during the minigame (instant feedback only) */
-  action(a: 'fire' | 'alt' | 'jump' | 'slot' | 'cycle', slot?: number) {
+  /** local button press of one seat during the minigame (instant feedback only) */
+  action(seat: number, a: MgAction, slot?: number) {
     const ctx = this.ctx, view = this.view;
-    if (ctx && view?.action && this.meta?.stage === 'play') safe('action', () => view.action!(ctx, a, slot));
+    if (!ctx || !view || this.meta?.stage !== 'play') return;
+    if (view.seat) {
+      const sl = this.slotOf(seat);
+      if (sl?.view.action) safe('seat.action', () => sl.view.action!(sl.ctx, a, slot));
+    } else if (seat === 0 && view.action) safe('action', () => view.action!(ctx, a, slot));
   }
 
-  /** the running view's look-yaw override (see MinigameView.aimYaw) */
-  aimYaw(me: CameraInput): number | undefined {
+  /** the running view's look-yaw override for one seat (see MinigameView.aimYaw) */
+  aimYaw(seat: number, me: CameraInput): number | undefined {
     const ctx = this.ctx, view = this.view;
-    if (!ctx || !view?.aimYaw || this.meta?.stage !== 'play') return undefined;
+    if (!ctx || !view || this.meta?.stage !== 'play') return undefined;
+    if (view.seat) {
+      const sl = this.slotOf(seat);
+      return sl?.view.aimYaw ? safe('seat.aimYaw', () => sl.view.aimYaw!(sl.ctx, me)) : undefined;
+    }
+    if (seat !== 0 || !view.aimYaw) return undefined;
     return safe('aimYaw', () => view.aimYaw!(ctx, me));
   }
 
   onState(s: unknown) {
     const ctx = this.ctx, view = this.view;
-    if (ctx && view?.state) safe('state', () => view.state!(ctx, s));
+    if (!ctx || !view) return;
+    if (view.state) safe('state', () => view.state!(ctx, s));
+    for (const sl of this.seatViews) if (sl.view.state) safe('seat.state', () => sl.view.state!(sl.ctx, s));
   }
+
+  /** public events (everyone got them): the shared view, then every seat view */
   onEvents(es: unknown[]) {
     if (!this.ctx) return;
     for (const e of es) {
       const ev = e as { k?: string; id?: number };
       if (ev.k === 'out' && typeof ev.id === 'number') {
-        this.base.audio.play('death', { gain: ev.id === this.base.myId ? 1 : 0.5 });
-        if (ev.id === this.base.myId) this.onOut();
+        const mine = this.isLocal(ev.id);
+        this.base.audio.play('death', { gain: mine ? 1 : 0.5 });
+        if (mine) this.onOut(ev.id);
       }
       const ctx = this.ctx, view = this.view;
       if (view?.event) safe('event', () => view.event!(ctx, e));
+      for (const sl of this.seatViews) if (sl.view.event) safe('seat.event', () => sl.view.event!(sl.ctx, e, false));
+    }
+  }
+
+  /** private events sent to one seat's player (ctx.emitTo on the server) */
+  onPrivate(seat: number, es: unknown[]) {
+    const ctx = this.ctx, view = this.view;
+    if (!ctx || !view) return;
+    if (view.seat) {
+      const sl = this.slotOf(seat);
+      if (sl?.view.event) for (const e of es) safe('seat.event', () => sl.view.event!(sl.ctx, e, true));
+    } else if (seat === 0 && view.event) {
+      // not split-screen ready: the primary's private events go to the (primary's) view, as always
+      for (const e of es) safe('event', () => view.event!(ctx, e));
+    }
+  }
+
+  /** create / drop the per-seat parts so there is exactly one per local player */
+  private syncSeatViews() {
+    const ctx = this.ctx, view = this.view;
+    const want = ctx && view?.seat ? this.links.filter((l) => l.myId >= 0) : [];
+    const keys = new Set(want.map((l) => `${l.index}:${l.myId}`));
+    for (const sl of [...this.seatViews]) {
+      if (keys.has(sl.key)) continue;
+      this.seatViews.splice(this.seatViews.indexOf(sl), 1);
+      if (sl.view.dispose) safe('seat.dispose', () => sl.view.dispose!(sl.ctx));
+    }
+    if (!ctx || !view?.seat) return;
+    for (const l of want) {
+      const key = `${l.index}:${l.myId}`;
+      if (this.seatViews.some((sl) => sl.key === key)) continue;
+      const sctx = this.seatContext(ctx, l);
+      const sv = safe('seat', () => view.seat!(sctx));
+      if (!sv) continue;
+      const slot: SeatSlot = { key, index: l.index, ctx: sctx, view: sv };
+      this.seatViews.push(slot);
+      this.seatViews.sort((a, b) => a.index - b.index);
+      if (sv.mount) safe('seat.mount', () => sv.mount!(sctx));
+    }
+  }
+
+  private seatContext(shared: MgViewContext, l: SeatLink): SeatContext {
+    const idx = l.index;
+    return {
+      ...shared,
+      myId: l.myId,
+      seatIndex: idx,
+      hudRoot: l.hudRoot,
+      camera: l.camera,
+      eye: l.eye, name: l.name, color: l.color,
+      hitmarker: l.hitmarker, cooldown: l.cooldown, aiming: l.aiming, gunInHand: l.gunInHand, send: l.send, hotbar: l.hotbar,
+      view: l.view,
+      attachViewmodel: (n) => {
+        n.parent = l.camera;
+        for (const m of meshesOf(n)) { m.renderingGroupId = 1; m.layerMask = SEAT_VIEWMODEL_LAYERS[idx]; m.isPickable = false; }
+      },
+      onlyMe: (n) => { for (const m of meshesOf(n)) m.layerMask = SEAT_LAYERS[idx]; },
+    };
+  }
+
+  private hideFor(n: AbstractMesh | TransformNode, playerId: number, hidden = true) {
+    const l = this.links.find((x) => x.myId === playerId && playerId >= 0);
+    if (!l) return;
+    const bit = SEAT_LAYERS[l.index];
+    for (const m of meshesOf(n)) {
+      const mask = hidden ? m.layerMask & ~bit : m.layerMask | bit;
+      if (mask !== m.layerMask) m.layerMask = mask;
     }
   }
 
@@ -147,6 +285,9 @@ export class MinigameHost {
       meshes: this.meshes,
       meta: () => this.meta!,
       playTime: () => this.playTime(),
+      locals: () => this.links.filter((l) => l.myId >= 0).map((l) => l.myId),
+      isLocal: (id) => this.isLocal(id),
+      hideFor: (n, id, hidden) => this.hideFor(n, id, hidden),
     };
     // face the arena like the server's spawn yaw (the client owns the camera direction)
     const yaw = this.spawnYawFor(this.base.myId);
@@ -155,6 +296,7 @@ export class MinigameHost {
     this.view = factory ? factory() : {};
     const ctx = this.ctx, view = this.view;
     if (view.mount) safe('mount', () => view.mount!(ctx));
+    this.syncSeatViews();
   }
 
   private buildMeshes(arena: ArenaDef): (Mesh | null)[] {
@@ -235,10 +377,13 @@ export class MinigameHost {
     this.falling = this.falling.filter((f) => f.t <= 1.1);
     const ctx = this.ctx, view = this.view;
     if (view?.update) safe('update', () => view.update!(ctx, dt));
+    for (const sl of this.seatViews) if (sl.view.update) safe('seat.update', () => sl.view.update!(sl.ctx, dt));
   }
 
   private teardown() {
     const ctx = this.ctx, view = this.view;
+    for (const sl of this.seatViews) if (sl.view.dispose) safe('seat.dispose', () => sl.view.dispose!(sl.ctx));
+    this.seatViews = [];
     if (ctx && view?.dispose) safe('dispose', () => view.dispose!(ctx));
     for (const m of this.meshes) if (m) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
     this.meshes = [];

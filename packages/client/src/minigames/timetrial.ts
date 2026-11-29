@@ -17,7 +17,8 @@ export class RaceHud {
   sub: HTMLDivElement;
   pop: HTMLDivElement;
   private popT = 0;
-  constructor() {
+  /** `parent`: a seat's HUD container (SeatContext.hudRoot) for split-screen ready views */
+  constructor(parent: HTMLElement = document.body) {
     this.root = document.createElement('div');
     this.root.style.cssText = 'position:fixed;left:50%;bottom:34px;transform:translateX(-50%);pointer-events:none;z-index:6;text-align:center;'
       + 'font-family:var(--font, system-ui, sans-serif);color:#fff;text-shadow:0 3px 0 rgba(0,0,0,.45);';
@@ -30,7 +31,7 @@ export class RaceHud {
       + 'font-family:var(--font, system-ui, sans-serif);font-size:30px;font-weight:900;color:#fff;text-shadow:0 3px 0 rgba(0,0,0,.5);'
       + 'padding:8px 22px;border-radius:16px;background:rgba(14,26,48,.55);opacity:0;transition:opacity .15s;font-variant-numeric:tabular-nums;';
     this.root.append(this.big, this.sub);
-    document.body.append(this.root, this.pop);
+    parent.append(this.root, this.pop);
   }
   popup(html: string, secs = 2) {
     this.pop.innerHTML = html;

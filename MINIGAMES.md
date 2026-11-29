@@ -82,6 +82,75 @@ Wer die Verbindung verliert, scheidet aus.
 - Hooks: `mount`, `state`, `event`, `update(dt)`, `action('fire'|'alt'|'jump')` (lokaler Knopfdruck für
   sofortiges Feedback), `hud()` (eine Zeile unter dem Timer), `dispose` (alles Eigene wieder entfernen!).
 
+## Splitscreen (`SeatView`, siehe `client/src/minigames/types.ts`)
+
+Bis zu 4 lokale Spieler teilen sich einen Client (ein Renderer, eine Kamera + ein HUD-Container pro
+Spieler, jeder mit eigener Verbindung). Eine View **ohne** `seat()` funktioniert weiter, aber nur für
+den ersten Spieler (Kamera, Aktionen, HUD, private Events, Waffe) – die anderen laufen nur mit.
+**Splitscreen-fertig** ist eine View, die ihren Teil pro Spieler in eine `SeatView` auslagert:
+
+```ts
+export function createFooView(): MinigameView {
+  let st: FooState | null = null;               // GETEILT: Zustand, Pools, Arena-Deko, Effekte
+  return {
+    mount(ctx) { /* geteilte Meshes */ },
+    state(ctx, s) { st = s as FooState; },
+    event(ctx, e) { /* geteilte Optik + Sounds der ANDEREN: if (!ctx.isLocal(ev.id)) … */ },
+    update(ctx, dt) { /* geteilte Animation */ },
+    seat(sctx): SeatView {                       // einmal pro lokalem Spieler (auch bei Join mitten im Spiel)
+      let el: HTMLDivElement | null = null;      // PRO SPIELER: HUD, Viewmodel, Cursor, Cooldowns …
+      return {
+        mount(sc) { el = document.createElement('div'); sc.hudRoot.append(el); },
+        event(sc, e, priv) { /* eigene Treffer, eigene Sounds; priv = nur an diesen Spieler (emitTo) */ },
+        action(sc, a, slot) { /* Knöpfe DIESES Spielers */ },
+        update(sc, dt) { /* liest `st` aus der geteilten Closure */ },
+        camera(sc, me) { /* optional */ }, aimYaw(sc, me) { /* optional */ },
+        hud(sc) { return `${st?.score[sc.myId] ?? 0} Punkte`; },
+        dispose(sc) { el?.remove(); /* alles aus seat.mount */ },
+      };
+    },
+    dispose(ctx) { /* geteilte Meshes */ },
+  };
+}
+```
+
+Regeln (Rezept zum Umbauen einer bestehenden View):
+
+1. **Aufteilen**: alles, was von `ctx.myId` abhängt (eigenes HUD, eigener Punktestand, Cooldown,
+   Viewmodel, Cursor, Kamera, `action`/`camera`/`aimYaw`/`hud`), wandert in `seat()`. Arena-Meshes,
+   Pools, State-Parsing, Effekte für alle bleiben geteilt. Hat die View `seat`, ruft das Framework
+   ihre eigenen `action`/`camera`/`aimYaw`/`hud` **nicht** mehr auf – nur noch die der SeatViews.
+2. **`ctx.myId` → `sc.myId`** in allem, was pro Spieler ist. Die `SeatContext` ist eine vollständige
+   `MgViewContext` für diesen Spieler (`myId`, `eye`, `hitmarker`, `cooldown`, `aiming`, `gunInHand`,
+   `send`, `hotbar` wirken auf seine Kamera / sein HUD / seine Verbindung) – Helfer, die eine
+   `MgViewContext` nehmen, kann man also einfach mit `sc` aufrufen.
+3. **DOM nie an `document.body`**, sondern an `sc.hudRoot` (ein `position:fixed`-Container über dem
+   Viewport des Spielers, `container-type: size`). `position:absolute`/`fixed` darin bezieht sich auf
+   den Spieler-Ausschnitt; **`cqw`/`cqh` statt `vw`/`vh`**; px-Größen werden in kleinen Ansichten
+   automatisch verkleinert. `<style>` einmal (mit id) in `document.head`, nicht pro Spieler.
+4. **Viewmodels** (Waffe in der Hand): `sc.attachViewmodel(mesh)` (an die Kamera dieses Spielers, eigene
+   Layer + Render-Gruppe); Hüft-Offsets mit `sc.view().vmX / vmY` multiplizieren, Zoom-FOV mit
+   `sc.view().fovScale`; `sc.camera` ist die Kamera dieses Spielers (statt `getCameraByName('fp')`).
+5. **Sichtbarkeit pro Spieler**: `sc.onlyMe(mesh)` = nur in dieser Ansicht (eigene Schadenszahlen,
+   eigene Ziellinie, Marker, die nur ich kennen darf). Geteilte Meshes über einem Spieler, die er selbst
+   nicht sehen soll: `ctx.hideFor(mesh, id)`.
+6. **Events**: geteilte `event()` bekommt alle öffentlichen Events; danach bekommt jede SeatView sie
+   auch (`priv = false`) – dort nur das Eigene (`ev.id === sc.myId`, Treffer von mir …). Private
+   Events (`ctx.emitTo` auf dem Server) gehen **nur** an die SeatView des Empfängers (`priv = true`).
+   Geteilt nicht doppelt abspielen, was eine SeatView schon macht: Sounds/Effekte „der anderen“ mit
+   `!ctx.isLocal(id)` (lokale Spieler bekommen ihren eigenen, nicht-positionalen Sound in der SeatView).
+   Treffer-Zucken an Figuren lokaler Spieler nur bei `ctx.locals().length > 1` (sonst gibt es keine Figur).
+7. **State pro Spieler**: optionaler Hook `state(sc, s)` (nach dem geteilten) oder einfach aus der
+   geteilten Closure lesen.
+8. Ein Spieler kann mitten im Spiel dazukommen / gehen: SeatView `mount`/`dispose` müssen das abkönnen
+   (nichts in der geteilten Closure annehmen, was nur beim geteilten `mount` passiert).
+
+Referenzen: `guns.ts` (`GunView` geteilt + `GunSeat` pro Spieler) mit `tdm.ts`, `dm.ts`, `ttt.ts`
+(geheime Rolle pro Spieler aus seinen privaten Events), `kart.ts` (Item-Slot + Renn-HUD pro Spieler),
+`tanks.ts` (eigener Cursor über `aimYaw`, eigene Kamera, Ziellinie nur in der eigenen Ansicht).
+Testen: `?free` → in der Konsole `addSeat()`, dann `seat(1).press('fire')`, `seat(1).hold('moveY', 1)`,
+`seat(1).setLook(yaw, pitch)` (Skripte: `scratchpad/pw/seats/`).
+
 ## Regeln
 
 - **Nur die eigenen drei Dateien pro Minigame ändern.** Framework-Bedarf → im Bericht nennen.

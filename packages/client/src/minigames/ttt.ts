@@ -3,7 +3,7 @@ import { stdWeapon, W_RIFLE, W_SHOTGUN } from '@party/shared/minigames/guns.ts';
 import { ROLE_COLOR, ROLE_NAME, TTT, tttTraitors, type TttRole } from '@party/shared/minigames/ttt.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { esc, GunView, type GunState } from './guns.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Verräter view: the shared gun view (./guns.ts, secret mode, no kill feed for kills) plus
@@ -12,6 +12,8 @@ import type { MgViewContext, MinigameView } from './types.ts';
  * - bodies at death spots (the figure becomes a spectator); identified bodies show name + role
  * - dimmed daylight + two warm lamps inside the mansion (restored on dispose), glowing lamp objects
  * - round end panel with every role
+ * Split-screen ready: every local player has their own SeatView with their own secret role (from their
+ * own private events), HUD and gun. On a shared screen couch players can peek – accepted.
  */
 
 interface TState extends GunState {
@@ -27,21 +29,16 @@ interface Body { root: TransformNode; label: Mesh; tex: DynamicTexture; mat: Sta
 export function createTttView(): MinigameView {
   let st: TState | null = null;
   let guns: GunView | null = null;
-  let myRole: TttRole | null = null;
-  const mates = new Set<number>();
+  /** the secret role of each LOCAL player (from that player's private events) */
+  const roles = new Map<number, { r: TttRole; mates: Set<number> }>();
   let det = -1;
   let win: 'T' | 'I' | null = null;
   let endRoles: Record<string, TttRole> | null = null;
-  let roleShownAt = -1;
-  let lastReq = -9;
   const bodies = new Map<number, Body>();
   const mats: StandardMaterial[] = [];
   const meshes: (Mesh | TransformNode)[] = [];
   const lights: PointLight[] = [];
   const dimmed: { l: Light; i: number }[] = [];
-  let bannerEl: HTMLDivElement | null = null, badgeEl: HTMLDivElement | null = null, infoEl: HTMLDivElement | null = null;
-  let endEl: HTMLDivElement | null = null, deadEl: HTMLDivElement | null = null;
-  let lastBanner = '', lastBadge = '', lastInfo = '', lastEnd = '', lastDead = '';
 
   const roleOf = (id: number): TttRole | undefined => endRoles?.[String(id)] ?? st?.rv?.[String(id)] ?? (id === det ? 'D' : undefined);
 
@@ -120,16 +117,20 @@ export function createTttView(): MinigameView {
   return {
     mount(ctx) {
       const s = ctx.scene;
+      // opts get the asking seat's context: `c.myId` is that player (and its role)
       guns = new GunView({
         weapon: stdWeapon,
         loadout: [W_RIFLE, W_SHOTGUN],
         respawn: null,
         killFeed: false,
         color: (c, id) => c.color(id),
-        markColor: (_c, id) => (myRole === 'T' && mates.has(id) ? ROLE_COLOR.T : id === det ? ROLE_COLOR.D : null),
+        markColor: (c, id) => {
+          const mine = roles.get(c.myId);
+          return mine?.r === 'T' && mine.mates.has(id) ? ROLE_COLOR.T : id === det ? ROLE_COLOR.D : null;
+        },
         canFire: (c) => c.playTime() >= TTT.prep && !win,
         maxHp: (c) => (c.myId === det ? TTT.detectiveHp : TTT.hp),
-        hpColor: () => (myRole ? ROLE_COLOR[myRole] : '#b8c2d6'),
+        hpColor: (c) => { const r = roles.get(c.myId)?.r; return r ? ROLE_COLOR[r] : '#b8c2d6'; },
       });
       guns.mount(ctx);
       // ---- dim mansion: less daylight, warm lamps ----
@@ -153,16 +154,6 @@ export function createTttView(): MinigameView {
       lampMat.disableLighting = true;
       mats.push(lampMat);
       ctx.arena.objects.forEach((o, i) => { if (o.tag === 'lamp' && ctx.meshes[i]) ctx.meshes[i]!.material = lampMat; });
-      // ---- HUD ----
-      const root = guns.root;
-      if (!root) return;
-      const div = (css: string) => { const d = document.createElement('div'); d.style.cssText = css; return d; };
-      bannerEl = div('position:absolute;top:27%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;text-shadow:0 3px 8px rgba(0,0,0,0.7);font:800 20px system-ui,sans-serif;transition:opacity 0.3s;');
-      badgeEl = div('position:absolute;bottom:88px;left:50%;transform:translateX(-50%);font:800 16px system-ui,sans-serif;');
-      infoEl = div('position:absolute;top:110px;left:16px;color:#fff;font:700 15px system-ui,sans-serif;text-shadow:0 1px 3px #000;background:rgba(14,20,36,0.55);padding:5px 12px;border-radius:9px;');
-      deadEl = div('position:absolute;top:30%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;font:800 26px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.7);display:none;');
-      endEl = div('position:absolute;top:150px;left:16px;text-align:center;color:#fff;background:rgba(14,18,32,0.86);border-radius:16px;padding:16px 26px;display:none;min-width:300px;box-shadow:0 8px 30px rgba(0,0,0,0.5);');
-      root.append(bannerEl, badgeEl, infoEl, deadEl, endEl);
     },
 
     state(ctx, s) {
@@ -176,93 +167,133 @@ export function createTttView(): MinigameView {
     event(ctx, e) {
       if (!guns) return;
       guns.event(ctx, e);
-      const ev = e as { k: string; id?: number; v?: number; r?: TttRole; m?: number[]; by?: number; p?: number[]; win?: 'T' | 'I'; roles?: Record<string, TttRole> };
-      if (ev.k === 'role' && ev.r && ROLE_NAME[ev.r]) {
-        const first = !myRole;
-        myRole = ev.r;
-        mates.clear();
-        for (const m of ev.m ?? []) mates.add(m);
-        if (first) {
-          roleShownAt = Math.max(TTT.prep, ctx.playTime());
-          ctx.audio.play(ev.r === 'T' ? 'trapSet' : 'reveal', { gain: 0.9 });
-        }
-      } else if (ev.k === 'det' && typeof ev.id === 'number') {
+      const ev = e as { k: string; id?: number; v?: number; by?: number; p?: number[]; win?: 'T' | 'I'; roles?: Record<string, TttRole>; r?: TttRole };
+      if (ev.k === 'det' && typeof ev.id === 'number') {
         det = ev.id;
       } else if (ev.k === 'k' && ev.v !== undefined && ev.p) {
         addBody(ctx, ev.v, ev.p);
       } else if (ev.k === 'found' && ev.id !== undefined && ev.r && ROLE_NAME[ev.r]) {
-        const by = ev.by ?? -1;
-        guns.addFeed(`🔍 ${by >= 0 ? guns.nameHtml(ctx, by) + ' fand ' : ''}${guns.nameHtml(ctx, ev.id)}: <b style="color:${ROLE_COLOR[ev.r]}">${ROLE_NAME[ev.r]}</b>`, 8);
-        ctx.audio.play('reveal', { gain: 0.6, at: ctx.posOf(by) });
+        ctx.audio.play('reveal', { gain: 0.6, at: ctx.posOf(ev.by ?? -1) });
       } else if (ev.k === 'end' && ev.win) {
         win = ev.win;
         endRoles = ev.roles ?? null;
-        const mine = myRole === 'T' ? 'T' : 'I';
-        ctx.audio.play(mine === ev.win ? 'trophy' : 'coinLoss', { gain: 0.8 });
       }
-    },
-
-    action(ctx, a, slot) {
-      guns?.action(ctx, a, slot);
     },
 
     update(ctx, dt) {
       if (!guns) return;
       guns.update(ctx, dt);
-      const meta = ctx.meta();
-      const t = ctx.playTime();
-      const playing = meta.stage === 'play';
-      // role lost (reload)? ask again
-      if (playing && !myRole && t > TTT.prep + 0.5 && guns.clock - lastReq > 2) { lastReq = guns.clock; ctx.send({ role: 1 }); }
       for (const [id, b] of bodies) drawLabel(ctx, id, b, roleOf(id));
-      if (!bannerEl || !badgeEl || !infoEl || !endEl || !deadEl) return;
-      const n = meta.participants.length, nT = tttTraitors(n);
-      // banner: intro / prep countdown / role reveal
-      let banner = '';
-      if (playing && t < TTT.prep) {
-        const left = Math.max(0, Math.ceil(TTT.prep - Math.max(0, t)));
-        banner = `<div style="font:900 38px system-ui,sans-serif">Vorbereitung${playing ? ` · ${left}` : ''}</div>` +
-          `<div style="margin-top:6px">Verteilt euch! ${nT ? `${nT} Verräter ${nT > 1 ? 'sind' : 'ist'} unter euch.` : 'Niemand ist verdächtig …'}</div>`;
-      } else if (playing && myRole && roleShownAt >= 0 && t - roleShownAt < 4) {
-        const mateNames = [...mates].map((id) => `<b style="color:${ROLE_COLOR.T}">${esc(ctx.name(id))}</b>`).join(', ');
-        banner = `<div style="margin-bottom:10px">Du bist</div><div style="font:900 52px system-ui,sans-serif">${roleTag(myRole, true)}</div>` +
-          `<div style="margin-top:10px;font:700 18px system-ui,sans-serif">${myRole === 'T' ? `Erledige heimlich alle anderen!${mateNames ? `<br>Mitverräter: ${mateNames}` : ''}`
-            : myRole === 'D' ? 'Alle kennen dich. Finde die Verräter!' : 'Überlebe und finde die Verräter!'}</div>`;
-      }
-      if (banner !== lastBanner) { bannerEl.innerHTML = banner; lastBanner = banner; }
-      const iAmOut = meta.out.includes(ctx.myId);
-      const badge = myRole && playing && !iAmOut && !win ? roleTag(myRole) : '';
-      if (badge !== lastBadge) { badgeEl.innerHTML = badge; lastBadge = badge; }
-      const alive = st?.n ?? n - meta.out.length;
-      const info = `👥 ${alive} am Leben${det >= 0 ? ` · Detektiv: ${guns.nameHtml(ctx, det, ROLE_COLOR.D)}` : ''}`;
-      if (info !== lastInfo) { infoEl.innerHTML = info; lastInfo = info; }
-      // dead
-      let dead = '';
-      if (playing && iAmOut && !win) {
-        dead = `💀 Du bist tot${guns.killerId >= 0 ? `<div style="font:700 18px system-ui,sans-serif;margin-top:6px">Erwischt von ${guns.nameHtml(ctx, guns.killerId)}</div>` : ''}` +
-          '<div style="font:600 15px system-ui,sans-serif;margin-top:6px;opacity:0.85">Du schaust zu – nichts verraten!</div>';
-      }
-      if (dead !== lastDead) { deadEl.innerHTML = dead; deadEl.style.display = dead ? '' : 'none'; lastDead = dead; }
-      // round end panel
-      let end = '';
-      if (win) {
-        const rows = [...meta.participants].sort((a, b) => (roleOf(a) === 'T' ? 0 : 1) - (roleOf(b) === 'T' ? 0 : 1)).map((id) => {
-          const r = roleOf(id) ?? 'I';
-          const out = meta.out.includes(id);
-          return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;margin:4px 0;font:700 16px system-ui,sans-serif">` +
-            `<span style="opacity:${out ? 0.6 : 1}">${out ? '✝ ' : ''}${guns!.nameHtml(ctx, id)}</span>${roleTag(r)}</div>`;
-        }).join('');
-        end = `<div style="font:900 30px system-ui,sans-serif;color:${win === 'T' ? ROLE_COLOR.T : ROLE_COLOR.I};margin-bottom:10px">${win === 'T' ? 'Die Verräter gewinnen!' : 'Die Unschuldigen gewinnen!'}</div>${rows}`;
-      }
-      if (end !== lastEnd) { endEl.innerHTML = end; endEl.style.display = end ? '' : 'none'; lastEnd = end; }
     },
 
-    hud(ctx) {
-      const meta = ctx.meta();
-      if (meta.stage !== 'play' || ctx.playTime() < TTT.prep) return 'Vorbereitung – verteilt euch!';
-      if (win) return win === 'T' ? 'Die Verräter gewinnen!' : 'Die Unschuldigen gewinnen!';
-      if (meta.out.includes(ctx.myId)) return 'Tot · Zuschauen';
-      return myRole ? `Du bist ${ROLE_NAME[myRole]}` : '';
+    seat(): SeatView {
+      const g = guns!.seat();
+      let roleShownAt = -1;
+      let lastReq = -9;
+      let bannerEl: HTMLDivElement | null = null, badgeEl: HTMLDivElement | null = null, infoEl: HTMLDivElement | null = null;
+      let endEl: HTMLDivElement | null = null, deadEl: HTMLDivElement | null = null;
+      let lastBanner = '', lastBadge = '', lastInfo = '', lastEnd = '', lastDead = '';
+      return {
+        mount(sc) {
+          g.mount(sc);
+          const root = g.root;
+          if (!root) return;
+          const div = (css: string) => { const d = document.createElement('div'); d.style.cssText = css; return d; };
+          bannerEl = div('position:absolute;top:27%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;text-shadow:0 3px 8px rgba(0,0,0,0.7);font:800 20px system-ui,sans-serif;transition:opacity 0.3s;');
+          badgeEl = div('position:absolute;bottom:88px;left:50%;transform:translateX(-50%);font:800 16px system-ui,sans-serif;');
+          infoEl = div('position:absolute;top:110px;left:16px;color:#fff;font:700 15px system-ui,sans-serif;text-shadow:0 1px 3px #000;background:rgba(14,20,36,0.55);padding:5px 12px;border-radius:9px;');
+          deadEl = div('position:absolute;top:30%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;font:800 26px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.7);display:none;');
+          endEl = div('position:absolute;top:150px;left:16px;text-align:center;color:#fff;background:rgba(14,18,32,0.86);border-radius:16px;padding:16px 26px;display:none;min-width:300px;box-shadow:0 8px 30px rgba(0,0,0,0.5);');
+          root.append(bannerEl, badgeEl, infoEl, deadEl, endEl);
+        },
+
+        event(sc, e, priv) {
+          g.event(sc, e);
+          const ev = e as { k: string; id?: number; r?: TttRole; m?: number[]; by?: number; win?: 'T' | 'I' };
+          if (priv && ev.k === 'role' && ev.r && ROLE_NAME[ev.r]) {
+            // my secret role: only ever from my own private events
+            const first = !roles.has(sc.myId);
+            roles.set(sc.myId, { r: ev.r, mates: new Set(ev.m ?? []) });
+            if (first) {
+              roleShownAt = Math.max(TTT.prep, sc.playTime());
+              sc.audio.play(ev.r === 'T' ? 'trapSet' : 'reveal', { gain: 0.9 });
+            }
+          } else if (ev.k === 'found' && ev.id !== undefined && ev.r && ROLE_NAME[ev.r]) {
+            const by = ev.by ?? -1;
+            g.addFeed(`🔍 ${by >= 0 ? g.nameHtml(sc, by) + ' fand ' : ''}${g.nameHtml(sc, ev.id)}: <b style="color:${ROLE_COLOR[ev.r]}">${ROLE_NAME[ev.r]}</b>`, 8);
+          } else if (ev.k === 'end' && ev.win) {
+            const mine = roles.get(sc.myId)?.r === 'T' ? 'T' : 'I';
+            sc.audio.play(mine === ev.win ? 'trophy' : 'coinLoss', { gain: 0.8 });
+          }
+        },
+
+        action(sc, a, slot) { g.action(sc, a, slot); },
+
+        update(sc, dt) {
+          g.update(sc, dt);
+          const meta = sc.meta();
+          const t = sc.playTime();
+          const playing = meta.stage === 'play';
+          const mine = roles.get(sc.myId);
+          const myRole = mine?.r ?? null;
+          // role lost (reload / joined late)? ask again
+          if (playing && !myRole && t > TTT.prep + 0.5 && g.clock - lastReq > 2) { lastReq = g.clock; sc.send({ role: 1 }); }
+          if (!bannerEl || !badgeEl || !infoEl || !endEl || !deadEl) return;
+          const n = meta.participants.length, nT = tttTraitors(n);
+          // banner: intro / prep countdown / role reveal
+          let banner = '';
+          if (playing && t < TTT.prep) {
+            const left = Math.max(0, Math.ceil(TTT.prep - Math.max(0, t)));
+            banner = `<div style="font:900 38px system-ui,sans-serif">Vorbereitung · ${left}</div>` +
+              `<div style="margin-top:6px">Verteilt euch! ${nT ? `${nT} Verräter ${nT > 1 ? 'sind' : 'ist'} unter euch.` : 'Niemand ist verdächtig …'}</div>`;
+          } else if (playing && myRole && roleShownAt >= 0 && t - roleShownAt < 4) {
+            const mateNames = [...mine!.mates].map((id) => `<b style="color:${ROLE_COLOR.T}">${esc(sc.name(id))}</b>`).join(', ');
+            banner = `<div style="margin-bottom:10px">Du bist</div><div style="font:900 52px system-ui,sans-serif">${roleTag(myRole, true)}</div>` +
+              `<div style="margin-top:10px;font:700 18px system-ui,sans-serif">${myRole === 'T' ? `Erledige heimlich alle anderen!${mateNames ? `<br>Mitverräter: ${mateNames}` : ''}`
+                : myRole === 'D' ? 'Alle kennen dich. Finde die Verräter!' : 'Überlebe und finde die Verräter!'}</div>`;
+          }
+          if (banner !== lastBanner) { bannerEl.innerHTML = banner; lastBanner = banner; }
+          const iAmOut = meta.out.includes(sc.myId);
+          const badge = myRole && playing && !iAmOut && !win ? roleTag(myRole) : '';
+          if (badge !== lastBadge) { badgeEl.innerHTML = badge; lastBadge = badge; }
+          const alive = st?.n ?? n - meta.out.length;
+          const info = `👥 ${alive} am Leben${det >= 0 ? ` · Detektiv: ${g.nameHtml(sc, det, ROLE_COLOR.D)}` : ''}`;
+          if (info !== lastInfo) { infoEl.innerHTML = info; lastInfo = info; }
+          // dead
+          let dead = '';
+          if (playing && iAmOut && !win) {
+            dead = `💀 Du bist tot${g.killerId >= 0 ? `<div style="font:700 18px system-ui,sans-serif;margin-top:6px">Erwischt von ${g.nameHtml(sc, g.killerId)}</div>` : ''}` +
+              '<div style="font:600 15px system-ui,sans-serif;margin-top:6px;opacity:0.85">Du schaust zu – nichts verraten!</div>';
+          }
+          if (dead !== lastDead) { deadEl.innerHTML = dead; deadEl.style.display = dead ? '' : 'none'; lastDead = dead; }
+          // round end panel
+          let end = '';
+          if (win) {
+            const rows = [...meta.participants].sort((a, b) => (roleOf(a) === 'T' ? 0 : 1) - (roleOf(b) === 'T' ? 0 : 1)).map((id) => {
+              const r = roleOf(id) ?? 'I';
+              const out = meta.out.includes(id);
+              return `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;margin:4px 0;font:700 16px system-ui,sans-serif">` +
+                `<span style="opacity:${out ? 0.6 : 1}">${out ? '✝ ' : ''}${g.nameHtml(sc, id)}</span>${roleTag(r)}</div>`;
+            }).join('');
+            end = `<div style="font:900 30px system-ui,sans-serif;color:${win === 'T' ? ROLE_COLOR.T : ROLE_COLOR.I};margin-bottom:10px">${win === 'T' ? 'Die Verräter gewinnen!' : 'Die Unschuldigen gewinnen!'}</div>${rows}`;
+          }
+          if (end !== lastEnd) { endEl.innerHTML = end; endEl.style.display = end ? '' : 'none'; lastEnd = end; }
+        },
+
+        hud(sc) {
+          const meta = sc.meta();
+          if (meta.stage !== 'play' || sc.playTime() < TTT.prep) return 'Vorbereitung – verteilt euch!';
+          if (win) return win === 'T' ? 'Die Verräter gewinnen!' : 'Die Unschuldigen gewinnen!';
+          if (meta.out.includes(sc.myId)) return 'Tot · Zuschauen';
+          const r = roles.get(sc.myId)?.r;
+          return r ? `Du bist ${ROLE_NAME[r]}` : '';
+        },
+
+        dispose(sc) {
+          g.dispose(sc);
+          bannerEl = badgeEl = infoEl = endEl = deadEl = null;
+        },
+      };
     },
 
     dispose() {
@@ -278,9 +309,7 @@ export function createTttView(): MinigameView {
       meshes.length = 0;
       for (const m of mats) m.dispose();
       mats.length = 0;
-      st = null; myRole = null; mates.clear(); det = -1; win = null; endRoles = null; roleShownAt = -1;
-      bannerEl = badgeEl = infoEl = endEl = deadEl = null;
-      lastBanner = lastBadge = lastInfo = lastEnd = lastDead = '';
+      st = null; roles.clear(); det = -1; win = null; endRoles = null;
     },
   };
 }
