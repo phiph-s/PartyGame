@@ -742,7 +742,8 @@ engine.runRenderLoop(() => {
 
   watchPads(dt);
   for (const s of seats) s.input.beginFrame();
-  if (hud.overlayVisible && p0.net.status === 'connected' && kbm.padStartPressed()) hud.hideOverlay();
+  // A/Start on seat 0's pad (re)activates controller play: on the pause overlay, or whenever seat 0 has no live input
+  if ((hud.overlayVisible || !kbm.enabled) && !menu.visible && p0.net.status === 'connected' && kbm.padStartPressed()) hud.hideOverlay();
 
   for (const s of seats) {
     const edges = s.readInput(dt);

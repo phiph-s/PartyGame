@@ -231,7 +231,9 @@ export class Input implements InputSource {
           if (KEYMAP[e.code] === 'jump') this.core.jumpTicks = Math.max(this.core.jumpTicks, 6);
         }
       }
-      this.padActive = false;
+      // switching to the keyboard only counts while it can actually play (pointer locked); a stray
+      // key event (a shortcut, a controller driver sending keys) must not cut off controller play
+      if (this.locked && KEYMAP[e.code]) this.padActive = false;
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => { this.held.clear(); this.mouseButtons = 0; });
