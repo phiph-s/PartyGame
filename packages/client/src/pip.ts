@@ -11,7 +11,8 @@ import type { RemoteView } from './remotes.ts';
  * Rendered as a second active camera into a corner viewport.
  */
 
-const WIDTH_FRAC = 0.3, MAX_W = 440, MARGIN = 16, BOTTOM = 18;
+/** 30% of the screen width (WQHD: ~770 px), but never taller than 40% of the screen */
+const WIDTH_FRAC = 0.3, MAX_H_FRAC = 0.4, MIN_W = 260, MARGIN = 16, BOTTOM = 18;
 const BASE_FOV = 1.6; // horizontal, a bit wider than the main view: small window
 
 export class PipCamera {
@@ -49,7 +50,7 @@ export class PipCamera {
   /** Keep the 3D viewport and the DOM frame in the same spot. */
   private layout() {
     const W = window.innerWidth, H = window.innerHeight;
-    const w = Math.min(MAX_W, W * WIDTH_FRAC), h = (w * 9) / 16;
+    const w = Math.max(Math.min(MIN_W, W - 2 * MARGIN), Math.min(W * WIDTH_FRAC, (H * MAX_H_FRAC * 16) / 9)), h = (w * 9) / 16;
     this.camera.viewport = new Viewport((W - MARGIN - w) / W, BOTTOM / H, w / W, h / H);
     Object.assign(this.frame.style, { width: `${w}px`, height: `${h}px`, right: `${MARGIN}px`, bottom: `${BOTTOM}px` });
   }
