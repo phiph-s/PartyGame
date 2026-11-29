@@ -118,7 +118,7 @@ export function createMazeView(): MinigameView {
       const geo = (k: string) => { let g = groups.get(k); if (!g) { g = new Geo(); groups.set(k, g); } return g; };
       for (const o of ctx.arena.objects) {
         if (o.visible !== false || !o.tag) continue;
-        if (o.tag.startsWith('mzL')) geo(o.tag).add(o);
+        if (o.tag.startsWith('mzL')) geo(o.tag).add(o, 1, false); // with undersides: upper floors are ceilings when you look up
         else if (o.tag === 'mzD') geo('deco').add(o);
         else if (o.tag === 'mzJ' || o.tag === 'mzS') geo('pads').add(o);
       }

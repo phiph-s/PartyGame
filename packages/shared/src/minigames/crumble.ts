@@ -7,7 +7,7 @@ import { ARENA_ORIGIN, type ArenaDef, type ArenaObject, type MinigameDef } from 
 
 export const CRUMBLE = {
   tileRadius: 1.25,
-  rings: 4,
+  rings: 6,
   /** seconds a tile survives after first being stepped on */
   crumbleDelay: 0.75,
   /** after this many seconds untouched tiles start dropping randomly too */
@@ -41,12 +41,12 @@ export const crumble: MinigameDef = {
       }
     }
     // spectator balcony
-    objects.push({ kind: 'box', x: ox, y: oy + 6, z: oz - 16, hx: 5, hy: 0.3, hz: 2, color: '#c9c2b4', tag: 'spectator' });
+    objects.push({ kind: 'box', x: ox, y: oy + 8, z: oz - 21, hx: 5, hy: 0.3, hz: 2, color: '#c9c2b4', tag: 'spectator' });
     const spawns = [];
     for (let i = 0; i < 8; i++) {
       const a = (i / 8) * Math.PI * 2;
-      spawns.push({ x: ox + Math.cos(a) * 5.5, y: oy + 1.5, z: oz + Math.sin(a) * 5.5 });
+      spawns.push({ x: ox + Math.cos(a) * 8, y: oy + 1.5, z: oz + Math.sin(a) * 8 });
     }
-    return { objects, spawns, spectator: { x: ox, y: oy + 7.5, z: oz - 16 }, killY: oy - 10 };
+    return { objects, spawns, spectator: { x: ox, y: oy + 9.5, z: oz - 21 }, killY: oy - 10 };
   },
 };

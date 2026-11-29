@@ -39,7 +39,7 @@ export function createCrumble(): MinigameServer {
       }
       // sudden death: random untouched tiles start crumbling too
       if (ctx.time > CRUMBLE.suddenDeathAt && ctx.time >= nextRandom) {
-        nextRandom = ctx.time + Math.max(0.25, 1.2 - (ctx.time - CRUMBLE.suddenDeathAt) * 0.03);
+        nextRandom = ctx.time + Math.max(0.12, 0.6 - (ctx.time - CRUMBLE.suddenDeathAt) * 0.015); // bigger floor: drop faster
         const candidates = tiles.filter((i) => ctx.isObjectOn(i) && !touched.has(i));
         if (candidates.length) { touched.set(candidates[Math.floor(ctx.rnd() * candidates.length)], ctx.time); changed = true; }
         if (ctx.time > CRUMBLE.suddenDeathAt) ctx.setStatus('Der Boden zerfällt!');
