@@ -1,6 +1,6 @@
-import { Color3, Mesh, MeshBuilder, StandardMaterial, VertexBuffer, type Scene } from '@babylonjs/core';
+import { Color3, Mesh, MeshBuilder, StandardMaterial, VertexBuffer, type InstancedMesh, type Scene } from '@babylonjs/core';
 import {
-  K_BALL, K_BARREL, K_BOULDER, K_CAR, K_LOG, KINDS, UH, UH_TOTAL, obstacleEndTime, obstaclePose, surfaceY,
+  K_BALL, K_BARREL, K_BOULDER, K_CAR, K_LOG, KINDS, UH, UH_TOTAL, obstacleEndTime, obstaclePose, slopeAt, surfaceY,
   type Obstacle, type ObstaclePose,
 } from '@party/shared/minigames/uphill.ts';
 import { Boom } from './coinrain.ts';
@@ -13,10 +13,10 @@ import type { MgViewContext, MinigameView } from './types.ts';
  * edge of the screen (everyone's position on the mountain) and a red flash when you get hit.
  */
 
-interface Slot { o: Obstacle | null; k: number; mesh: Mesh; extra: Mesh | null; mat: StandardMaterial; passed: boolean; broke: boolean }
+interface Slot { o: Obstacle | null; k: number; mesh: Mesh; extra: Mesh | null; mat: StandardMaterial; passed: boolean; broke: boolean; warn: InstancedMesh | null }
 interface Wire { o: Obstacle[]; f: number[]; h: Record<string, number> }
 
-const POOL = [16, 18, 10, 8, 14];
+const POOL = [44, 38, 22, 10, 16]; // sky drops (snowballs, barrels, boulders) rain all game long
 const CAR_COLORS = ['#ff5a5f', '#3d9bff', '#ffd23f', '#9be27a', '#c47dff'];
 const BARREL_COLORS = ['#e0583e', '#3f7fd6', '#e8b33a', '#4fb36a', '#d65aa8'];
 
@@ -146,7 +146,7 @@ export function createUphillView(): MinigameView {
     mesh.setEnabled(false);
     meshes.push(mesh);
     if (extra) meshes.push(extra);
-    return { o: null, k, mesh, extra, mat, passed: false, broke: false };
+    return { o: null, k, mesh, extra, mat, passed: false, broke: false, warn: null };
   };
 
   const add = (ctx: MgViewContext, o: Obstacle) => {
@@ -161,19 +161,35 @@ export function createUphillView(): MinigameView {
     s.mesh.rotation.set(0, o.k === K_BOULDER ? o.c : 0, 0);
     if (clock >= sndSpawn) {
       sndSpawn = clock + 0.15;
-      ctx.audio.play('diceThrow', { at: { x: o.x, y: surfaceY(UH.spawnZ) + 6, z: UH.spawnZ }, gain: 0.5, pitch: o.k === K_CAR ? 0.5 : 0.7 });
+      const z0 = o.z ?? UH.spawnZ;
+      ctx.audio.play('diceThrow', { at: { x: o.x, y: surfaceY(z0) + 6, z: z0 }, gain: 0.5, pitch: o.k === K_CAR ? 0.5 : 0.7 });
     }
   };
 
-  const release = (s: Slot) => { s.o = null; s.mesh.setEnabled(false); };
+  const release = (s: Slot) => { s.o = null; s.mesh.setEnabled(false); s.warn?.setEnabled(false); };
 
   return {
     mount(ctx) {
       const scene = ctx.scene;
       boom = new Boom(scene);
+      // landing warning for sky drops: a dark disc on the road that grows until impact (instanced)
+      const warnBase = MeshBuilder.CreateCylinder('uhWarn', { diameter: 2, height: 0.02, tessellation: 14 }, scene);
+      const wm = mk(scene, '#3a0d10', 0);
+      wm.alpha = 0.5;
+      wm.disableLighting = true;
+      wm.emissiveColor = new Color3(0.35, 0.05, 0.05);
+      warnBase.material = wm;
+      warnBase.isPickable = false;
+      warnBase.setEnabled(false);
+      meshes.push(warnBase);
       for (let k = 0; k < POOL.length; k++) for (let i = 0; i < POOL[k]; i++) {
         const s = build(scene, k, i);
         ctx.shadow.addShadowCaster(s.mesh, true);
+        if (k !== K_CAR && k !== K_LOG) {
+          s.warn = warnBase.createInstance('uhWarnI');
+          s.warn.isPickable = false;
+          s.warn.setEnabled(false);
+        }
         slots.push(s);
       }
       ctx.arena.objects.forEach((o, i) => {
@@ -257,6 +273,19 @@ export function createUphillView(): MinigameView {
         obstaclePose(o, Math.max(now, o.t), pose);
         const u = now - o.t;
         s.mesh.setEnabled(u > -0.05);
+        // sky drop: shadow on the road where it will land
+        if (s.warn) {
+          const D = o.dd ?? 0;
+          const show = D > 0 && u > -0.05 && u < D;
+          if (s.warn.isEnabled() !== show) s.warn.setEnabled(show);
+          if (show) {
+            const z0 = o.z ?? UH.spawnZ, k = Math.max(0, u) / D;
+            const r = KINDS[o.k].lat * (0.45 + 0.75 * k);
+            s.warn.position.set(o.x, surfaceY(z0) + 0.05, z0);
+            s.warn.rotation.x = -slopeAt(z0);
+            s.warn.scaling.set(r, 1, r);
+          }
+        }
         // appear: grow in the hopper
         const grow = Math.min(1, Math.max(0.05, u / 0.25));
         s.mesh.scaling.setAll(grow);

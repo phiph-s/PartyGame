@@ -1,7 +1,7 @@
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS } from '@party/shared/movement.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import {
-  CHECKPOINTS, K_BALL, K_BARREL, K_BOULDER, K_CAR, K_LOG, KINDS, UH, UH_TOTAL, obstacleEnd, obstacleEndTime, obstaclePose, surfaceY,
+  CHECKPOINTS, K_BALL, K_BARREL, K_BOULDER, K_CAR, K_LOG, KINDS, RAIN, SEGMENTS, UH, UH_TOTAL, obstacleEnd, obstacleEndTime, obstaclePose, surfaceY,
   type Obstacle, type ObstaclePose,
 } from '@party/shared/minigames/uphill.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
@@ -10,9 +10,11 @@ type Pattern = 'single' | 'logs' | 'cars' | 'zigzag' | 'boulders' | 'aimed' | 'm
 
 /**
  * Gipfelsturm: obstacles roll down the mountain road in waves.
- * Intensity p = 0 → 1 over UH.ramp seconds: wave break 2.3 s → 0.7 s, speed 8.5 → 14 m/s,
+ * Intensity p = 0 → 1 over UH.ramp seconds: wave break 1.5 s → 0.6 s, speed 8.5 → 14 m/s,
  * patterns unlock with p (single → logs → cars → zigzag → aimed → boulders → mixed). Car rows always
  * leave two neighbouring lanes free, log rows are low enough to jump.
+ * On top of the waves from the summit gate, single objects rain from the sky onto the whole road
+ * all game long (`rain`), a shadow on the ground shows where they land.
  * Hit = obstacle shape vs player capsule → knockback downhill (+ up, a bit sideways), 1 s stun,
  * short immunity. Falling off (below the road surface or killY) → respawn on the landing below.
  * Reaching the summit = finished (finish order); the rest are ranked by the best height reached.
@@ -26,7 +28,7 @@ export function createUphill(): MinigameServer {
   const immune = new Map<number, number>();
   const best = new Map<number, number>();
   const finish: number[] = [];
-  let seq = 0, nextWave = 2.2, wave = 0;
+  let seq = 0, nextWave = 1.0, wave = 0, nextRain = 0.3, lastPublish = -9;
   let lastPattern: Pattern = 'single';
   let dirty = true;
   let lastStatus = '';
@@ -34,14 +36,16 @@ export function createUphill(): MinigameServer {
   const r2 = (v: number) => Math.round(v * 100) / 100;
   const lerp = (a: number, b: number, k: number) => a + (b - a) * k;
 
-  const publish = (ctx: MinigameContext) => {
-    if (!dirty) return;
+  /** full state (for late joiners / reconnects; spawns go out as events) at most twice a second */
+  const publish = (ctx: MinigameContext, force = false) => {
+    if (!dirty || (!force && ctx.time - lastPublish < 0.5)) return;
     dirty = false;
+    lastPublish = ctx.time;
     ctx.setState({ o: obs, f: finish, h: Object.fromEntries([...best].map(([id, h]) => [id, Math.round(h * 10) / 10])) });
   };
 
   const add = (ctx: MinigameContext, k: number, x: number, v: number, t0: number, extra: Partial<Obstacle> = {}) => {
-    const o: Obstacle = { i: ++seq, t: r2(t0), k, x: r2(x), v: r2(v), c: Math.floor(ctx.rnd() * 5), e: r2(obstacleEnd(k, x)), ...extra };
+    const o: Obstacle = { i: ++seq, t: r2(t0), k, x: r2(x), v: r2(v), c: Math.floor(ctx.rnd() * 5), e: r2(obstacleEnd(k, x, extra.z ?? UH.spawnZ)), ...extra };
     obs.push(o);
     hitBy.set(o.i, new Set());
     ctx.emit({ k: 'o', o });
@@ -151,7 +155,32 @@ export function createUphill(): MinigameServer {
     }
     // the side paths get the odd snowball later on
     if (p > 0.25 && ctx.rnd() < 0.25 + p * 0.3) add(ctx, K_BALL, UH.sideLanes[Math.floor(ctx.rnd() * 2)], vj(1.05), at(0.2 + ctx.rnd() * 0.6));
-    nextWave = tEnd + lerp(2.3, 0.7, p) * (0.85 + ctx.rnd() * 0.3);
+    nextWave = tEnd + lerp(1.5, 0.6, p) * (0.85 + ctx.rnd() * 0.3);
+  };
+
+  /**
+   * Rain: single snowballs / barrels / boulders falling from the sky onto the whole road all game
+   * long, mostly a little above the climbers (so there's always something coming), some anywhere.
+   * Every ~0.45 s at the start, ~0.16 s at full intensity (a bit more with more climbers).
+   */
+  const rain = (ctx: MinigameContext) => {
+    const t = ctx.time;
+    const p = Math.min(1, t / UH.ramp);
+    const zMin = SEGMENTS[1].z0 + 2, zMax = UH.spawnZ - 2;
+    const climbers = leaders(ctx);
+    let z: number;
+    if (climbers.length && ctx.rnd() < 0.65) {
+      const c = climbers[Math.floor(ctx.rnd() * climbers.length)].c!;
+      z = c.pz + 5 + ctx.rnd() * 24;
+    } else z = zMin + ctx.rnd() * (zMax - zMin);
+    z = Math.max(zMin, Math.min(zMax, z));
+    const x = (ctx.rnd() * 2 - 1) * (UH.halfW - 0.8);
+    const r = ctx.rnd();
+    const k = r < 0.5 ? K_BALL : r < 0.85 ? K_BARREL : K_BOULDER;
+    const v = lerp(7, 12, p) * (0.85 + ctx.rnd() * 0.3) * (k === K_BOULDER ? 0.85 : 1);
+    add(ctx, k, x, v, t, { z: r2(z), dh: RAIN.dropH, dd: RAIN.drop, ...(k === K_BOULDER ? { b: r2(0.5 + ctx.rnd() * 0.7) } : {}) });
+    const crowd = 0.8 + 0.1 * Math.min(6, ctx.alive().length);
+    nextRain = t + lerp(0.45, 0.16, p) / crowd * (0.7 + ctx.rnd() * 0.6);
   };
 
   /** landing below z (respawn point after a fall) */
@@ -181,7 +210,7 @@ export function createUphill(): MinigameServer {
 
     start(ctx) {
       obs = []; hitBy.clear(); immune.clear(); best.clear(); finish.length = 0;
-      seq = 0; wave = 0; nextWave = 2.0; lastPattern = 'single'; lastStatus = '';
+      seq = 0; wave = 0; nextWave = 1.0; nextRain = 0.3; lastPublish = -9; lastPattern = 'single'; lastStatus = '';
       for (const id of ctx.players) { best.set(id, 0); ctx.setScore(id, 0); }
       ctx.setStatus('Auf zum Gipfel!');
       dirty = true;
@@ -191,6 +220,7 @@ export function createUphill(): MinigameServer {
     tick(ctx) {
       const t = ctx.time;
       if (t >= nextWave) launch(ctx);
+      if (t >= nextRain) rain(ctx);
       // drop finished obstacles
       for (let i = obs.length - 1; i >= 0; i--) {
         if (t > obstacleEndTime(obs[i]) + 0.3) { hitBy.delete(obs[i].i); obs.splice(i, 1); dirty = true; }
@@ -218,11 +248,12 @@ export function createUphill(): MinigameServer {
           ctx.setScore(id, Math.round(UH_TOTAL) + (ctx.players.length - finish.length + 1) * 10);
           ctx.emit({ k: 'fin', id, n: finish.length });
           dirty = true;
+          publish(ctx, true);
         }
       }
       // obstacles vs players
       for (const o of obs) {
-        if (t < o.t + UH.drop) continue;
+        if (t < o.t + (o.dd ?? UH.drop)) continue;
         obstaclePose(o, t, pose);
         if (!pose.live) continue;
         const hits = hitBy.get(o.i)!;

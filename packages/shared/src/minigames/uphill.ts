@@ -111,13 +111,22 @@ export interface Obstacle {
   b?: number;
   /** z where it breaks (cover) or vanishes (bottom) */
   e: number;
+  /** start z (dropped from the sky somewhere on the road), absent = the summit gate (UH.spawnZ) */
+  z?: number;
+  /** drop height / drop seconds for sky drops (absent = the gate's UH.dropH / UH.drop) */
+  dh?: number;
+  dd?: number;
 }
 
+/** sky drops ("rain"): fall from high up onto any part of the road, a shadow warns where */
+export const RAIN = { dropH: 16, drop: 0.95 } as const;
+
 /** where an obstacle in lane x ends: first cover in its way, or the bottom */
-export function obstacleEnd(k: number, x: number): number {
+export function obstacleEnd(k: number, x: number, z0: number = UH.spawnZ): number {
   const K = KINDS[k];
   let e: number = UH.endZ;
   for (const c of COVERS) {
+    if (c.z + c.hd + K.len >= z0) continue; // dropped in below this cover
     if (Math.abs(x - c.x) < K.lat + c.hw - 0.15) e = Math.max(e, c.z + c.hd + K.len);
   }
   return e;
@@ -129,20 +138,21 @@ export interface ObstaclePose { x: number; y: number; z: number; pitch: number; 
 export function obstaclePose(o: Obstacle, t: number, out: ObstaclePose): ObstaclePose {
   const K = KINDS[o.k];
   const u = t - o.t;
+  const z0 = o.z ?? UH.spawnZ, D = o.dd ?? UH.drop;
   out.x = o.x;
-  if (u < UH.drop) {
-    const z = UH.spawnZ;
-    const k = Math.max(0, u) / UH.drop;
+  if (u < D) {
+    const z = z0;
+    const k = Math.max(0, u) / D;
     out.z = z;
-    out.y = surfaceY(z) + K.r + UH.dropH * (1 - k * k);
+    out.y = surfaceY(z) + K.r + (o.dh ?? UH.dropH) * (1 - k * k);
     out.pitch = 0;
     out.along = 0;
     out.live = false;
     out.done = false;
     return out;
   }
-  const d = (u - UH.drop) * o.v;
-  let z = UH.spawnZ - d;
+  const d = (u - D) * o.v;
+  let z = z0 - d;
   out.done = z < o.e;
   if (z < o.e) z = o.e;
   const a = slopeAt(z);
@@ -156,7 +166,7 @@ export function obstaclePose(o: Obstacle, t: number, out: ObstaclePose): Obstacl
 
 /** time when an obstacle reaches its end */
 export function obstacleEndTime(o: Obstacle): number {
-  return o.t + UH.drop + (UH.spawnZ - o.e) / o.v;
+  return o.t + (o.dd ?? UH.drop) + ((o.z ?? UH.spawnZ) - o.e) / o.v;
 }
 
 /** slab from (zA, yA) to (zB, yB) (top surface, climbing +z), thickness t, half width hw */
