@@ -2,11 +2,12 @@ import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, Vector3, t
 import { Spring } from '@party/shared/spring.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { SIMON, simonText, ZONES, zoneCenter, type SimonState } from '@party/shared/minigames/simon.ts';
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
 /*
  * Simon sagt view: the big command board (DynamicTexture) with a 3D countdown bar,
  * glowing target zones, trapdoors under players who failed, sounds and the HUD line.
+ * Split-screen: the screen-edge flash, own fail sound and the HUD line are per seat.
  */
 
 interface Trap { hole: Mesh; flapA: Mesh; flapB: Mesh; t: number; on: boolean }
@@ -26,9 +27,6 @@ export function createSimonView(): MinigameView {
   const zoneGlow: { mesh: Mesh; mat: StandardMaterial }[] = [];
   const traps: Trap[] = [];
   const punch = new Spring(4, 0.3, 1);
-  let flashEl: HTMLDivElement | null = null;
-  let flash = 0;
-  let flashColor = '255,60,60';
   let clock = 0;
   let lastBeep = -1;
   /** names of the last failers (for the board) */
@@ -172,9 +170,6 @@ export function createSimonView(): MinigameView {
         traps.push({ hole, flapA, flapB, t: 0, on: false });
       }
 
-      flashEl = document.createElement('div');
-      flashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0;z-index:5;';
-      document.body.appendChild(flashEl);
       drawBoard();
     },
 
@@ -206,21 +201,15 @@ export function createSimonView(): MinigameView {
         tr.flapA.rotation.z = 0; tr.flapB.rotation.z = 0;
         for (const m of [tr.hole, tr.flapA, tr.flapB]) m.setEnabled(true);
         ctx.audio.play('trapHit', { at: { x, y: oy, z }, gain: 0.9, pitch: 0.75 });
-        if (ev.id === ctx.myId) {
-          ctx.audio.play('damage', { gain: 0.6 });
-          flashColor = '255,50,50'; flash = 0.7;
-        }
       } else if (ev.k === 'res') {
         const f = ev.f ?? [];
         st = { ...st, ph: 'res', f, m: !!ev.m };
         failNames = f.map((id) => ctx.name(id));
         punch.impulse(-2);
-        const meOut = ctx.meta().out.includes(ctx.myId) || f.includes(ctx.myId);
+        // one sound for the screen: some local player is still in
+        const anyIn = ctx.locals().some((id) => !ctx.meta().out.includes(id) && !f.includes(id));
         if (ev.m) ctx.audio.play('heal', { gain: 0.7 });
-        else if (!meOut) {
-          ctx.audio.play(f.length ? 'coin' : 'click', { gain: 0.6, pitch: f.length ? 1.1 : 1.3 });
-          if (f.length) { flashColor = '90,255,130'; flash = Math.max(flash, 0.25); }
-        }
+        else if (anyIn) ctx.audio.play(f.length ? 'coin' : 'click', { gain: 0.6, pitch: f.length ? 1.1 : 1.3 });
       }
     },
 
@@ -266,26 +255,54 @@ export function createSimonView(): MinigameView {
         tr.flapB.rotation.z = -open * 1.5;
         if (tr.t > 2.0) { tr.on = false; for (const m of [tr.hole, tr.flapA, tr.flapB]) m.setEnabled(false); }
       }
-      if (flashEl) {
-        flash = Math.max(0, flash - dt * 1.5);
-        flashEl.style.opacity = flash.toFixed(3);
-        if (flash > 0) flashEl.style.background = `radial-gradient(ellipse at center, rgba(${flashColor},0) 35%, rgba(${flashColor},0.85) 100%)`;
-      }
     },
 
-    hud(ctx) {
-      const meta = ctx.meta();
-      const alive = meta.participants.length - meta.out.length;
-      if (meta.out.includes(ctx.myId)) return `Du bist raus · noch ${alive} im Spiel`;
-      if (st.ph === 'wait') return 'Gleich geht es los – nur bei „Simon sagt:“ gehorchen!';
-      if (st.ph === 'res') {
-        if (st.f.includes(ctx.myId) && !st.m) return 'Falsch! Ab durch die Falltür …';
-        return st.m ? 'Alle falsch – Gnade!' : `Richtig! · noch ${alive - (st.m ? 0 : st.f.length)} im Spiel`;
-      }
-      const left = Math.max(0, st.t1 - ctx.playTime());
-      const f = st.t1 > st.t0 ? left / (st.t1 - st.t0) : 0;
-      const n = Math.round(f * 10);
-      return `${st.p ? st.p + ' ' : ''}${simonText(st.c, st.a)}  ${'▰'.repeat(n)}${'▱'.repeat(10 - n)} ${left.toFixed(1)} s`;
+    seat(): SeatView {
+      let flashEl: HTMLDivElement | null = null;
+      let flash = 0;
+      let flashColor = '255,60,60';
+      return {
+        mount(sc) {
+          flashEl = document.createElement('div');
+          flashEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;z-index:5;';
+          sc.hudRoot.appendChild(flashEl);
+        },
+
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; f?: number[]; m?: boolean };
+          if (ev.k === 'fail' && ev.id === sc.myId) {
+            sc.audio.play('damage', { gain: 0.6 });
+            flashColor = '255,50,50'; flash = 0.7;
+          } else if (ev.k === 'res' && !ev.m && ev.f?.length) {
+            const meOut = sc.meta().out.includes(sc.myId) || ev.f.includes(sc.myId);
+            if (!meOut) { flashColor = '90,255,130'; flash = Math.max(flash, 0.25); }
+          }
+        },
+
+        update(_sc, dt) {
+          if (!flashEl) return;
+          flash = Math.max(0, flash - dt * 1.5);
+          flashEl.style.opacity = flash.toFixed(3);
+          if (flash > 0) flashEl.style.background = `radial-gradient(ellipse at center, rgba(${flashColor},0) 35%, rgba(${flashColor},0.85) 100%)`;
+        },
+
+        hud(ctx) {
+          const meta = ctx.meta();
+          const alive = meta.participants.length - meta.out.length;
+          if (meta.out.includes(ctx.myId)) return `Du bist raus · noch ${alive} im Spiel`;
+          if (st.ph === 'wait') return 'Gleich geht es los – nur bei „Simon sagt:“ gehorchen!';
+          if (st.ph === 'res') {
+            if (st.f.includes(ctx.myId) && !st.m) return 'Falsch! Ab durch die Falltür …';
+            return st.m ? 'Alle falsch – Gnade!' : `Richtig! · noch ${alive - (st.m ? 0 : st.f.length)} im Spiel`;
+          }
+          const left = Math.max(0, st.t1 - ctx.playTime());
+          const f = st.t1 > st.t0 ? left / (st.t1 - st.t0) : 0;
+          const n = Math.round(f * 10);
+          return `${st.p ? st.p + ' ' : ''}${simonText(st.c, st.a)}  ${'▰'.repeat(n)}${'▱'.repeat(10 - n)} ${left.toFixed(1)} s`;
+        },
+
+        dispose() { flashEl?.remove(); flashEl = null; },
+      };
     },
 
     dispose() {
@@ -298,8 +315,6 @@ export function createSimonView(): MinigameView {
       zoneGlow.length = 0;
       traps.length = 0;
       board = null; bar = null; barBack = null; barMat = null;
-      flashEl?.remove();
-      flashEl = null;
     },
   };
 }

@@ -1,7 +1,7 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, Vector3, VertexBuffer, VertexData } from '@babylonjs/core';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS } from '@party/shared/movement.ts';
 import { PAINT, paintCellAt, paintCellX, paintCellZ, paintLayoutFromArena } from '@party/shared/minigames/paint.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatContext, SeatView } from './types.ts';
 
 interface PaintState { g: string; p: number[]; b: [number, number, number][] }
 interface Particle { mesh: Mesh; life: number; max: number; v: Vector3; size: number }
@@ -14,6 +14,7 @@ const BLOCKED = Color3.FromHexString('#cfc7b8');
 /**
  * Farbspur view: the whole grid is one mesh (4 vertices per cell) whose vertex colors are
  * rewritten when cells change owner. Own painting is predicted locally for instant feedback.
+ * Split-screen: each local seat predicts its own cell, has its own splash flash and HUD line.
  */
 export function createPaintView(): MinigameView {
   const n = PAINT.n, N = n * n;
@@ -39,8 +40,7 @@ export function createPaintView(): MinigameView {
   const own: Mesh[] = [];
   const mats: StandardMaterial[] = [];
   let padTops: Mesh[] = [];
-  let t = 0, splashFlash = 0, padPulse = 0;
-  let lastMyCell = -1;
+  let t = 0, padPulse = 0;
 
   const mk = (ctx: MgViewContext, hex: string | Color3, emissive: number, unlit = false) => {
     const m = new StandardMaterial('paintMat', ctx.scene);
@@ -69,6 +69,10 @@ export function createPaintView(): MinigameView {
       colors[b] = col.r * s; colors[b + 1] = col.g * s; colors[b + 2] = col.b * s; colors[b + 3] = 1;
     }
     colorsDirty = true;
+  };
+
+  const flush = () => {
+    if (colorsDirty && gridMesh && colors) { gridMesh.updateVerticesData(VertexBuffer.ColorKind, colors); colorsDirty = false; }
   };
 
   const burst = (x: number, y: number, z: number, o: number, count: number, speed: number) => {
@@ -198,7 +202,7 @@ export function createPaintView(): MinigameView {
         for (let c = 0; c < N; c++) {
           const code = g.charCodeAt(c);
           if (code === cur[c]) continue;
-          if (predUntil[c] > now && ownerIndex(cur[c]) === ids.indexOf(ctx.myId)) continue;
+          if (predUntil[c] > now && ownerIndex(cur[c]) >= 0 && ctx.isLocal(ids[ownerIndex(cur[c])])) continue;
           writeCell(c, code);
           const o = ownerIndex(code);
           if (o >= 0 && fx < 24) { fx++; burst(paintCellX(c % n), PAINT.floorY + 0.1, paintCellZ(Math.floor(c / n)), o, 2, 2.2); }
@@ -226,10 +230,9 @@ export function createPaintView(): MinigameView {
         const o = ev.o ?? 0;
         burst(ev.x, PAINT.floorY + 0.6, ev.z, o, 26, 6);
         const at = { x: ev.x, y: PAINT.floorY + 0.5, z: ev.z };
-        const mine = ids[o] === ctx.myId;
+        const mine = ctx.isLocal(ids[o] ?? -1);
         ctx.audio.play('itemGet', { at, gain: mine ? 1 : 0.6 });
         ctx.audio.play('stepWater', { at, gain: 0.9, pitch: 0.7 });
-        if (mine) splashFlash = 1.5;
         for (const b of buckets) if (b.active && Math.hypot(b.x - ev.x, b.z - ev.z) < 0.3) { b.active = false; b.node.setEnabled(false); b.ring.setEnabled(false); b.id = -1; }
       } else if (ev.k === 'pad') {
         const at = { x: ev.x, y: PAINT.floorY + 0.3, z: ev.z };
@@ -241,33 +244,10 @@ export function createPaintView(): MinigameView {
       }
     },
 
-    update(ctx, dt) {
+    update(_ctx, dt) {
       t += dt;
-      const now = ctx.playTime();
-      splashFlash = Math.max(0, splashFlash - dt);
       padPulse = Math.max(0, padPulse - dt * 2);
-      // local prediction: paint my own cell right away
-      const meta = ctx.meta() as ReturnType<MgViewContext['meta']> | null;
-      const me = meta && meta.stage === 'play' && now > 0 ? ctx.posOf(ctx.myId) : undefined;
-      const myIdx = ids.indexOf(ctx.myId);
-      if (me && meta && myIdx >= 0 && !meta.out.includes(ctx.myId)) {
-        const feet = me.y - FOOT;
-        const c = paintCellAt(me.x, me.z);
-        if (c >= 0 && Math.abs(feet - PAINT.floorY) < 0.08 && cur[c] !== 35) {
-          const code = 48 + myIdx;
-          if (cur[c] !== code) {
-            const prevOwner = ownerIndex(cur[c]);
-            if (prevOwner >= 0) counts[prevOwner]--;
-            counts[myIdx]++;
-            writeCell(c, code);
-            predUntil[c] = now + 0.5;
-            burst(paintCellX(c % n), PAINT.floorY + 0.1, paintCellZ(Math.floor(c / n)), myIdx, 3, 2.4);
-            if (c !== lastMyCell) ctx.audio.play('stepWater', { gain: 0.18, pitch: 1.3 + Math.random() * 0.4 });
-          }
-          lastMyCell = c;
-        }
-      }
-      if (colorsDirty && gridMesh && colors) { gridMesh.updateVerticesData(VertexBuffer.ColorKind, colors); colorsDirty = false; }
+      flush();
       // droplets
       for (const p of parts) {
         if (p.life <= 0) continue;
@@ -296,27 +276,65 @@ export function createPaintView(): MinigameView {
       }
     },
 
-    hud(ctx) {
-      const m = ctx.meta() as ReturnType<MgViewContext['meta']> | null;
-      if (!m) return '';
-      const myIdx = ids.indexOf(ctx.myId);
-      if (m.stage !== 'play') return 'Mal so viele Felder wie möglich in deiner Farbe an!';
-      if (myIdx < 0) {
-        let best = -1;
-        for (let k = 0; k < ids.length; k++) if (best < 0 || counts[k] > counts[best]) best = k;
-        return best >= 0 ? `Führung: ${ctx.name(ids[best])} (${counts[best]} Felder)` : '';
-      }
-      const mine = counts[myIdx];
-      let place = 1, leader = -1;
-      for (let k = 0; k < ids.length; k++) {
-        if (k !== myIdx && counts[k] > mine) place++;
-        if (leader < 0 || counts[k] > counts[leader]) leader = k;
-      }
-      const head = splashFlash > 0 ? '💦 Klecks! · ' : '';
-      const lead = ids.length > 1 && leader >= 0 && leader !== myIdx && counts[leader] > mine
-        ? ` · vorne: ${ctx.name(ids[leader])} ${counts[leader]}`
-        : ids.length > 1 && place === 1 ? ' · du führst!' : '';
-      return `${head}${mine} Felder · Platz ${place}${lead}`;
+    seat(): SeatView {
+      let splashFlash = 0;
+      let lastMyCell = -1;
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; o?: number };
+          if (ev.k === 'splash' && ids[ev.o ?? 0] === sc.myId) splashFlash = 1.5;
+        },
+
+        update(sc: SeatContext, dt) {
+          splashFlash = Math.max(0, splashFlash - dt);
+          // local prediction: paint my own cell right away
+          const now = sc.playTime();
+          const meta = sc.meta() as ReturnType<MgViewContext['meta']> | null;
+          const me = meta && meta.stage === 'play' && now > 0 ? sc.posOf(sc.myId) : undefined;
+          const myIdx = ids.indexOf(sc.myId);
+          if (me && meta && myIdx >= 0 && !meta.out.includes(sc.myId)) {
+            const feet = me.y - FOOT;
+            const c = paintCellAt(me.x, me.z);
+            if (c >= 0 && Math.abs(feet - PAINT.floorY) < 0.08 && cur[c] !== 35) {
+              const code = 48 + myIdx;
+              if (cur[c] !== code) {
+                const prevOwner = ownerIndex(cur[c]);
+                if (prevOwner >= 0) counts[prevOwner]--;
+                counts[myIdx]++;
+                writeCell(c, code);
+                predUntil[c] = now + 0.5;
+                burst(paintCellX(c % n), PAINT.floorY + 0.1, paintCellZ(Math.floor(c / n)), myIdx, 3, 2.4);
+                if (c !== lastMyCell) sc.audio.play('stepWater', { gain: 0.18, pitch: 1.3 + Math.random() * 0.4 });
+              }
+              lastMyCell = c;
+            }
+          }
+          flush();
+        },
+
+        hud(ctx) {
+          const m = ctx.meta() as ReturnType<MgViewContext['meta']> | null;
+          if (!m) return '';
+          const myIdx = ids.indexOf(ctx.myId);
+          if (m.stage !== 'play') return 'Mal so viele Felder wie möglich in deiner Farbe an!';
+          if (myIdx < 0) {
+            let best = -1;
+            for (let k = 0; k < ids.length; k++) if (best < 0 || counts[k] > counts[best]) best = k;
+            return best >= 0 ? `Führung: ${ctx.name(ids[best])} (${counts[best]} Felder)` : '';
+          }
+          const mine = counts[myIdx];
+          let place = 1, leader = -1;
+          for (let k = 0; k < ids.length; k++) {
+            if (k !== myIdx && counts[k] > mine) place++;
+            if (leader < 0 || counts[k] > counts[leader]) leader = k;
+          }
+          const head = splashFlash > 0 ? '💦 Klecks! · ' : '';
+          const lead = ids.length > 1 && leader >= 0 && leader !== myIdx && counts[leader] > mine
+            ? ` · vorne: ${ctx.name(ids[leader])} ${counts[leader]}`
+            : ids.length > 1 && place === 1 ? ' · du führst!' : '';
+          return `${head}${mine} Felder · Platz ${place}${lead}`;
+        },
+      };
     },
 
     dispose() {

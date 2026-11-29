@@ -1,12 +1,13 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, Vector3, VertexBuffer, type Scene } from '@babylonjs/core';
 import { Spring } from '@party/shared/spring.ts';
 import { PAIRS, PAIRS_N, PAIR_SHAPES, pairColor, pairLabel, pairShape, pairTilePos, type PairShape } from '@party/shared/minigames/pairs.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Paare finden view: every tile gets a card that flips up (front = symbol colour) plus a hovering,
  * spinning low-poly symbol. Open tiles get a frame in the owner's colour, matched pairs glow in
  * the finder's colour.
+ * Split-screen: own match / miss sounds and the HUD line per seat.
  */
 
 interface PairsState { s: number[]; f: number[]; w: number[]; n: number }
@@ -252,7 +253,7 @@ export function createPairsView(): MinigameView {
 
     event(ctx, e) {
       const ev = e as { k: string; i?: number; s?: number; id?: number; a?: number; b?: number; t?: number[]; first?: number };
-      const mine = ev.id === ctx.myId;
+      const mine = ev.id !== undefined && ctx.isLocal(ev.id);
       const at = (i: number) => ({ x: tiles[i].x, y: PAIRS.tileTop + 0.6, z: tiles[i].z });
       if (ev.k === 'flip' && ev.i !== undefined && ev.s !== undefined) {
         const t = tiles[ev.i];
@@ -268,10 +269,9 @@ export function createPairsView(): MinigameView {
           tiles[i].pulse = 0;
           ctx.effects.confetti({ x: tiles[i].x, y: PAIRS.tileTop, z: tiles[i].z });
         }
-        if (mine) { ctx.audio.play('coin', { gain: 0.9 }); ctx.audio.play('itemGet', { gain: 0.7 }); }
-        else ctx.audio.play('itemGet', { at: at(ev.b), gain: 0.5 });
+        if (!mine) ctx.audio.play('itemGet', { at: at(ev.b), gain: 0.5 });
       } else if (ev.k === 'miss' && ev.b !== undefined) {
-        ctx.audio.play(mine ? 'coinLoss' : 'click', { at: mine ? undefined : at(ev.b), gain: mine ? 0.55 : 0.3 });
+        if (!mine) ctx.audio.play('click', { at: at(ev.b), gain: 0.3 });
       } else if (ev.k === 'back' && ev.t) {
         for (const i of ev.t) if (tiles[i]) tiles[i].target = 0;
         ctx.audio.play('hop', { at: at(ev.t[0]), gain: 0.25, pitch: 0.7 });
@@ -316,23 +316,34 @@ export function createPairsView(): MinigameView {
       }
     },
 
-    hud(ctx) {
-      if (ctx.meta().out.includes(ctx.myId)) return 'Du schaust zu';
-      const sc = ctx.meta().scores[ctx.myId] ?? 0;
-      const found = Math.round(sc / 2);
-      let open = 'Offen: –';
-      if (st) {
-        for (let i = 0; i < PAIRS_N; i++) {
-          if (st.w[i] !== ctx.myId) continue;
-          if (st.f[i] === 1 && st.s[i] >= 0) open = `Offen: ${pairLabel(st.s[i])}`;
-          if (st.f[i] === 2) open = 'Leider falsch!';
-        }
-      }
-      const ids = ctx.meta().participants;
-      const scores = ctx.meta().scores;
-      const rank = 1 + ids.filter((id) => (scores[id] ?? 0) > sc).length;
-      const left = st ? ` · ${st.n} übrig` : '';
-      return `${found} ${found === 1 ? 'Paar' : 'Paare'} · ${open}${ids.length > 1 ? ` · Platz ${rank}/${ids.length}` : ''}${left}`;
+    seat(): SeatView {
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; a?: number; b?: number };
+          if (ev.id !== sc.myId || ev.b === undefined) return;
+          if (ev.k === 'match' && ev.a !== undefined) { sc.audio.play('coin', { gain: 0.9 }); sc.audio.play('itemGet', { gain: 0.7 }); }
+          else if (ev.k === 'miss') sc.audio.play('coinLoss', { gain: 0.55 });
+        },
+
+        hud(ctx) {
+          if (ctx.meta().out.includes(ctx.myId)) return 'Du schaust zu';
+          const sc = ctx.meta().scores[ctx.myId] ?? 0;
+          const found = Math.round(sc / 2);
+          let open = 'Offen: –';
+          if (st) {
+            for (let i = 0; i < PAIRS_N; i++) {
+              if (st.w[i] !== ctx.myId) continue;
+              if (st.f[i] === 1 && st.s[i] >= 0) open = `Offen: ${pairLabel(st.s[i])}`;
+              if (st.f[i] === 2) open = 'Leider falsch!';
+            }
+          }
+          const ids = ctx.meta().participants;
+          const scores = ctx.meta().scores;
+          const rank = 1 + ids.filter((id) => (scores[id] ?? 0) > sc).length;
+          const left = st ? ` · ${st.n} übrig` : '';
+          return `${found} ${found === 1 ? 'Paar' : 'Paare'} · ${open}${ids.length > 1 ? ` · Platz ${rank}/${ids.length}` : ''}${left}`;
+        },
+      };
     },
 
     dispose(ctx) {

@@ -1,13 +1,16 @@
 import { Color3, MeshBuilder, StandardMaterial, type Mesh } from '@babylonjs/core';
 import { MEM, memGoalZ } from '@party/shared/minigames/memory.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
 interface MemState { p: 'show' | 'run'; s?: [number, number][]; f: number[]; b: Record<string, number> }
 
 interface Glow { plate: Mesh; beam: Mesh; mat: StandardMaterial; beamMat: StandardMaterial; row: number; t: number; on: boolean }
 
-/** Merk-Pfad view: glowing plates + light beams over the safe pads during the show, sounds, confetti. */
+/**
+ * Merk-Pfad view: glowing plates + light beams over the safe pads during the show, sounds, confetti.
+ * Split-screen: own drop / finish / respawn sounds and the HUD line per seat.
+ */
 export function createMemoryView(): MinigameView {
   let st: MemState | null = null;
   const glows: Glow[] = [];
@@ -76,13 +79,10 @@ export function createMemoryView(): MinigameView {
       if (ev.k === 'drop' && ev.i !== undefined) {
         const o = ctx.arena.objects[ev.i];
         ctx.audio.play('trapHit', { at: o, gain: 0.8, pitch: 0.7 + Math.random() * 0.2 });
-        if (ev.id === ctx.myId) ctx.audio.play('coinLoss', { gain: 0.6 });
       } else if (ev.k === 'fin' && ev.id !== undefined) {
         const p = ctx.posOf(ev.id) ?? { x: ARENA_ORIGIN.x, y: ARENA_ORIGIN.y + 1, z: memGoalZ() };
         ctx.effects.confetti({ x: p.x, y: p.y - 1, z: p.z });
-        ctx.audio.play(ev.id === ctx.myId ? 'trophy' : 'coin', { at: p, gain: ev.id === ctx.myId ? 1 : 0.6 });
-      } else if (ev.k === 'respawn' && ev.id === ctx.myId) {
-        ctx.audio.play('death', { gain: 0.4, pitch: 1.4 });
+        if (!ctx.isLocal(ev.id)) ctx.audio.play('coin', { at: p, gain: 0.6 });
       }
     },
 
@@ -104,18 +104,30 @@ export function createMemoryView(): MinigameView {
       }
     },
 
-    hud(ctx) {
-      const m = ctx.meta();
-      if (m.stage !== 'play' || !st) return 'Merk dir den Weg!';
-      if (st.p === 'show') {
-        const row = lit.size ? Math.max(...lit) + 1 : 0;
-        return row ? `Merk dir den Weg! · Reihe ${row}/${MEM.rows}` : 'Gut aufpassen…';
-      }
-      const place = st.f.indexOf(ctx.myId);
-      if (place >= 0) return `Ziel erreicht als ${place + 1}.!`;
-      const b = st.b[String(ctx.myId)] ?? 0;
-      const fin = st.f.length ? ` · ${st.f.length} im Ziel` : '';
-      return `Reihe ${b}/${MEM.rows}${fin}`;
+    seat(): SeatView {
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; i?: number; id?: number };
+          if (ev.id !== sc.myId) return;
+          if (ev.k === 'drop' && ev.i !== undefined) sc.audio.play('coinLoss', { gain: 0.6 });
+          else if (ev.k === 'fin') sc.audio.play('trophy', { gain: 1 });
+          else if (ev.k === 'respawn') sc.audio.play('death', { gain: 0.4, pitch: 1.4 });
+        },
+
+        hud(ctx) {
+          const m = ctx.meta();
+          if (m.stage !== 'play' || !st) return 'Merk dir den Weg!';
+          if (st.p === 'show') {
+            const row = lit.size ? Math.max(...lit) + 1 : 0;
+            return row ? `Merk dir den Weg! · Reihe ${row}/${MEM.rows}` : 'Gut aufpassen…';
+          }
+          const place = st.f.indexOf(ctx.myId);
+          if (place >= 0) return `Ziel erreicht als ${place + 1}.!`;
+          const b = st.b[String(ctx.myId)] ?? 0;
+          const fin = st.f.length ? ` · ${st.f.length} im Ziel` : '';
+          return `Reihe ${b}/${MEM.rows}${fin}`;
+        },
+      };
     },
 
     dispose() {

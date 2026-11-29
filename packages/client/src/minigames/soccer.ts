@@ -2,7 +2,7 @@ import { Color3, DynamicTexture, Mesh, MeshBuilder, Quaternion, StandardMaterial
 import { EYE_OFFSET } from '@party/shared/movement.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { GOALS, GOAL_COLORS, SIDE_N, SOCCER, stepBall, type Ball } from '@party/shared/minigames/soccer.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 const { x: OX, y: OY, z: OZ } = ARENA_ORIGIN;
 const STEP = 1 / 60;
@@ -46,7 +46,10 @@ function makeBall(ctx: MgViewContext): Mesh {
   return m;
 }
 
-/** Ballkönig: ball (client-side extrapolation of the shared ball physics), nets, fans, sounds. */
+/**
+ * Ballkönig: ball (client-side extrapolation of the shared ball physics), nets, fans, sounds.
+ * Split-screen: kick prediction + cooldown, own kick / goal sounds and the HUD line per seat.
+ */
 export function createSoccerView(): MinigameView {
   const sim: Ball = { x: 0, y: SOCCER.dropHeight, z: 0, vx: 0, vy: 0, vz: 0 };
   const off = new Vector3();
@@ -66,7 +69,6 @@ export function createSoccerView(): MinigameView {
   let cheer = 0;
   let t = 0;
   let celebrate = 0, celebrateUntil = -1, celebrateId = -1;
-  let kickCd = 0;
   let bounceCd = 0;
   const dq = new Quaternion();
   const axis = new Vector3();
@@ -193,12 +195,11 @@ export function createSoccerView(): MinigameView {
       const at = { x: OX + sim.x, y: OY + sim.y, z: OZ + sim.z };
       if (ev.k === 'kick') {
         if (ev.id !== undefined) lastTouch = ev.id;
-        if (ev.id === ctx.myId) ctx.audio.play('diceHit', { gain: 1, pitch: 0.55 });
-        else {
+        if (ev.id === undefined || !ctx.isLocal(ev.id)) {
           ctx.audio.play('diceHit', { at, gain: 1, pitch: 0.5 });
           ctx.audio.play('diceThrow', { at, gain: 0.6, pitch: 0.7 });
           ctx.figure(ev.id ?? -1)?.hit(0.4);
-        }
+        } else if (ctx.locals().length > 1) ctx.figure(ev.id)?.hit(0.4);
       } else if (ev.k === 'touch') {
         if (ev.id !== undefined) lastTouch = ev.id;
         ctx.audio.play('land', { at, gain: 0.5, pitch: 1.5 });
@@ -216,42 +217,17 @@ export function createSoccerView(): MinigameView {
         celebrateUntil = ctx.playTime() + 2.5;
         celebrateId = ev.id ?? -1;
         cheer = 3;
-        if (ev.id === ctx.myId) ctx.audio.play('trophy', { gain: 1 });
-        else ctx.audio.play('round', { gain: 0.8 });
+        if (ev.id === undefined || !ctx.isLocal(ev.id)) ctx.audio.play('round', { gain: 0.8 });
         ctx.audio.play('coin', { at: p, gain: 0.6, pitch: 0.8 });
-        if (ev.id !== undefined && ev.id >= 0 && ev.id !== ctx.myId) ctx.effects.trophyOver(() => ctx.posOf(ev.id!), 2.5);
+        if (ev.id !== undefined && ev.id >= 0 && (!ctx.isLocal(ev.id) || ctx.locals().length > 1)) ctx.effects.trophyOver(() => ctx.posOf(ev.id!), 2.5);
       } else if (ev.k === 'reset') {
         lastTouch = -1;
         ctx.audio.play('reveal', { gain: 0.5 });
       }
     },
 
-    action(ctx, a) {
-      if (a !== 'fire') return;
-      ctx.audio.play('diceThrow', { gain: 0.7, pitch: 0.9 });
-      if (kickCd > 0) return;
-      kickCd = SOCCER.kickCooldown;
-      // predict our own kick for instant feedback (the server's kick event confirms/corrects)
-      const eye = ctx.eye();
-      const px = eye.pos.x - OX, py = eye.pos.y - EYE_OFFSET - OY, pz = eye.pos.z - OZ;
-      const dx = sim.x - px, dz = sim.z - pz, dy = sim.y - py;
-      const dist = Math.hypot(dx, dz);
-      const hl = Math.hypot(eye.dir.x, eye.dir.z) || 1;
-      const fx = eye.dir.x / hl, fz = eye.dir.z / hl;
-      let hit = dist <= SOCCER.kickRange + SOCCER.ballR && Math.abs(dy) < 2.2;
-      if (hit && dist > SOCCER.ballR + 0.2) hit = (dx * fx + dz * fz) / dist >= Math.cos(SOCCER.kickCone);
-      if (!hit) return;
-      const up = Math.max(0, eye.dir.y);
-      sim.vx = fx * SOCCER.kickSpeed + sim.vx * 0.15;
-      sim.vz = fz * SOCCER.kickSpeed + sim.vz * 0.15;
-      sim.vy = Math.max(sim.vy, 0) * 0.3 + SOCCER.kickLift + up * 9;
-      lastTouch = ctx.myId;
-      ctx.audio.play('diceHit', { gain: 1, pitch: 0.55 });
-    },
-
     update(ctx, dt) {
       t += dt;
-      kickCd = Math.max(0, kickCd - dt);
       bounceCd = Math.max(0, bounceCd - dt);
       celebrate = Math.max(0, celebrateUntil - ctx.playTime());
       cheer = Math.max(0, cheer - dt);
@@ -313,13 +289,49 @@ export function createSoccerView(): MinigameView {
       for (const f of fans) f.m.position.y = f.y + Math.max(0, Math.sin(t * sp2 + f.ph)) * amp;
     },
 
-    hud(ctx) {
-      if (ctx.playTime() < 0) return '⚽ Vier Tore – jedes Tor zählt für dich!';
-      const mine = ctx.meta().scores[ctx.myId] ?? 0;
-      const who = lastTouch < 0 ? '–' : lastTouch === ctx.myId ? 'Du' : ctx.name(lastTouch);
-      const goals = `${mine} ${mine === 1 ? 'Tor' : 'Tore'}`;
-      if (celebrate > 0) return celebrateId === ctx.myId ? `⚽ TOR! Du hast getroffen! · ${goals}` : `⚽ TOR von ${celebrateId >= 0 ? ctx.name(celebrateId) : 'niemandem'}! · ${goals}`;
-      return `${goals} · Letzter Kontakt: ${who}`;
+    seat(): SeatView {
+      let kickCd = 0;
+      return {
+        event(sc, e) {
+          const ev = e as SoccerEvent;
+          if (ev.k === 'kick' && ev.id === sc.myId) sc.audio.play('diceHit', { gain: 1, pitch: 0.55 });
+          else if (ev.k === 'goal' && ev.id === sc.myId) sc.audio.play('trophy', { gain: 1 });
+        },
+
+        update(_sc, dt) { kickCd = Math.max(0, kickCd - dt); },
+
+        action(ctx, a) {
+          if (a !== 'fire') return;
+          ctx.audio.play('diceThrow', { gain: 0.7, pitch: 0.9 });
+          if (kickCd > 0) return;
+          kickCd = SOCCER.kickCooldown;
+          // predict our own kick for instant feedback (the server's kick event confirms/corrects)
+          const eye = ctx.eye();
+          const px = eye.pos.x - OX, py = eye.pos.y - EYE_OFFSET - OY, pz = eye.pos.z - OZ;
+          const dx = sim.x - px, dz = sim.z - pz, dy = sim.y - py;
+          const dist = Math.hypot(dx, dz);
+          const hl = Math.hypot(eye.dir.x, eye.dir.z) || 1;
+          const fx = eye.dir.x / hl, fz = eye.dir.z / hl;
+          let hit = dist <= SOCCER.kickRange + SOCCER.ballR && Math.abs(dy) < 2.2;
+          if (hit && dist > SOCCER.ballR + 0.2) hit = (dx * fx + dz * fz) / dist >= Math.cos(SOCCER.kickCone);
+          if (!hit) return;
+          const up = Math.max(0, eye.dir.y);
+          sim.vx = fx * SOCCER.kickSpeed + sim.vx * 0.15;
+          sim.vz = fz * SOCCER.kickSpeed + sim.vz * 0.15;
+          sim.vy = Math.max(sim.vy, 0) * 0.3 + SOCCER.kickLift + up * 9;
+          lastTouch = ctx.myId;
+          ctx.audio.play('diceHit', { gain: 1, pitch: 0.55 });
+        },
+
+        hud(ctx) {
+          if (ctx.playTime() < 0) return '⚽ Vier Tore – jedes Tor zählt für dich!';
+          const mine = ctx.meta().scores[ctx.myId] ?? 0;
+          const who = lastTouch < 0 ? '–' : lastTouch === ctx.myId ? 'Du' : ctx.name(lastTouch);
+          const goals = `${mine} ${mine === 1 ? 'Tor' : 'Tore'}`;
+          if (celebrate > 0) return celebrateId === ctx.myId ? `⚽ TOR! Du hast getroffen! · ${goals}` : `⚽ TOR von ${celebrateId >= 0 ? ctx.name(celebrateId) : 'niemandem'}! · ${goals}`;
+          return `${goals} · Letzter Kontakt: ${who}`;
+        },
+      };
     },
 
     dispose(ctx) {

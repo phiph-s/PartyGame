@@ -1,12 +1,13 @@
 import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, type Scene } from '@babylonjs/core';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { sliderAxis, sliderOffset, STACKER, towerFrame, type StackPlayer, type StackState } from '@party/shared/minigames/stacker.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Turmbauer view: per player a pooled stack of blocks (sinking one layer per drop so the
  * top stays in view), the sliding block, falling cut-off pieces, perfect flashes and a
  * height label above each tower.
+ * Split-screen: screen-edge flash, own sounds, the click on fire and the HUD line are per seat.
  */
 
 const S = STACKER;
@@ -42,9 +43,6 @@ export function createStackerView(): MinigameView {
   const towers = new Map<number, Tower>();
   const pieces: Piece[] = [];
   const mats: StandardMaterial[] = [];
-  let flashEl: HTMLDivElement | null = null;
-  let flash = 0;
-  let flashColor = '255,255,255';
 
   const worldPos = (tw: Tower, cu: number, cv: number) => ({
     x: tw.frame.x + tw.frame.ux * cu + tw.frame.vx * cv,
@@ -190,9 +188,6 @@ export function createStackerView(): MinigameView {
   return {
     mount(ctx) {
       build(ctx);
-      flashEl = document.createElement('div');
-      flashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0;z-index:5;';
-      document.body.appendChild(flashEl);
     },
 
     state(ctx, s) {
@@ -213,7 +208,7 @@ export function createStackerView(): MinigameView {
       build(ctx);
       const tw = towers.get(ev.id);
       if (!tw) return;
-      const mine = ev.id === ctx.myId;
+      const mine = ctx.isLocal(ev.id);
       const top = tw.d.L.slice(-4);
       const yRel = TOP + S.h / 2 - (tw.vis - tw.d.n) * S.h;
       const at = { x: tw.frame.x, y: TOP, z: tw.frame.z };
@@ -228,7 +223,6 @@ export function createStackerView(): MinigameView {
       if (ev.k === 'cut' && ev.pc) {
         spawnPiece(tw, ev.pc, yRel, sliderAxis(ev.n), tw.matS);
         ctx.audio.play('land', { at, gain: mine ? 1 : 0.5, pitch: 0.8 + Math.min(0.8, ev.n * 0.025) });
-        if (mine) ctx.audio.play('click', { gain: 0.4, pitch: 0.7 });
       } else if (ev.k === 'perfect') {
         const nl = ev.nl ?? top;
         tw.ringT = 0.6;
@@ -237,10 +231,6 @@ export function createStackerView(): MinigameView {
         const st = ev.st ?? 1;
         ctx.audio.play('coin', { at, gain: mine ? 1 : 0.5, pitch: 1 + Math.min(0.6, (st - 1) * 0.1) });
         if (ev.g) ctx.audio.play('heal', { at, gain: mine ? 0.8 : 0.4 });
-        if (mine) {
-          ctx.audio.play('reveal', { gain: 0.5, pitch: 1.3 });
-          flashColor = '255,236,140'; flash = Math.max(flash, 0.35);
-        }
         if (st >= 2 || mine) {
           const w = worldPos(tw, nl[0], nl[1]);
           ctx.effects.confetti({ x: w.x, y: TOP - 1.2, z: w.z });
@@ -256,10 +246,6 @@ export function createStackerView(): MinigameView {
         tw.d = { ...tw.d, v: tw.d.v + 1, ms: tw.d.ms + 1, t0: now + S.missPause };
         tw.pop = now + 0.5;
         ctx.audio.play('trapHit', { at, gain: mine ? 0.9 : 0.45, pitch: 0.7 });
-        if (mine) {
-          ctx.audio.play('coinLoss', { gain: 0.8 });
-          flashColor = '255,60,60'; flash = Math.max(flash, 0.4);
-        }
       }
     },
 
@@ -336,26 +322,56 @@ export function createStackerView(): MinigameView {
         if (p.life < 0.4) p.mesh.scaling.scaleInPlace(Math.max(0, 1 - dt * 4));
         if (p.life <= 0) p.mesh.setEnabled(false);
       }
-      if (flashEl) {
-        flash = Math.max(0, flash - dt * 1.8);
-        flashEl.style.opacity = flash.toFixed(3);
-        if (flash > 0) flashEl.style.background = `radial-gradient(ellipse at center, rgba(${flashColor},0) 40%, rgba(${flashColor},0.85) 100%)`;
-      }
     },
 
-    action(ctx, a) {
-      if (a === 'fire') ctx.audio.play('click', { gain: 0.35, pitch: 1.2 });
-    },
+    seat(): SeatView {
+      let flashEl: HTMLDivElement | null = null;
+      let flash = 0;
+      let flashColor = '255,255,255';
+      return {
+        mount(sc) {
+          flashEl = document.createElement('div');
+          flashEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;z-index:5;';
+          sc.hudRoot.appendChild(flashEl);
+        },
 
-    hud(ctx) {
-      build(ctx);
-      const tw = towers.get(ctx.myId);
-      if (!tw) return 'Du schaust zu';
-      const d = tw.d;
-      let best = 0;
-      for (const o of towers.values()) best = Math.max(best, o.d.n);
-      const lead = d.n > 0 && d.n >= best ? ' · Höchster Turm!' : ` · Bester: ${best}`;
-      return `Höhe ${d.n} · ${d.pf}× perfekt${d.ms ? ` · ${d.ms}× daneben` : ''}${lead}`;
+        event(sc, e) {
+          const ev = e as { k: string; id: number; b?: number[]; pc?: number[] };
+          if (ev.id !== sc.myId || !towers.has(ev.id)) return;
+          if (ev.k === 'cut' && ev.pc) sc.audio.play('click', { gain: 0.4, pitch: 0.7 });
+          else if (ev.k === 'perfect') {
+            sc.audio.play('reveal', { gain: 0.5, pitch: 1.3 });
+            flashColor = '255,236,140'; flash = Math.max(flash, 0.35);
+          } else if (ev.k === 'miss' && ev.b) {
+            sc.audio.play('coinLoss', { gain: 0.8 });
+            flashColor = '255,60,60'; flash = Math.max(flash, 0.4);
+          }
+        },
+
+        update(_sc, dt) {
+          if (!flashEl) return;
+          flash = Math.max(0, flash - dt * 1.8);
+          flashEl.style.opacity = flash.toFixed(3);
+          if (flash > 0) flashEl.style.background = `radial-gradient(ellipse at center, rgba(${flashColor},0) 40%, rgba(${flashColor},0.85) 100%)`;
+        },
+
+        action(ctx, a) {
+          if (a === 'fire') ctx.audio.play('click', { gain: 0.35, pitch: 1.2 });
+        },
+
+        hud(ctx) {
+          build(ctx);
+          const tw = towers.get(ctx.myId);
+          if (!tw) return 'Du schaust zu';
+          const d = tw.d;
+          let best = 0;
+          for (const o of towers.values()) best = Math.max(best, o.d.n);
+          const lead = d.n > 0 && d.n >= best ? ' · Höchster Turm!' : ` · Bester: ${best}`;
+          return `Höhe ${d.n} · ${d.pf}× perfekt${d.ms ? ` · ${d.ms}× daneben` : ''}${lead}`;
+        },
+
+        dispose() { flashEl?.remove(); flashEl = null; },
+      };
     },
 
     dispose(ctx) {
@@ -374,8 +390,6 @@ export function createStackerView(): MinigameView {
       pieces.length = 0;
       for (const m of mats) m.dispose();
       mats.length = 0;
-      flashEl?.remove();
-      flashEl = null;
     },
   };
 }
