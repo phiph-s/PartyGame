@@ -45,6 +45,8 @@ interface Wait {
 }
 type Flow = Generator<Wait, void, void>;
 
+/** the trophy never appears closer than this many moves to any player (if the board allows) */
+const TROPHY_MIN_DIST = 5;
 const STAND_HEIGHT = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS + 0.02;
 const HOP_TICKS = 16; // ~0.27 s per tile: rhythmic, not floaty
 const hopTicks = (dist: number) => Math.max(HOP_TICKS, Math.round(dist * 2.6)); // long hops (bridges) take a bit longer
@@ -426,9 +428,28 @@ export class Game {
     this.onRosterChanged();
   }
 
+  /**
+   * Where the trophy goes next: as many moves as possible away from the leading player (most
+   * trophies, then coins), and if possible at least TROPHY_MIN_DIST moves from everyone else.
+   * Ties are random.
+   */
   private pickTrophyTile(exclude: number): number {
-    const c = this.board.trophyCandidates.filter((t) => t !== exclude);
-    return c[Math.floor(Math.random() * c.length)];
+    const all = this.board.trophyCandidates.filter((t) => t !== exclude);
+    if (!all.length) return exclude;
+    const players = [...this.players.values()];
+    if (!players.length) return all[Math.floor(Math.random() * all.length)];
+    const moves = (from: number, to: number) => {
+      let p = shortestPath(this.board, from, to, this.view.blocked);
+      if (!p.length) p = shortestPath(this.board, from, to); // gate closed right now: ignore it
+      return p.length ? p.length - 1 : 999;
+    };
+    const leader = players.reduce((a, b) => (b.trophies > a.trophies || (b.trophies === a.trophies && b.coins > a.coins) ? b : a));
+    const roomy = all.filter((t) => players.every((p) => moves(p.tile, t) >= TROPHY_MIN_DIST));
+    const pool = roomy.length ? roomy : all;
+    const d = pool.map((t) => moves(leader.tile, t));
+    const best = Math.max(...d);
+    const top = pool.filter((_, i) => d[i] === best);
+    return top[Math.floor(Math.random() * top.length)];
   }
 
   private *matchFlow(): Flow {

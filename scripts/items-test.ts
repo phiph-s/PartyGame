@@ -202,6 +202,23 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
 { const t = setup(5); t.P(t.shooter).tile = t.g.view.trophyTile; t.give('rocket'); t.use(); t.run(30);
   check('rocket on the trophy tile fizzles', pick(t.events, 'fizzle').length === 1 && t.P(t.shooter).items.length === 1); }
 
+// ---------------- trophy placement ----------------
+{ const { shortestPath } = await import('@party/shared/board.ts');
+  const t = setup(5); let ok = true, info = '';
+  for (let k = 0; k < 30; k++) {
+    const tiles = board.nodes.filter((n) => n.type === 'coins');
+    const L = t.P(t.shooter), O = t.P(t.target);
+    L.tile = tiles[Math.floor(Math.random() * tiles.length)].id; O.tile = tiles[Math.floor(Math.random() * tiles.length)].id;
+    L.trophies = 2; O.trophies = 1;
+    const tile = t.g.pickTrophyTile(-1);
+    const dist = (a: number, b: number) => shortestPath(board, a, b).length - 1;
+    const cands = board.trophyCandidates.filter((c: number) => dist(O.tile, c) >= 5 && dist(L.tile, c) >= 5);
+    const best = Math.max(...(cands.length ? cands : board.trophyCandidates).map((c: number) => dist(L.tile, c)));
+    if (dist(L.tile, tile) !== best) { ok = false; info = `leader ${L.tile} -> ${tile} (${dist(L.tile, tile)} moves, best ${best})`; }
+    else info = `e.g. leader on ${L.tile}, other on ${O.tile}: trophy ${tile}, ${dist(L.tile, tile)} moves from the leader, ${dist(O.tile, tile)} from the other`;
+  }
+  check('trophy: farthest from the leader', ok, info); }
+
 // ---------------- special tiles ----------------
 { const b = buildTestBoard();
   const n = b.nodes.find((x) => x.type === 'coins')!;
