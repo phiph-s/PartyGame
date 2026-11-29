@@ -3,6 +3,7 @@ import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, MOVE } from '@party/shared/movemen
 import { damp, lerpAngle, Spring } from '@party/shared/spring.ts';
 import type { RemoteView } from './remotes.ts';
 import { VehicleModel } from './vehicle.ts';
+import { PIP_HIDDEN_LAYER, SEAT_LAYERS, WORLD_LAYERS } from './rig.ts';
 
 /*
  * Player figure made of a few rigid parts (body, head, floating hands),
@@ -142,6 +143,12 @@ export class Figure {
   }
 
   update(v: RemoteView, dt: number) {
+    // split-screen: things other code attached to this figure (e.g. a minigame's held gun) follow the
+    // seat mask too; checked a few times per second, only while the figure is hidden somewhere
+    if (this.seatHidden && ++this.maskCheck >= 15) {
+      this.maskCheck = 0;
+      for (const m of this.root.getChildMeshes(false)) if (m.layerMask !== this.mask && m !== this.tag) m.layerMask = this.mask;
+    }
     // a big jump in position = teleported (graveyard): the death animation is over
     if (this.deadT >= 0 && Math.hypot(v.x - this.lastX, v.z - this.lastZ) > 3) this.revive();
     this.lastX = v.x; this.lastZ = v.z;
@@ -244,11 +251,26 @@ export class Figure {
   /** Node that moves with the body (lean/squash) — bullet holes attach here. */
   get attach(): TransformNode { return this.pivot; }
 
+  private pipHidden = false;
+  private seatHidden = 0;
+  private mask = 0x0fffffff;
+  private maskCheck = 0;
+
   /** Hide this figure in the PiP (it is the person the PiP looks out of). */
-  setPipHidden(on: boolean) {
-    const mask = on ? 0x08000000 : 0x0fffffff;
+  setPipHidden(on: boolean) { this.pipHidden = on; this.applyMask(); }
+
+  /** Split-screen: hide this figure in the seat cameras whose SEAT_LAYERS bits are set (its own first-person view). */
+  setSeatHidden(bits: number) { this.seatHidden = bits; this.applyMask(); }
+
+  private applyMask() {
+    // seat 0's camera also sees the PiP-hidden layer (bit 27): clear it too when hidden for seat 0
+    const hidden = this.seatHidden & SEAT_LAYERS[0] ? this.seatHidden | PIP_HIDDEN_LAYER : this.seatHidden;
+    const mask = this.pipHidden ? PIP_HIDDEN_LAYER : WORLD_LAYERS & ~hidden;
+    if (mask === this.mask) return;
+    this.mask = mask;
     for (const m of this.meshes) m.layerMask = mask;
     this.tag.layerMask = mask;
+    for (const m of this.root.getChildMeshes(false)) m.layerMask = mask;
   }
 
   /** Crosshair is on this player while aiming. */

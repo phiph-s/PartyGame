@@ -380,6 +380,15 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     get board() { return board!; },
     get level() { return level; },
     setLevel,
+    /** split-screen: post-processing for a camera created later (seat / overview camera) */
+    addCamera(cam: Camera) { pp.addCamera(cam); },
+    /**
+     * Post-process targets of `cam` sized to its viewport instead of the whole canvas, so a
+     * split-screen view only shades its own pixels. Cheap; call every frame (the pipeline may rebuild).
+     */
+    fitPostToViewport(cam: Camera) {
+      for (const p of cam._postProcesses) if (p && !p.adaptScaleToCurrentViewport) p.adaptScaleToCurrentViewport = true;
+    },
     /** closed map gates (from GameView.blocked) */
     setBlocked(blocked: readonly string[]) {
       board!.setBlocked(blocked);

@@ -106,11 +106,11 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #bfe0f7; fon
   background:
     linear-gradient(#111, #111) center / 2px 100% no-repeat,
     linear-gradient(#111, #111) center / 100% 2px no-repeat,
-    radial-gradient(circle at center, rgba(120, 180, 255, 0.06) 0, rgba(0,0,0,0) min(38vh, 38vw),
-      rgba(0,0,0,0.85) calc(min(38vh, 38vw) + 1px), #050608 calc(min(38vh, 38vw) + 14px)); }
+    radial-gradient(circle at center, rgba(120, 180, 255, 0.06) 0, rgba(0,0,0,0) min(38cqh, 38cqw),
+      rgba(0,0,0,0.85) calc(min(38cqh, 38cqw) + 1px), #050608 calc(min(38cqh, 38cqw) + 14px)); }
 #scope::after { content: ''; position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px;
   border-radius: 50%; background: #ff3b3b; box-shadow: 0 0 6px #ff3b3b; }
-body.scoped #decision, body.scoped #inventory, body.scoped #cards { opacity: 0.12; transition: opacity .1s; }
+.seat.scoped #decision, .seat.scoped #inventory, .seat.scoped #cards { opacity: 0.12; transition: opacity .1s; }
 
 #hurt { position: fixed; inset: 0; pointer-events: none; opacity: 0;
   background: radial-gradient(ellipse at center, rgba(160,0,20,0) 45%, rgba(170,0,20,.55) 80%, rgba(120,0,10,.85) 100%); }
@@ -135,7 +135,7 @@ body.scoped #decision, body.scoped #inventory, body.scoped #cards { opacity: 0.1
 #mgtop { position: fixed; left: 50%; top: 10px; transform: translateX(-50%); display: grid; justify-items: center; gap: 6px; pointer-events: none; }
 #mgtop[hidden], #mgcard[hidden], #vote[hidden], #mgvote[hidden] { display: none; }
 /* minigame vote / Spielwahl: options side by side with key badges and voter dots */
-#mgvote { position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); width: min(860px, 94vw); padding: 18px 22px 20px;
+#mgvote { position: fixed; left: 50%; top: 46%; transform: translate(-50%, -50%); width: min(860px, 94cqw); padding: 18px 22px 20px;
   border-radius: 20px; background: rgba(12, 28, 50, 0.82); backdrop-filter: blur(6px); text-align: center; pointer-events: none;
   box-shadow: 0 14px 40px rgba(0,0,0,.4), inset 0 0 0 2px rgba(255,255,255,.12); animation: decisionIn .35s cubic-bezier(.2,1.6,.4,1); }
 #mgvote .kicker { text-transform: uppercase; letter-spacing: .14em; font-size: 12px; opacity: .7; }
@@ -159,7 +159,7 @@ body.scoped #decision, body.scoped #inventory, body.scoped #cards { opacity: 0.1
 #mgtop .timer.urgent { color: #ff6b6b; animation: pulse .5s ease-in-out infinite; }
 #mgtop .status { font-size: 18px; font-weight: 800; color: #ffd34d; text-shadow: 0 2px 0 rgba(0,0,0,.4); }
 #mgtop .hudline { font-size: 15px; font-weight: 700; padding: 3px 12px; border-radius: 10px; background: var(--shade); }
-#mgtop .mgscores { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 80vw; }
+#mgtop .mgscores { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; max-width: 80cqw; }
 #mgtop .row { display: flex; gap: 8px; padding: 3px 10px; border-radius: 9px; background: var(--shade); border-bottom: 3px solid var(--c); font-size: 14px; }
 #mgtop .row .s { font-weight: 900; }
 #mgtop .row.me .n { font-weight: 800; }
@@ -358,3 +358,22 @@ button, input { font-family: var(--font); }
 #dead h2 { margin: 0; font-size: 64px; font-weight: 700; color: #ff6b6b; text-shadow: 0 4px 0 rgba(0,0,0,.4), 0 0 30px rgba(255,0,0,.4); }
 #dead p { margin: 6px 0 0; font-size: 20px; font-weight: 600; opacity: .85; }
 @keyframes deadIn { from { opacity: 0; } }
+
+/* ---- split-screen: one HUD container per local player ----
+   transform makes it the containing block of the position:fixed HUD inside it, container units
+   (cqw/cqh) replace vw/vh there. One player: the container is the whole screen. */
+#seats { position: fixed; inset: 0; pointer-events: none; }
+.seat { position: fixed; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none;
+  transform: translateZ(0); transform-origin: 0 0; container-type: size; }
+.seat.split { box-shadow: inset 0 0 0 1.5px rgba(8, 16, 30, .85); }
+.seat[hidden] { display: none; }
+/* split-screen death: grey out only this player's part of the canvas */
+.seat.dead #dead { backdrop-filter: grayscale(0.85) brightness(0.8); }
+#panel .seathint { color: #9be27a; }
+.seat-label { position: fixed; padding: 3px 10px; border-radius: 8px; font-size: 14px; font-weight: 700;
+  background: var(--panel); box-shadow: var(--lift); }
+.seat-label[hidden] { display: none; }
+.seat-leave { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 10px 18px; border-radius: 14px;
+  background: var(--panel-strong); font-weight: 700; font-size: 18px; overflow: hidden; }
+.seat-leave i { position: absolute; left: 0; bottom: 0; height: 4px; width: 100%; background: #ff6b6b; transform-origin: left; }
+.seat-leave[hidden] { display: none; }

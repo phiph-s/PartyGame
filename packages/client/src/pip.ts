@@ -8,7 +8,8 @@ import type { RemoteView } from './remotes.ts';
 /*
  * Picture-in-picture spectator camera: while someone else is on the move, a small window
  * shows THEIR first-person view (incl. the item in their hands, zoom and rifle scope).
- * Rendered as a second active camera into a corner viewport.
+ * Rendered as a second active camera into a corner viewport (main adds it while `shown`).
+ * Only used with a single local player (split-screen turns it off).
  */
 
 /** 30% of the screen width (WQHD: ~770 px), but never taller than 40% of the screen */
@@ -18,10 +19,10 @@ const BASE_FOV = 1.6; // horizontal, a bit wider than the main view: small windo
 export class PipCamera {
   readonly camera: UniversalCamera;
   private scene: Scene;
-  private main: Camera;
   private frame: HTMLElement;
   private label: HTMLElement;
-  private shown = false;
+  /** the PiP window is up: main renders this camera after the seat camera */
+  shown = false;
   private targetId = -1;
   private guns = new Map<ItemId, Mesh | null>();
   private gun: Mesh | null = null;
@@ -29,9 +30,8 @@ export class PipCamera {
   private scopeEl: HTMLElement;
   enabled = true;
 
-  constructor(scene: Scene, main: Camera) {
+  constructor(scene: Scene) {
     this.scene = scene;
-    this.main = main;
     const cam = new UniversalCamera('pip', new Vector3(0, 10, 0), scene);
     cam.inputs.clear();
     cam.minZ = 0.1;
@@ -60,7 +60,6 @@ export class PipCamera {
     const show = this.enabled && !!v;
     if (show !== this.shown) {
       this.shown = show;
-      this.scene.activeCameras = show ? [this.main, this.camera] : [this.main];
       this.frame.hidden = !show;
     }
     if (!show || !v) {

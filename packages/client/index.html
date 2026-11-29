@@ -8,28 +8,33 @@
   </head>
   <body>
     <canvas id="game"></canvas>
-    <div id="hurt"></div>
-    <div id="dead" hidden><h2></h2><p></p></div>
     <div id="pip" hidden><div id="pip-scope" hidden></div><span id="pip-label"></span><span class="pip-hint">V</span></div>
-    <div id="scope"></div>
-    <div id="crosshair"></div>
-    <div id="cooldown" hidden></div>
-    <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+    <!-- one HUD per local player (split-screen); main clones this seat for extra players -->
+    <div id="seats">
+      <div class="seat">
+        <div id="hurt"></div>
+        <div id="dead" hidden><h2></h2><p></p></div>
+        <div id="scope"></div>
+        <div id="crosshair"></div>
+        <div id="cooldown" hidden></div>
+        <div id="hitmarker"><i></i><i></i><i></i><i></i></div>
+        <div id="round"></div>
+        <div id="cards"></div>
+        <div id="toasts"></div>
+        <div id="big"></div>
+        <div id="prompt" hidden></div>
+        <div id="decision" hidden></div>
+        <div id="inventory" hidden></div>
+        <div id="panel" hidden></div>
+        <div id="mgtop" hidden></div>
+        <div id="mgcard" hidden></div>
+        <div id="mgvote" hidden></div>
+        <div id="vote" hidden></div>
+        <div id="spectate" hidden>👻 Zuschauer · WASD + Maus fliegen · Leertaste hoch</div>
+      </div>
+    </div>
     <pre id="stats" hidden></pre>
     <ul id="roster"></ul>
-    <div id="round"></div>
-    <div id="cards"></div>
-    <div id="toasts"></div>
-    <div id="big"></div>
-    <div id="prompt" hidden></div>
-    <div id="decision" hidden></div>
-    <div id="inventory" hidden></div>
-    <div id="panel" hidden></div>
-    <div id="mgtop" hidden></div>
-    <div id="mgcard" hidden></div>
-    <div id="mgvote" hidden></div>
-    <div id="vote" hidden></div>
-    <div id="spectate" hidden>👻 Zuschauer · WASD + Maus fliegen · Leertaste hoch</div>
     <div id="menu" hidden>
       <div class="menu-card">
         <div class="logo"><span class="logo-icon">🏝️</span><div><h1>Inselparty</h1><p>Brettspiel · Minigames · Chaos</p></div></div>

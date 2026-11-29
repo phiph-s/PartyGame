@@ -4,6 +4,11 @@ import { BTN_ALT, BTN_FIRE, BTN_JUMP } from '@party/shared/input.ts';
  * Input abstraction: physical devices -> gameplay actions.
  * Look input is applied every render frame (never through the sim tick), so
  * the camera always responds at full display rate with zero smoothing.
+ *
+ * Every local player (split-screen seat) reads one InputSource:
+ *  - seat 0: keyboard + mouse (pointer lock) plus the first gamepad no other seat claimed
+ *  - extra seats: one gamepad each (PadInput)
+ *  - tests (?free): a scripted VirtualInput, optionally merged into a real source
  */
 
 export interface Settings {
@@ -18,6 +23,52 @@ export const settings: Settings = {
   invertY: false,
 };
 
+/**
+ * Menu/turn actions since the last call (edge-triggered).
+ * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click
+ * start: Enter / pad Start                 option: R / pad Y
+ * slot: 1/2/3/4 / D-pad left/up/right/down  nav: A/D, arrows / D-pad left/right
+ */
+export interface Edges {
+  action: boolean;
+  cancel: boolean;
+  /** right click as a button (menus); while aiming, right click is held for ADS instead */
+  back: boolean;
+  start: boolean;
+  option: boolean;
+  slot: number;
+  nav: number;
+  /** toggle the spectator picture-in-picture: V / pad Back */
+  view: boolean;
+  /** temporary: vote to abort the current turn/minigame */
+  vote: boolean;
+  /** lobby (host): next forced minigame / toggle minigames-only */
+  mgNext: boolean;
+  mgOnly: boolean;
+  /** lobby (host): next map */
+  mapNext: boolean;
+  /** mouse wheel: +1 down / -1 up (summed since the last frame, clamped) */
+  wheel: number;
+}
+
+export interface TickInput { moveX: number; moveY: number; buttons: number }
+
+export interface InputSource {
+  /** Call once per frame before reading edges: samples controller button transitions. */
+  beginFrame(): void;
+  /** Look delta for this frame in radians. Call once per render frame. */
+  consumeLook(dt: number): { yaw: number; pitch: number };
+  consumeEdges(): Edges;
+  /** Movement + buttons, sampled once per sim tick. */
+  sampleTick(): TickInput;
+  /** Aim down sights: right mouse button or left trigger held. */
+  aimHeld(): boolean;
+}
+
+export function noEdges(): Edges {
+  return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, nav: 0, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
+}
+
 const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump'> = {
   KeyW: 'fwd', ArrowUp: 'fwd',
   KeyS: 'back', ArrowDown: 'back',
@@ -27,9 +78,14 @@ const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump'> = {
 };
 
 const STICK_DEADZONE = 0.14;
+/** pad buttons (standard mapping) */
+const B_A = 0, B_B = 1, B_X = 2, B_Y = 3, B_LB = 4, B_RB = 5, B_LT = 6, B_RT = 7, B_BACK = 8, B_START = 9;
+const B_UP = 12, B_DOWN = 13, B_LEFT = 14, B_RIGHT = 15;
+const bit = (b: number) => 1 << b;
 
+interface Pulse { pending: number; on: number; last: boolean }
 /** One tick of a press pulse: on for 2 ticks per queued press, always 1 tick off in between. */
-function pulse(p: { pending: number; on: number; last: boolean }): boolean {
+function pulse(p: Pulse): boolean {
   if (p.on > 0) { p.on--; p.last = true; return true; }
   if (p.last) { p.last = false; return false; } // gap so the next press is a new edge
   if (p.pending > 0) { p.pending--; p.on = 1; p.last = true; return true; }
@@ -45,7 +101,68 @@ function radial(x: number, y: number, curve: number): [number, number] {
   return [x * s, y * s];
 }
 
-export class Input {
+/** Pressed-button bitmask of a gamepad (first 16 buttons). */
+export function padButtons(p: Gamepad | null): number {
+  let now = 0;
+  if (p) for (let i = 0; i < Math.min(16, p.buttons.length); i++) if (p.buttons[i].pressed) now |= 1 << i;
+  return now;
+}
+
+/** Pad edge bits -> menu/turn edges (same mapping for every seat). */
+function padEdgesInto(e: Edges, p: number) {
+  if (!p) return;
+  if (p & bit(B_LEFT)) e.slot = 0;
+  if (p & bit(B_UP)) e.slot = 1;
+  if (p & bit(B_RIGHT)) e.slot = 2;
+  if (p & bit(B_DOWN)) e.slot = 3;
+  if (p & bit(B_RIGHT)) e.nav = 1;
+  if (p & bit(B_LEFT)) e.nav = e.nav === 1 ? 0 : -1;
+  if (p & (bit(B_X) | bit(B_RB) | bit(B_RT))) e.action = true;
+  if (p & bit(B_B)) e.cancel = true;
+  if (p & bit(B_START)) e.start = true;
+  if (p & bit(B_Y)) e.option = true;
+  if (p & bit(B_BACK)) e.view = true;
+}
+
+/**
+ * Shared gamepad logic: edges, fire/alt pulses, jump latch, sticks.
+ * `pad()` decides which physical pad this is (or none).
+ */
+class PadCore {
+  prev = 0;
+  edges = 0;
+  jumpTicks = 0;
+  fire: Pulse = { pending: 0, on: 0, last: false };
+  alt: Pulse = { pending: 0, on: 0, last: false };
+
+  /** sample button transitions of `p` (once per frame) */
+  sample(p: Gamepad | null) {
+    const now = padButtons(p);
+    this.edges = now & ~this.prev;
+    this.prev = now;
+    if (this.edges & bit(B_A)) this.jumpTicks = Math.max(this.jumpTicks, 6);
+    if (this.edges & (bit(B_RB) | bit(B_RT))) this.fire.pending = Math.min(3, this.fire.pending + 1);
+    if (this.edges & (bit(B_LB) | bit(B_LT))) this.alt.pending = Math.min(3, this.alt.pending + 1);
+  }
+
+  look(p: Gamepad, dt: number, out: { yaw: number; pitch: number }): boolean {
+    const [rx, ry] = radial(p.axes[2] ?? 0, p.axes[3] ?? 0, 2.2); // steeper curve = precise small aim
+    out.yaw += rx * settings.padLookSpeed * dt;
+    out.pitch += ry * settings.padLookSpeed * 0.75 * dt;
+    return !!(rx || ry);
+  }
+
+  aim(p: Gamepad | null): boolean { return !!p && (p.buttons[B_LT]?.value ?? 0) > 0.3; }
+
+  move(p: Gamepad, t: TickInput) {
+    const [lx, ly] = radial(p.axes[0] ?? 0, p.axes[1] ?? 0, 1.0);
+    if (lx || ly) { t.moveX = lx; t.moveY = -ly; }
+    if (p.buttons[B_A]?.pressed) t.buttons |= BTN_JUMP;
+  }
+}
+
+/** Seat 0: keyboard + mouse (pointer lock) + the first gamepad no other seat has claimed. */
+export class Input implements InputSource {
   private held = new Set<string>();
   private mouseDX = 0;
   private mouseDY = 0;
@@ -56,17 +173,13 @@ export class Input {
    * clicks >= 2 ticks (the server sees a clean edge), jump taps >= 6 ticks (a full hop,
    * not a variable-height mini jump).
    */
-  private jumpTicks = 0;
   /*
    * Fire/alt are sent as PULSES, not as the held mouse state: every detected press queues one
    * pulse (2 ticks on, then at least 1 tick off). Some browsers (seen with Opera GX + pointer
    * lock) don't deliver a reliable release, which left the button "held" forever and the
    * server never saw a new press. All server logic only reacts to presses, so pulses are enough.
    */
-  private fire = { pending: 0, on: 0, last: false };
-  private alt = { pending: 0, on: 0, last: false };
-  private padPrev = 0;
-  private padEdges = 0;
+  private core = new PadCore();
   private keyEdges = new Set<string>();
   private mouseEdges = 0;
   locked = false;
@@ -78,6 +191,8 @@ export class Input {
   padActive = false;
   /** Debug (?free): accept keyboard without pointer lock, e.g. for automated tests. */
   free = false;
+  /** gamepad indices other seats own (never read by this source) */
+  claimed: (index: number) => boolean = () => false;
   private canvas: HTMLCanvasElement;
   private wheelSteps = 0;
 
@@ -89,7 +204,7 @@ export class Input {
         this.held.add(e.code);
         if (this.enabled) {
           this.keyEdges.add(e.code);
-          if (KEYMAP[e.code] === 'jump') this.jumpTicks = Math.max(this.jumpTicks, 6);
+          if (KEYMAP[e.code] === 'jump') this.core.jumpTicks = Math.max(this.core.jumpTicks, 6);
         }
       }
       this.padActive = false;
@@ -103,17 +218,17 @@ export class Input {
     //  - So buttons come from mousedown/mouseup (one event per button, always), movement
     //    from mousemove. Babylon's own input is detached, so nothing cancels these events.
     // Bit layout matches MouseEvent.buttons: 1 = left, 2 = right, 4 = middle.
-    const bit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0);
+    const mbit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0);
     const active = () => this.locked || this.free;
     document.addEventListener('mousedown', (e) => {
       if (!active()) return;
-      const b = bit(e.button);
+      const b = mbit(e.button);
       this.mouseEdges |= b; // every press counts, even if a release went missing
       this.mouseButtons |= b;
-      if (b === 1) this.fire.pending = Math.min(3, this.fire.pending + 1);
-      if (b === 2) this.alt.pending = Math.min(3, this.alt.pending + 1);
+      if (b === 1) this.core.fire.pending = Math.min(3, this.core.fire.pending + 1);
+      if (b === 2) this.core.alt.pending = Math.min(3, this.core.alt.pending + 1);
     });
-    document.addEventListener('mouseup', (e) => { this.mouseButtons &= ~bit(e.button); });
+    document.addEventListener('mouseup', (e) => { this.mouseButtons &= ~mbit(e.button); });
     // mouse wheel: one step per notch (weapon cycling in minigames, item slots on the board)
     document.addEventListener('wheel', (e) => {
       if (!active() || Math.abs(e.deltaY) < 1) return;
@@ -148,118 +263,232 @@ export class Input {
     }
   }
 
+  /** index of the gamepad this source reads (first connected, unclaimed), or -1 */
+  get padIndex(): number {
+    for (const p of navigator.getGamepads?.() ?? []) if (p && p.connected && !this.claimed(p.index)) return p.index;
+    return -1;
+  }
+
   private pad(): Gamepad | null {
-    for (const p of navigator.getGamepads?.() ?? []) if (p && p.connected) return p;
+    for (const p of navigator.getGamepads?.() ?? []) if (p && p.connected && !this.claimed(p.index)) return p;
     return null;
   }
 
-  /** Call once per frame before reading edges: samples controller button transitions. */
+  /**
+   * The current pad was used for this seat (any button but Start, or a stick). Until then,
+   * Start on it while seat 0 plays with the mouse adds a split-screen player instead.
+   */
+  padUsed = false;
+  private usedPad = -1;
+
   beginFrame() {
     const p = this.pad();
-    let now = 0;
-    if (p) for (let i = 0; i < Math.min(16, p.buttons.length); i++) if (p.buttons[i].pressed) now |= 1 << i;
-    this.padEdges = now & ~this.padPrev;
-    this.padPrev = now;
-    if (this.padEdges & (1 << 0)) this.jumpTicks = Math.max(this.jumpTicks, 6);
-    if (this.padEdges & ((1 << 5) | (1 << 7))) this.fire.pending = Math.min(3, this.fire.pending + 1);
-    if (this.padEdges & ((1 << 4) | (1 << 6))) this.alt.pending = Math.min(3, this.alt.pending + 1);
+    if ((p?.index ?? -1) !== this.usedPad) { this.usedPad = p?.index ?? -1; this.padUsed = false; }
+    this.core.sample(p);
+    if (this.core.edges & ~bit(B_START)) this.padUsed = true;
   }
 
   /** Controller A/Start pressed this frame (used to start without a mouse). */
   padStartPressed(): boolean {
-    if (this.padEdges & ((1 << 0) | (1 << 9))) { this.padActive = true; return true; }
+    if (this.core.edges & (bit(B_A) | bit(B_START))) { this.padActive = true; return true; }
     return false;
   }
 
-  /**
-   * Menu/turn actions since the last call (edge-triggered).
-   * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click
-   * start: Enter / pad Start                 option: R / pad Y
-   * slot: 1/2/3/4 / D-pad left/up/right/down  nav: A/D, arrows / D-pad left/right
-   */
-  consumeEdges() {
-    const k = this.keyEdges, m = this.mouseEdges, p = this.enabled ? this.padEdges : 0;
+  consumeEdges(): Edges {
+    const k = this.keyEdges, m = this.mouseEdges;
+    const e = noEdges();
     // item slots: 1/2/3 or D-pad left/up/right; menu navigation: A/D, arrows, D-pad left/right
-    let slot = -1;
-    if (k.has('Digit1') || k.has('Numpad1') || p & (1 << 14)) slot = 0;
-    if (k.has('Digit2') || k.has('Numpad2') || p & (1 << 12)) slot = 1;
-    if (k.has('Digit3') || k.has('Numpad3') || p & (1 << 15)) slot = 2;
-    if (k.has('Digit4') || k.has('Numpad4') || p & (1 << 13)) slot = 3;
-    const nav = (k.has('KeyD') || k.has('ArrowRight') || p & (1 << 15) ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') || p & (1 << 14) ? 1 : 0);
-    const e = {
-      action: !!(m & 1) || k.has('KeyE') || !!(p & ((1 << 2) | (1 << 5) | (1 << 7))),
-      cancel: k.has('KeyQ') || !!(p & (1 << 1)),
-      /** right click as a button (menus); while aiming, right click is held for ADS instead */
-      back: !!(m & 2),
-      start: k.has('Enter') || k.has('NumpadEnter') || !!(p & (1 << 9)),
-      option: k.has('KeyR') || !!(p & (1 << 3)),
-      slot,
-      nav,
-      /** toggle the spectator picture-in-picture: V / pad Back */
-      view: k.has('KeyV') || !!(p & (1 << 8)),
-      /** temporary: vote to abort the current turn/minigame */
-      vote: k.has('KeyX'),
-      /** lobby (host): next forced minigame / toggle minigames-only */
-      mgNext: k.has('KeyM'),
-      mgOnly: k.has('KeyN'),
-      /** lobby (host): next map */
-      mapNext: k.has('KeyB'),
-      /** mouse wheel: +1 down / -1 up (summed since the last frame, clamped) */
-      wheel: Math.max(-1, Math.min(1, this.wheelSteps)),
-    };
+    if (k.has('Digit1') || k.has('Numpad1')) e.slot = 0;
+    if (k.has('Digit2') || k.has('Numpad2')) e.slot = 1;
+    if (k.has('Digit3') || k.has('Numpad3')) e.slot = 2;
+    if (k.has('Digit4') || k.has('Numpad4')) e.slot = 3;
+    e.nav = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
+    e.action = !!(m & 1) || k.has('KeyE');
+    e.cancel = k.has('KeyQ');
+    e.back = !!(m & 2);
+    e.start = k.has('Enter') || k.has('NumpadEnter');
+    e.option = k.has('KeyR');
+    e.view = k.has('KeyV');
+    e.vote = k.has('KeyX');
+    e.mgNext = k.has('KeyM');
+    e.mgOnly = k.has('KeyN');
+    e.mapNext = k.has('KeyB');
+    e.wheel = Math.max(-1, Math.min(1, this.wheelSteps));
+    if (this.enabled) {
+      // keyboard wins for slot/nav when both happen in the same frame (as before: pad bits are OR-ed in)
+      const keySlot = e.slot, keyNav = e.nav;
+      padEdgesInto(e, this.core.edges);
+      if (keySlot >= 0) e.slot = keySlot;
+      if (keyNav) e.nav = keyNav;
+    }
     this.wheelSteps = 0;
     k.clear();
     this.mouseEdges = 0;
     return e;
   }
 
-  /** Aim down sights: right mouse button or left trigger held. */
   aimHeld(): boolean {
     if (!this.enabled) return false;
     if (this.mouseButtons & 2) return true;
-    const p = this.pad();
-    return !!p && (p.buttons[6]?.value ?? 0) > 0.3;
+    return this.core.aim(this.pad());
   }
 
-  /** Look delta for this frame in radians. Call once per render frame. */
   consumeLook(dt: number): { yaw: number; pitch: number } {
-    let yaw = 0, pitch = 0;
+    const out = { yaw: 0, pitch: 0 };
     if (this.locked) {
-      yaw += this.mouseDX * settings.mouseSens;
-      pitch += this.mouseDY * settings.mouseSens;
+      out.yaw += this.mouseDX * settings.mouseSens;
+      out.pitch += this.mouseDY * settings.mouseSens;
     }
     this.mouseDX = this.mouseDY = 0;
     const p = this.pad();
-    if (p && this.enabled) {
-      const [rx, ry] = radial(p.axes[2] ?? 0, p.axes[3] ?? 0, 2.2); // steeper curve = precise small aim
-      yaw += rx * settings.padLookSpeed * dt;
-      pitch += ry * settings.padLookSpeed * 0.75 * dt;
-      if (rx || ry) this.padActive = true;
-    }
-    if (settings.invertY) pitch = -pitch;
-    return { yaw, pitch };
+    if (p && this.enabled && this.core.look(p, dt, out)) { this.padActive = true; this.padUsed = true; }
+    if (settings.invertY) out.pitch = -out.pitch;
+    return out;
   }
 
-  /** Movement + buttons, sampled once per sim tick. */
-  sampleTick(): { moveX: number; moveY: number; buttons: number } {
+  sampleTick(): TickInput {
     if (!this.enabled) return { moveX: 0, moveY: 0, buttons: 0 };
     const h = (a: string) => {
       for (const code in KEYMAP) if (KEYMAP[code] === a && this.held.has(code)) return 1;
       return 0;
     };
-    let moveX = h('right') - h('left');
-    let moveY = h('fwd') - h('back');
-    let buttons = (h('jump') || this.jumpTicks > 0 ? BTN_JUMP : 0)
-      | (pulse(this.fire) ? BTN_FIRE : 0)
-      | (pulse(this.alt) ? BTN_ALT : 0);
-    if (this.jumpTicks > 0) this.jumpTicks--;
-
+    const c = this.core;
+    const t: TickInput = {
+      moveX: h('right') - h('left'),
+      moveY: h('fwd') - h('back'),
+      buttons: (h('jump') || c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0),
+    };
+    if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
-    if (p) {
-      const [lx, ly] = radial(p.axes[0] ?? 0, p.axes[1] ?? 0, 1.0);
-      if (lx || ly) { moveX = lx; moveY = -ly; }
-      if (p.buttons[0]?.pressed) buttons |= BTN_JUMP;
-    }
-    return { moveX, moveY, buttons };
+    if (p) { const mx = t.moveX, my = t.moveY; c.move(p, t); if (t.moveX !== mx || t.moveY !== my) this.padUsed = true; }
+    return t;
   }
+}
+
+/** Seconds Back + Start must be held to leave split-screen. */
+export const LEAVE_HOLD_S = 1;
+
+/** An extra split-screen seat: exactly one gamepad (by navigator.getGamepads() index). */
+export class PadInput implements InputSource {
+  readonly index: number;
+  private core = new PadCore();
+  /** Back + Start held this long (seconds), for leaving */
+  leaveHeld = 0;
+
+  constructor(index: number) {
+    this.index = index;
+    this.core.prev = padButtons(this.pad()); // the Start press that added this seat is not an edge
+  }
+
+  private pad(): Gamepad | null {
+    const p = navigator.getGamepads?.()[this.index];
+    return p && p.connected ? p : null;
+  }
+
+  get connected() { return !!this.pad(); }
+
+  beginFrame() { this.core.sample(this.pad()); }
+
+  /** advance the Back+Start leave timer; true once it passed LEAVE_HOLD_S */
+  leaveCheck(dt: number): boolean {
+    const both = (this.core.prev & (bit(B_BACK) | bit(B_START))) === (bit(B_BACK) | bit(B_START));
+    this.leaveHeld = both ? this.leaveHeld + dt : 0;
+    return this.leaveHeld >= LEAVE_HOLD_S;
+  }
+
+  consumeEdges(): Edges {
+    const e = noEdges();
+    let edges = this.core.edges;
+    // Start while Back is held is the beginning of "leave", not a start press
+    if (this.core.prev & bit(B_BACK)) edges &= ~bit(B_START);
+    if (this.core.prev & bit(B_START)) edges &= ~bit(B_BACK);
+    padEdgesInto(e, edges);
+    return e;
+  }
+
+  aimHeld(): boolean { return this.core.aim(this.pad()); }
+
+  consumeLook(dt: number) {
+    const out = { yaw: 0, pitch: 0 };
+    const p = this.pad();
+    if (p) this.core.look(p, dt, out);
+    if (settings.invertY) out.pitch = -out.pitch;
+    return out;
+  }
+
+  sampleTick(): TickInput {
+    const c = this.core;
+    const t: TickInput = { moveX: 0, moveY: 0, buttons: (c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) };
+    if (c.jumpTicks > 0) c.jumpTicks--;
+    const p = this.pad();
+    if (p) c.move(p, t);
+    return t;
+  }
+}
+
+type EdgeName = Exclude<keyof Edges, 'slot' | 'nav' | 'wheel'>;
+
+/**
+ * Scripted input for tests (?free): `press('action')`, `press('slot', 2)`, `hold('moveY', 1)`,
+ * `press('jump' | 'fire' | 'alt')` for sim-tick buttons, `hold('aim', 1)` for ADS.
+ */
+export class VirtualInput implements InputSource {
+  private edges = noEdges();
+  private axes = { moveX: 0, moveY: 0, jump: 0, aim: 0, lookX: 0, lookY: 0 };
+  private jumpTicks = 0;
+  private fire: Pulse = { pending: 0, on: 0, last: false };
+  private alt: Pulse = { pending: 0, on: 0, last: false };
+
+  press(name: EdgeName | 'slot' | 'nav' | 'wheel' | 'jump' | 'fire' | 'alt', arg = 1) {
+    if (name === 'jump') this.jumpTicks = Math.max(this.jumpTicks, 6);
+    else if (name === 'fire') { this.fire.pending++; this.edges.action = true; }
+    else if (name === 'alt') this.alt.pending++;
+    else if (name === 'slot') this.edges.slot = arg;
+    else if (name === 'nav') this.edges.nav = arg;
+    else if (name === 'wheel') this.edges.wheel = arg;
+    else this.edges[name] = true;
+  }
+
+  /** hold an axis / button: moveX, moveY (-1..1), jump, aim (0/1), lookX/lookY (rad/s) */
+  hold(axis: keyof VirtualInput['axes'], v: number) { this.axes[axis] = v; }
+
+  beginFrame() {}
+  consumeEdges(): Edges { const e = this.edges; this.edges = noEdges(); return e; }
+  aimHeld() { return this.axes.aim > 0; }
+  consumeLook(dt: number) { return { yaw: this.axes.lookX * dt, pitch: this.axes.lookY * dt }; }
+  sampleTick(): TickInput {
+    const t = {
+      moveX: this.axes.moveX, moveY: this.axes.moveY,
+      buttons: (this.axes.jump || this.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(this.fire) ? BTN_FIRE : 0) | (pulse(this.alt) ? BTN_ALT : 0),
+    };
+    if (this.jumpTicks > 0) this.jumpTicks--;
+    return t;
+  }
+}
+
+/** Two sources driving one seat (real device + test script). */
+export class MergedInput implements InputSource {
+  readonly a: InputSource;
+  readonly b: InputSource;
+  constructor(a: InputSource, b: InputSource) { this.a = a; this.b = b; }
+  beginFrame() { this.a.beginFrame(); this.b.beginFrame(); }
+  consumeLook(dt: number) {
+    const x = this.a.consumeLook(dt), y = this.b.consumeLook(dt);
+    return { yaw: x.yaw + y.yaw, pitch: x.pitch + y.pitch };
+  }
+  consumeEdges(): Edges {
+    const x = this.a.consumeEdges(), y = this.b.consumeEdges();
+    const e = { ...x };
+    for (const k of Object.keys(y) as (keyof Edges)[]) {
+      if (k === 'slot') { if (e.slot < 0) e.slot = y.slot; }
+      else if (k === 'nav' || k === 'wheel') { if (!e[k]) e[k] = y[k]; }
+      else if (y[k]) e[k] = true;
+    }
+    return e;
+  }
+  sampleTick(): TickInput {
+    const x = this.a.sampleTick(), y = this.b.sampleTick();
+    return { moveX: x.moveX || y.moveX, moveY: x.moveY || y.moveY, buttons: x.buttons | y.buttons };
+  }
+  aimHeld() { return this.a.aimHeld() || this.b.aimHeld(); }
 }

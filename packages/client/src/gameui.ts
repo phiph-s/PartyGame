@@ -9,7 +9,6 @@ import type { PlayerInfo } from '@party/shared/protocol.ts';
  * all decisions happen on the server.
  */
 
-const $ = (id: string) => document.getElementById(id)!;
 const el = (tag: string, cls = '', text = '') => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
@@ -28,13 +27,13 @@ const FIZZLE: Partial<Record<ItemId, string>> = {
 };
 
 export class GameUI {
-  private cards = $('cards');
-  private round = $('round');
-  private prompt = $('prompt');
-  private toasts = $('toasts');
-  private big = $('big');
-  private panel = $('panel');
-  private decision = $('decision');
+  private cards: HTMLElement;
+  private round: HTMLElement;
+  private prompt: HTMLElement;
+  private toasts: HTMLElement;
+  private big: HTMLElement;
+  private panel: HTMLElement;
+  private decision: HTMLElement;
   private decisionBar: HTMLElement | null = null;
   private lastDecisionKey = '';
   private view: GameView | null = null;
@@ -44,7 +43,7 @@ export class GameUI {
   private bigTimer = 0;
   private lastCardsKey = '';
   private lastPanelKey = '';
-  private inventory = $('inventory');
+  private inventory: HTMLElement;
   private lastInvKey = '';
   /** client-side UI state from main: armed item slot, shop cursor, aim feedback */
   armed = -1;
@@ -58,11 +57,11 @@ export class GameUI {
   trophySteps = 0;
   /** we are an invisible flying spectator */
   spectating = false;
-  private specEl = $('spectate');
-  private mgTop = $('mgtop');
-  private mgCard = $('mgcard');
-  private voteEl = $('vote');
-  private mgVoteEl = $('mgvote');
+  private specEl: HTMLElement;
+  private mgTop: HTMLElement;
+  private mgCard: HTMLElement;
+  private voteEl: HTMLElement;
+  private mgVoteEl: HTMLElement;
   private lastMgVoteKey = '';
   private mgVoteBar: HTMLElement | null = null;
   private mgVoteTotal = 0;
@@ -73,6 +72,26 @@ export class GameUI {
   private lastVoteKey = '';
   /** end phase: show the results panel only after the ceremony reveal */
   ceremonyResults = true;
+  /** split-screen hint lines under the lobby panel (main decides) */
+  lobbyHint = '';
+
+  /** `root`: this player's HUD container (one per split-screen seat; ids are looked up inside it) */
+  constructor(root: HTMLElement) {
+    const q = (id: string) => root.querySelector<HTMLElement>(`#${id}`)!;
+    this.cards = q('cards');
+    this.round = q('round');
+    this.prompt = q('prompt');
+    this.toasts = q('toasts');
+    this.big = q('big');
+    this.panel = q('panel');
+    this.decision = q('decision');
+    this.inventory = q('inventory');
+    this.specEl = q('spectate');
+    this.mgTop = q('mgtop');
+    this.mgCard = q('mgcard');
+    this.voteEl = q('vote');
+    this.mgVoteEl = q('mgvote');
+  }
 
   /** Forget the room (leaving). */
   reset() {
@@ -300,7 +319,7 @@ export class GameUI {
     // center panels: lobby / minigame placeholder / end
     let panelKey = v.phase;
     if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + this.roster.size;
-    if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}/${v.mapId}`;
+    if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}/${v.mapId}/${this.lobbyHint}`;
     if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId + this.ceremonyResults;
     if (panelKey !== this.lastPanelKey) {
       this.lastPanelKey = panelKey;
@@ -528,6 +547,7 @@ export class GameUI {
       p.append(el('p', 'hint', isHost
         ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl · B: Karte\nTest: M Minigame wählen · N nur Minigames'
         : 'Warte auf den Host …'));
+      if (this.lobbyHint) p.append(el('p', 'hint seathint', this.lobbyHint));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));
       const list = el('ol');

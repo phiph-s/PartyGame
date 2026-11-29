@@ -47,12 +47,15 @@ export class Net {
     this.handlers = handlers;
   }
 
-  /** Join (or switch to) a room. */
-  join(room: string, name: string) {
+  /**
+   * Join (or switch to) a room. `sessionKey` names the stored session token (default: the room);
+   * extra split-screen players use their own key so each comes back to its own slot.
+   */
+  join(room: string, name: string, sessionKey = room) {
     this.leave();
     this.room = room;
     this.name = name;
-    this.session = new SessionStore(room);
+    this.session = new SessionStore(sessionKey);
     this.acquired = false;
     this.backoff = 250;
     this.setStatus('connecting');

@@ -113,6 +113,20 @@ export class MinigameHost {
     }
   }
 
+  /** the yaw a participant's spawn faces in the running arena (undefined: not playing) */
+  spawnYawFor(id: number): number | undefined {
+    const a = this.arena, meta = this.meta;
+    const idx = meta ? meta.participants.indexOf(id) : -1;
+    if (!a || idx < 0 || !a.spawns.length) return undefined;
+    const s = a.spawns[idx % a.spawns.length];
+    const cx = a.spawns.reduce((acc, p) => acc + p.x, 0) / a.spawns.length;
+    const cz = a.spawns.reduce((acc, p) => acc + p.z, 0) / a.spawns.length;
+    return a.spawnYaw ?? Math.atan2(cx - s.x, cz - s.z);
+  }
+
+  /** key of the running minigame (`id:seed`, '' = none) */
+  get runningKey() { return this.key; }
+
   private playTime(): number {
     if (!this.meta || this.meta.stage === 'intro') return -1;
     return (this.serverTick() - this.meta.playTick) / 60;
@@ -135,14 +149,8 @@ export class MinigameHost {
       playTime: () => this.playTime(),
     };
     // face the arena like the server's spawn yaw (the client owns the camera direction)
-    const a = this.arena;
-    const idx = meta.participants.indexOf(this.base.myId);
-    if (idx >= 0 && a.spawns.length) {
-      const s = a.spawns[idx % a.spawns.length];
-      const cx = a.spawns.reduce((acc, p) => acc + p.x, 0) / a.spawns.length;
-      const cz = a.spawns.reduce((acc, p) => acc + p.z, 0) / a.spawns.length;
-      this.onEnter(a.spawnYaw ?? Math.atan2(cx - s.x, cz - s.z));
-    }
+    const yaw = this.spawnYawFor(this.base.myId);
+    if (yaw !== undefined) this.onEnter(yaw);
     const factory = MINIGAME_VIEWS[def.info.id];
     this.view = factory ? factory() : {};
     const ctx = this.ctx, view = this.view;

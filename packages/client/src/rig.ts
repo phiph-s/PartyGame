@@ -9,13 +9,26 @@ const VIEWMODEL_GROUP = 1;
 /** Viewmodel meshes live on their own layer: only the first-person camera renders them. */
 export const VIEWMODEL_LAYER = 0x10000000;
 /*
- * Camera layers: world meshes 0x0FFFFFFF. Main camera sees world + viewmodel (not the PiP gun).
+ * Camera layers: world meshes 0x0FFFFFFF. Seat cameras see world + their viewmodel (not the PiP gun).
  * PiP sees world minus PIP_HIDDEN (the watched player's own figure) plus its gun model.
  */
 export const PIP_GUN_LAYER = 0x20000000;
 export const PIP_HIDDEN_LAYER = 0x08000000;
-export const MAIN_CAMERA_MASK = 0x1fffffff;
 export const PIP_CAMERA_MASK = (0x0fffffff & ~PIP_HIDDEN_LAYER) | PIP_GUN_LAYER;
+/*
+ * Split-screen: every seat camera sees only its own SEAT bit (all default world meshes have it,
+ * 0x0FFFFFFF) plus its own viewmodel bit. A local player's own figure clears its seat's bit, so it
+ * is invisible in its own view but visible in the other seats' views.
+ * Seat 0 keeps VIEWMODEL_LAYER (minigame views parent guns to the camera 'fp' with that layer) and
+ * also sees PIP_HIDDEN_LAYER (the PiP only exists with one seat). Seat 3 reuses PIP_GUN_LAYER for its
+ * viewmodel: the PiP is off with more than one seat.
+ */
+export const SEAT_LAYERS = [0x00100000, 0x00200000, 0x00400000, 0x00800000];
+export const SEAT_VIEWMODEL_LAYERS = [VIEWMODEL_LAYER, 0x40000000, 0x80000000, PIP_GUN_LAYER];
+export const WORLD_LAYERS = 0x0fffffff;
+export function seatCameraMask(seat: number) {
+  return SEAT_LAYERS[seat] | SEAT_VIEWMODEL_LAYERS[seat] | (seat === 0 ? PIP_HIDDEN_LAYER : 0);
+}
 
 /** Model of a held item (gun/gadget) for other views, e.g. the spectator first-person PiP. */
 export function createHeldItemModel(scene: Scene, item: ItemId): Mesh | null {
@@ -117,15 +130,26 @@ export class FirstPersonRig {
   private holdPop = new Spring(6, 0.45, 0);
   private holdSpin = 0;
 
-  constructor(scene: Scene) {
-    const cam = new UniversalCamera('fp', new Vector3(0, 5, 0), scene);
+  /** split-screen: widen/narrow the FOV for this seat's viewport aspect (1 = full screen) */
+  fovScale = 1;
+  /**
+   * Split-screen: viewmodel offsets scale with the view's half-angles (tan) relative to a 16:9 full screen,
+   * so hands, held die and guns sit in the same screen spot in wide or tall views (1 = full screen).
+   */
+  vmX = 1;
+  vmY = 1;
+
+  /** `seat` = split-screen seat index (0 = primary; its camera is named 'fp') */
+  constructor(scene: Scene, seat = 0) {
+    const cam = new UniversalCamera(seat === 0 ? 'fp' : `fp${seat}`, new Vector3(0, 5, 0), scene);
     cam.inputs.clear(); // we drive it directly
     cam.minZ = 0.05;
     cam.maxZ = 1000;
     cam.fovMode = Camera.FOVMODE_HORIZONTAL_FIXED;
     cam.fov = BASE_FOV;
-    cam.layerMask = MAIN_CAMERA_MASK; // world + viewmodel
+    cam.layerMask = seatCameraMask(seat); // world + own viewmodel (see SEAT_LAYERS)
     this.camera = cam;
+    const vmLayer = SEAT_VIEWMODEL_LAYERS[seat];
 
     this.mat = new StandardMaterial('vmHands', scene);
     this.mat.diffuseColor = Color3.White();
@@ -139,7 +163,7 @@ export class FirstPersonRig {
       h.parent = this.hands;
       h.material = this.mat;
       h.renderingGroupId = VIEWMODEL_GROUP; // drawn after the world with cleared depth: never clips into walls
-      h.layerMask = VIEWMODEL_LAYER;
+      h.layerMask = vmLayer;
       h.isPickable = false;
     }
     scene.setRenderingAutoClearDepthStencil(VIEWMODEL_GROUP, true, true, false);
@@ -147,7 +171,7 @@ export class FirstPersonRig {
     this.heldDie = createDieMesh(scene, 'heldDie');
     this.heldDie.parent = cam;
     this.heldDie.renderingGroupId = VIEWMODEL_GROUP;
-    this.heldDie.layerMask = VIEWMODEL_LAYER;
+    this.heldDie.layerMask = vmLayer;
     this.heldDie.rotationQuaternion = null;
     this.heldDie.setEnabled(false);
 
@@ -155,7 +179,7 @@ export class FirstPersonRig {
       const gun = buildGun(scene, parts!);
       gun.parent = cam;
       gun.renderingGroupId = VIEWMODEL_GROUP;
-      gun.layerMask = VIEWMODEL_LAYER;
+      gun.layerMask = vmLayer;
       gun.isPickable = false;
       gun.setEnabled(false);
       this.guns.set(id, gun);
@@ -209,7 +233,7 @@ export class FirstPersonRig {
   }
 
   /** Multiply look input by this so aiming speed matches the zoom. */
-  get lookScale() { return Math.tan(this.camera.fov / 2) / Math.tan(BASE_FOV / 2); }
+  get lookScale() { return Math.tan(this.camera.fov / 2) / Math.tan((BASE_FOV * this.fovScale) / 2); }
 
   kick(strength = 1) { this.recoil.impulse(14 * strength); this.dip.impulse(0.4 * strength); }
 
@@ -257,7 +281,7 @@ export class FirstPersonRig {
     if (!this.weapon) this.adsTarget = 0;
     this.ads = damp(this.ads, this.adsTarget, 16, dt); // snappy, ~0.15 s
     const ads = this.ads;
-    cam.fov = (BASE_FOV + this.fovKick) * (1 - ads) + this.adsFov * ads;
+    cam.fov = ((BASE_FOV + this.fovKick) * (1 - ads) + this.adsFov * ads) * this.fovScale;
     this.scopeAmount = this.scoped ? Math.max(0, (ads - 0.7) / 0.3) : 0;
 
     // viewmodel: lags opposite to look motion, bobs with steps, lifts in air
@@ -276,7 +300,7 @@ export class FirstPersonRig {
       this.holdSpin += dt;
       const pop = Math.max(0.01, this.holdPop.update(dt));
       this.heldDie.scaling.setAll(0.26 * pop);
-      this.heldDie.position.set(sx * 0.6, -0.06 + Math.sin(this.holdSpin * 2.4) * 0.012 + sy * 0.5, 0.6);
+      this.heldDie.position.set(sx * 0.6 * this.vmX, (-0.06 + Math.sin(this.holdSpin * 2.4) * 0.012 + sy * 0.5) * this.vmY, 0.6);
       this.heldDie.rotation.set(this.holdSpin * 0.9, this.holdSpin * 1.3, 0.3);
     }
     if (this.weapon) {
@@ -286,11 +310,11 @@ export class FirstPersonRig {
       const calm = 1 - ads * 0.85;
       const hipX = 0.2 + (sx + bx) * calm, hipY = -0.19 + (sy + by) * calm;
       const adsY = this.weapon === 'rifle' ? -0.118 : this.weapon === 'magnet' ? -0.1 : -0.11;
-      g.position.set(hipX * (1 - ads), hipY * (1 - ads) + adsY * ads - (1 - pop) * 0.25 + r * 0.004, 0.38 - ads * 0.06 - r * 0.02);
+      g.position.set(hipX * (1 - ads) * this.vmX, hipY * (1 - ads) * this.vmY + adsY * ads - (1 - pop) * 0.25 + r * 0.004, 0.38 - ads * 0.06 - r * 0.02);
       g.rotation.set(-r * 0.05 * calm, -0.06 * (1 - ads), 0);
       g.isVisible = this.scopeAmount < 0.5; // looking through the scope: no gun model
     }
-    this.handL.position.set(-0.3 + sx + bx, baseY, 0.5 + pL * 0.035);
-    this.handR.position.set(0.3 + sx + bx, baseY, 0.5 + pR * 0.035);
+    this.handL.position.set((-0.3 + sx + bx) * this.vmX, baseY * this.vmY, 0.5 + pL * 0.035);
+    this.handR.position.set((0.3 + sx + bx) * this.vmX, baseY * this.vmY, 0.5 + pR * 0.035);
   }
 }
