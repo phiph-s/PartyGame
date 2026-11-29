@@ -1,3 +1,4 @@
+import { setHint } from './glyphs.ts';
 import { Vector3, type Scene } from '@babylonjs/core';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TILE_RADIUS } from '@party/shared/board.ts';
@@ -132,6 +133,8 @@ export class Seat {
     this.ui = new GameUI(this.root);
     this.net = new Net(opts.net);
     const q = (id: string) => this.root.querySelector<HTMLElement>(`#${id}`)!;
+    const spec = this.root.querySelector<HTMLElement>('#spectate');
+    if (spec) setHint(spec, spec.textContent ?? '');
     this.hurtEl = q('hurt');
     this.hitEl = q('hitmarker');
     this.deadEl = q('dead');

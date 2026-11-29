@@ -215,6 +215,8 @@ export class Input implements InputSource {
   padActive = false;
   /** Debug (?free): accept keyboard without pointer lock, e.g. for automated tests. */
   free = false;
+  /** last device used was the controller (button hints show controller icons) */
+  usingPad = false;
   /** gamepad indices other seats own (never read by this source) */
   claimed: (index: number) => boolean = () => false;
   private canvas: HTMLCanvasElement;
@@ -234,6 +236,7 @@ export class Input implements InputSource {
       // switching to the keyboard only counts while it can actually play (pointer locked); a stray
       // key event (a shortcut, a controller driver sending keys) must not cut off controller play
       if (this.locked && KEYMAP[e.code]) this.padActive = false;
+      if (KEYMAP[e.code]) this.usingPad = false;
     });
     window.addEventListener('keyup', (e) => this.held.delete(e.code));
     window.addEventListener('blur', () => { this.held.clear(); this.mouseButtons = 0; });
@@ -247,6 +250,7 @@ export class Input implements InputSource {
     const mbit = (button: number) => (button === 0 ? 1 : button === 2 ? 2 : button === 1 ? 4 : 0);
     const active = () => this.locked || this.free;
     document.addEventListener('mousedown', (e) => {
+      this.usingPad = false;
       if (!active()) return;
       const b = mbit(e.button);
       this.mouseEdges |= b; // every press counts, even if a release went missing
@@ -266,6 +270,7 @@ export class Input implements InputSource {
       if (Math.abs(e.movementX) > 800 || Math.abs(e.movementY) > 800) return;
       this.mouseDX += e.movementX;
       this.mouseDY += e.movementY;
+      if (Math.abs(e.movementX) + Math.abs(e.movementY) > 6) this.usingPad = false;
       const ax = Math.abs(e.movementX);
       if (ax > 0 && ax < this.minDelta) this.minDelta = ax;
     });
@@ -312,6 +317,7 @@ export class Input implements InputSource {
     if ((p?.index ?? -1) !== this.usedPad) { this.usedPad = p?.index ?? -1; this.padUsed = false; }
     this.core.sample(p);
     if (this.core.edges & ~bit(B_START)) this.padUsed = true;
+    if (this.core.edges) this.usingPad = true;
   }
 
   rumble(strong: number, weak: number, ms: number) {
@@ -371,7 +377,7 @@ export class Input implements InputSource {
     }
     this.mouseDX = this.mouseDY = 0;
     const p = this.pad();
-    if (p && this.enabled && this.core.look(p, dt, out)) { this.padActive = true; this.padUsed = true; }
+    if (p && this.enabled && this.core.look(p, dt, out)) { this.padActive = true; this.padUsed = true; this.usingPad = true; }
     if (settings.invertY) out.pitch = -out.pitch;
     return out;
   }
@@ -390,7 +396,7 @@ export class Input implements InputSource {
     };
     if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
-    if (p) { const mx = t.moveX, my = t.moveY; c.move(p, t); if (t.moveX !== mx || t.moveY !== my) this.padUsed = true; }
+    if (p) { const mx = t.moveX, my = t.moveY; c.move(p, t); if (t.moveX !== mx || t.moveY !== my) this.padUsed = this.usingPad = true; }
     return t;
   }
 }

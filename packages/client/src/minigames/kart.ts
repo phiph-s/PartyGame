@@ -1,3 +1,4 @@
+import { renderHint } from '../glyphs.ts';
 import { Color3, Mesh, MeshBuilder, StandardMaterial, type InstancedMesh } from '@babylonjs/core';
 import { ITEM_NAMES, KART_LAPS, KART_TRACK } from '@party/shared/minigames/kart.ts';
 import { trackAt } from '@party/shared/minigames/timetrial-track.ts';
@@ -94,7 +95,7 @@ class ItemSlot {
     this.q.className = 'q'; this.q.textContent = '?';
     this.ic.className = 'ic';
     this.name.className = 'name';
-    this.hint.className = 'hint'; this.hint.textContent = 'Klick / RT';
+    this.hint.className = 'hint'; this.hint.append(renderHint('Klick'));
     this.flash.className = 'flash';
     this.root.append(box, this.flash, this.q, this.ic, this.name, this.hint);
     parent.append(this.root);

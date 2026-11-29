@@ -1,3 +1,4 @@
+import { fillControlsTable } from './glyphs.ts';
 import { rumblePad } from './input.ts';
 import { listRooms, type RoomSummary } from './net.ts';
 import { prefs, savePrefs } from './prefs.ts';
@@ -54,6 +55,7 @@ export class Menu {
     vol.addEventListener('input', () => { prefs.volume = Number(vol.value) / 100; this.audio.setVolume(prefs.volume); show(); savePrefs(); });
     vol.addEventListener('change', () => this.audio.play('coin'));
     inv.addEventListener('change', () => { prefs.invertY = inv.checked; savePrefs(); });
+    fillControlsTable(document.getElementById('controls-table'));
     rum.addEventListener('change', () => { prefs.rumble = rum.checked; savePrefs(); if (rum.checked) for (const p of navigator.getGamepads?.() ?? []) rumblePad(p, 0.6, 0.4, 180); });
     // graphics backend (needs a reload)
     const gfx = $('set-gfx') as HTMLSelectElement;

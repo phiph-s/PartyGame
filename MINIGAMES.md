@@ -127,6 +127,10 @@ Regeln (Rezept zum Umbauen einer bestehenden View):
    **Rumble**: `sc.rumble(strong, weak?, ms?)` (0..1 je Motor) für eigene Treffer, Crashs, Boosts.
    Hitmarker, `hurtFlash`, Ausscheiden, harte Landungen, Rückstoß (`kb`) und Fahrzeug-Crashs
    rumpeln schon automatisch; `ctx.rumble` der geteilten View rüttelt alle lokalen Spieler.
+   **Tastenhinweise**: `info.controls` und `hud()`-Zeilen in Tastatur-Worten schreiben (WASD, Leertaste,
+   Klick, Rechtsklick, Maus, W/S, A/D, Mausrad, 1/2) – sie werden automatisch zu Tasten-Kappen bzw.
+   Xbox-Icons, je nach Gerät des Spielers. Eigene DOM-Hinweise: `renderHint('{Klick|RT}')` aus
+   `client/src/glyphs.ts` (`{kb|Glyph}` explizit, `{Start}` nur Icon).
 3. **DOM nie an `document.body`**, sondern an `sc.hudRoot` (ein `position:fixed`-Container über dem
    Viewport des Spielers, `container-type: size`). `position:absolute`/`fixed` darin bezieht sich auf
    den Spieler-Ausschnitt; **`cqw`/`cqh` statt `vw`/`vh`**; px-Größen werden in kleinen Ansichten

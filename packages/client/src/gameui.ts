@@ -3,6 +3,10 @@ import { ITEMS, ITEM_RULES, type ItemId } from '@party/shared/items.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
 import { getMap } from '@party/shared/maps/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
+import { hintEl } from './glyphs.ts';
+
+const SLOT_PAD = ['DLeft', 'DUp', 'DRight', 'DDown'];
+const slotKey = (i: number) => hintEl('span', 'key', `{${i + 1}|${SLOT_PAD[i] ?? 'DPad'}}`);
 
 /*
  * DOM HUD for the board game. Purely a view of (GameView + roster + events);
@@ -337,7 +341,7 @@ export class GameUI {
       this.inventory.hidden = false;
       this.inventory.replaceChildren(...hb.slots.map((s, i) => {
         const slot = el('div', 'slot usable' + (hb.active === i ? ' armed' : ''));
-        slot.append(el('span', 'key', `${i + 1}`), el('span', 'icon', s.icon), el('span', 'label', s.name));
+        slot.append(slotKey(i), el('span', 'icon', s.icon), el('span', 'label', s.name));
         return slot;
       }));
       return;
@@ -346,7 +350,7 @@ export class GameUI {
     this.inventory.replaceChildren(...Array.from({ length: ITEM_RULES.maxItems }, (_, i) => {
       const it = items[i];
       const slot = el('div', 'slot' + (it ? '' : ' empty') + (it && ITEMS[it].special ? ' special' : '') + (usable && it ? ' usable' : '') + (this.armed === i ? ' armed' : ''));
-      slot.append(el('span', 'key', `${i + 1}`), el('span', 'icon', it ? ITEMS[it].icon : ''), el('span', 'label', it ? ITEMS[it].name : 'leer'));
+      slot.append(slotKey(i), el('span', 'icon', it ? ITEMS[it].icon : ''), el('span', 'label', it ? ITEMS[it].name : 'leer'));
       return slot;
     }));
   }
@@ -360,31 +364,31 @@ export class GameUI {
     if (!key) return;
     const opt = (k: string, label: string, kind = '') => {
       const o = el('div', 'opt ' + kind);
-      o.append(el('span', 'key', k), el('span', 'label', label));
+      o.append(hintEl('span', 'key', k), el('span', 'label', label));
       return o;
     };
     const opts = el('div', 'opts');
     const [step, arg, sel] = key.split(':');
     if (step === 'roll') {
       d.append(el('div', 'icon', '🎲'), el('div', 'title', 'Würfeln!'), el('div', 'sub', 'Wirf den Würfel in Blickrichtung'));
-      opts.append(opt('Klick / E', 'Werfen', 'primary'));
-      if (arg === 'true') opts.append(opt('1 – 4', 'Item benutzen'));
+      opts.append(opt('{Klick / E|RT}', 'Werfen', 'primary'));
+      if (arg === 'true') opts.append(opt('{1 – 4|DPad}', 'Item benutzen'));
     } else if (step === 'aim') {
       const def = ITEMS[arg as ItemId];
       const verb = USE_VERB[def.id] ?? (def.aim === 'ray' ? 'Schießen' : 'Benutzen');
       if (def.special) d.classList.add('special');
       d.append(el('div', 'icon', def.icon), el('div', 'title', def.special ? `★ ${def.name}` : def.name), el('div', 'sub', def.desc));
       if (def.aim !== 'none') d.append(el('div', 'aiminfo', this.aimInfo));
-      opts.append(opt('Klick / E', verb, 'primary'));
-      if (def.aim === 'ray') opts.append(opt('Rechtsklick halten', arg === 'rifle' ? 'Zielfernrohr' : 'Zielen'));
+      opts.append(opt('{Klick / E|RT}', verb, 'primary'));
+      if (def.aim === 'ray') opts.append(opt('{Rechtsklick halten|LT}', arg === 'rifle' ? 'Zielfernrohr' : 'Zielen'));
       if (def.aim === 'tile') d.append(el('div', 'sub', 'Schau auf ein Feld'));
-      opts.append(opt('Q', 'Weglegen'));
+      opts.append(opt('{Q|B}', 'Weglegen'));
     } else if (step === 'choosePath') {
       d.append(el('div', 'icon', '🔀'), el('div', 'title', 'Abzweigung'), el('div', 'sub', 'Schau auf einen Pfeil'));
-      opts.append(opt('Klick / E', 'Diesen Weg', 'primary'));
+      opts.append(opt('{Klick / E|RT}', 'Diesen Weg', 'primary'));
     } else if (step === 'shop') {
       d.append(el('div', 'icon', '🏆'), el('div', 'title', 'Trophäe kaufen?'), el('div', 'sub', `Kostet ${RULES.trophyCost} 🪙`));
-      opts.append(opt('Klick / E', 'Kaufen', 'primary'), opt('Rechtsklick / Q', 'Weiter'));
+      opts.append(opt('{Klick / E|RT}', 'Kaufen', 'primary'), opt('{Rechtsklick / Q|B}', 'Weiter'));
     } else if (step === 'itemShop') {
       const me = v.players.find((p) => p.id === this.myId);
       d.append(el('div', 'icon', '🛒'), el('div', 'title', 'Item-Shop'), el('div', 'sub', `Du hast ${me?.coins ?? 0} 🪙`));
@@ -397,7 +401,7 @@ export class GameUI {
         offers.append(o);
       });
       d.append(offers);
-      opts.append(opt('A / D', 'Auswahl'), opt('Klick / E', 'Kaufen', 'primary'), opt('Rechtsklick / Q', 'Nichts'));
+      opts.append(opt('{A / D|DLR}', 'Auswahl'), opt('{Klick / E|RT}', 'Kaufen', 'primary'), opt('{Rechtsklick / Q|B}', 'Nichts'));
     }
     d.append(opts);
     const bar = el('div', 'bar');
@@ -429,8 +433,8 @@ export class GameUI {
       }
       this.mgTop.replaceChildren(
         el('div', 'timer' + (secs <= 5 ? ' urgent' : ''), `${info?.icon ?? ''} ${secs}s`),
-        ...(m.status ? [el('div', 'status', m.status)] : []),
-        ...(this.mgHud ? [el('div', 'hudline', this.mgHud)] : []),
+        ...(m.status ? [hintEl('div', 'status', m.status)] : []),
+        ...(this.mgHud ? [hintEl('div', 'hudline', this.mgHud)] : []),
         board,
       );
     } else if (m.stage === 'intro') {
@@ -439,7 +443,7 @@ export class GameUI {
         el('div', 'kicker', 'Minigame'),
         el('div', 'title', info?.name ?? m.id),
         el('div', 'desc', info?.description ?? ''),
-        el('div', 'controls', info?.controls ?? ''),
+        hintEl('div', 'controls', info?.controls ?? ''),
         el('div', 'count', secs > 0 ? `Los in ${secs}` : 'Los!'),
       );
     } else {
@@ -486,7 +490,7 @@ export class GameUI {
           d.title = this.name(Number(pid));
           dots.append(d);
         }
-        o.append(...(canPick ? [el('div', 'key', String(i + 1))] : []), el('div', 'icon', info?.icon ?? '🎮'), el('div', 'name', info?.name ?? id),
+        o.append(...(canPick ? [hintEl('div', 'key', `{${i + 1}|${SLOT_PAD[i] ?? 'DPad'}}`)] : []), el('div', 'icon', info?.icon ?? '🎮'), el('div', 'name', info?.name ?? id),
           el('div', 'desc', info?.description ?? ''), dots);
         opts.append(o);
       });
@@ -495,12 +499,12 @@ export class GameUI {
       const title = decided ? `${getMinigame(mv.options[this.mgVoteWon])?.info.name ?? ''}!`
         : solo ? (mv.chooser === this.myId ? 'Du wählst das nächste Minigame' : `${this.name(mv.chooser)} wählt das Minigame`) : 'Welches Minigame?';
       const foot = decided ? 'Gleich geht\'s los …'
-        : canPick ? (mine === undefined ? `Taste ${mv.options.map((_, i) => i + 1).join(' / ')} (oder Steuerkreuz) zum Wählen` : 'Du kannst noch umentscheiden')
+        : canPick ? (mine === undefined ? `{Taste ${mv.options.map((_, i) => i + 1).join(' / ')}|DPad} zum Wählen` : 'Du kannst noch umentscheiden')
           : solo ? '🎮 Spielwahl eingesetzt' : 'Zuschauer stimmen nicht ab';
       const bar = el('div', 'bar');
       this.mgVoteBar = el('div', 'fill');
       bar.append(this.mgVoteBar);
-      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, el('div', 'foot', foot), ...(decided ? [] : [bar]));
+      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, hintEl('div', 'foot', foot), ...(decided ? [] : [bar]));
       if (fresh || this.mgVoteTotal < v.timeLeftMs) this.mgVoteTotal = Math.max(1, v.timeLeftMs);
     }
     this.mgVoteEl.hidden = false;
@@ -544,10 +548,10 @@ export class GameUI {
       p.append(el('p', 'mapdesc', map.description));
       const mg = v.mgPick ? getMinigame(v.mgPick)?.info : null;
       p.append(el('p', 'testopt', `Minigame: ${mg ? `${mg.icon} ${mg.name}` : 'Zufall'}${v.mgOnly ? ' · nur Minigames' : ''}`));
-      p.append(el('p', 'hint', isHost
-        ? 'Enter / Start: Spiel starten · R / Y: Rundenzahl · B: Karte\nTest: M Minigame wählen · N nur Minigames'
+      p.append(hintEl('p', 'hint', isHost
+        ? '{Enter|Start} Spiel starten · {R|Y} Rundenzahl · {B|} Karte\nTest: {M|} Minigame wählen · {N|} nur Minigames'
         : 'Warte auf den Host …'));
-      if (this.lobbyHint) p.append(el('p', 'hint seathint', this.lobbyHint));
+      if (this.lobbyHint) p.append(hintEl('p', 'hint seathint', this.lobbyHint));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));
       const list = el('ol');
@@ -558,7 +562,7 @@ export class GameUI {
         list.append(li);
       }
       p.append(list);
-      p.append(el('p', 'hint', isHost ? 'Enter / Start: Zurück zur Lobby' : 'Warte auf den Host …'));
+      p.append(hintEl('p', 'hint', isHost ? '{Enter|Start} Zurück zur Lobby' : 'Warte auf den Host …'));
     }
   }
 }

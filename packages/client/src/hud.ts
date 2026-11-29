@@ -1,3 +1,4 @@
+import { setHint } from './glyphs.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 import type { NetStatus } from './net.ts';
 
@@ -17,7 +18,7 @@ export class Hud {
   /** Pause/connect overlay; `leave` shows the "back to the menu" button. */
   showOverlay(title: string, hint: string, leave = false) {
     this.overlayTitle.textContent = title;
-    this.overlayHint.textContent = hint;
+    setHint(this.overlayHint, hint);
     this.overlayLeave.hidden = !leave;
     this.overlay.hidden = false;
   }

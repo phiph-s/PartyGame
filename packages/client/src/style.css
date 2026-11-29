@@ -308,6 +308,10 @@ button, input { font-family: var(--font); }
 .settings .slider b { text-align: right; color: var(--gold); }
 .settings input[type=range] { accent-color: var(--gold); }
 .settings .check { display: flex; gap: 8px; align-items: center; margin-top: 10px; font-size: 14px; }
+.controls-table { display: grid; grid-template-columns: auto auto 1fr; gap: 6px 12px; align-items: center; font-size: 13px; padding: 4px 2px 2px; }
+.controls-table .h { font-size: 11px; font-weight: 800; opacity: .55; text-transform: uppercase; letter-spacing: .06em; }
+.controls-table kbd.kb { justify-self: start; }
+.controls-table .glyphs { font-size: 14px; }
 .menu-foot { margin: 14px 0 0; font-size: 12px; opacity: .6; text-align: center; }
 #crosshair[hidden] { display: none; }
 
@@ -377,3 +381,18 @@ button, input { font-family: var(--font); }
   background: var(--panel-strong); font-weight: 700; font-size: 18px; overflow: hidden; }
 .seat-leave i { position: absolute; left: 0; bottom: 0; height: 4px; width: 100%; background: #ff6b6b; transform-origin: left; }
 .seat-leave[hidden] { display: none; }
+
+/* ---- button hints: keycaps (keyboard/mouse) or controller icons (see glyphs.ts) ---- */
+.ctl { display: inline-flex; align-items: center; vertical-align: middle; }
+kbd.kb { display: inline-block; padding: 1px 6px; border-radius: 5px; background: rgba(255,255,255,.16); border-bottom: 2px solid rgba(0,0,0,.3);
+  font: 700 .82em ui-monospace, monospace; line-height: 1.35; white-space: nowrap; color: inherit; }
+.glyphs { display: inline-flex; align-items: center; gap: .12em; vertical-align: middle; line-height: 1; }
+.glyphs .glyph { height: 1.85em; width: auto; filter: drop-shadow(0 1px 1px rgba(0,0,0,.35)); }
+.glyphs .gsep { font-style: normal; font-weight: 700; opacity: .7; font-size: .85em; padding: 0 .05em; }
+.ctl .gp { display: none; }
+body.padmode .ctl .kb:not(.only), .padmode .ctl .kb:not(.only) { display: none; }
+body.padmode .ctl .gp, .padmode .ctl .gp { display: inline-flex; }
+/* an extra seat is always a controller; a keyboard seat 0 inside a pad-mode body keeps keycaps */
+body .seat.kbmode .ctl .kb { display: inline-block; }
+body .seat.kbmode .ctl .gp { display: none; }
+#decision .key:has(.ctl) { padding: 1px 4px; background: transparent; }

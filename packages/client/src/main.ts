@@ -281,7 +281,7 @@ function onMessage(seat: Seat, msg: ServerMsg) {
         roster = msg.players;
         hud.setRoster(roster, seat.myId);
         if (kbm.free) hud.hideOverlay();
-        else if (!kbm.enabled) hud.showOverlay('Klicken zum Spielen', 'WASD + Maus · Leertaste springen · Controller: A drücken', true);
+        else if (!kbm.enabled) hud.showOverlay('Klicken zum Spielen', 'WASD + Maus · Leertaste springen · Controller: {A} drücken', true);
       }
       console.info(`[net] seat ${seat.index} ${msg.rejoined ? 'rejoined' : 'joined'} room "${msg.room}" as #${msg.id}`);
       return;
@@ -692,7 +692,7 @@ function watchPads(dt: number) {
 /** lobby hint for split-screen (a controller is connected and there is room for another player) */
 function seatHint(): string {
   const pads = (navigator.getGamepads?.() ?? []).some((p) => p && p.connected);
-  return pads && seats.length < MAX_SEATS ? '🎮 Weitere Spieler: Start auf einem Controller drücken' : '';
+  return pads && seats.length < MAX_SEATS ? '🎮 Weitere Spieler: {Start} auf einem Controller drücken' : '';
 }
 
 /** trophy route length for an extra seat (the arrows in the world show the primary's route) */
@@ -893,8 +893,13 @@ engine.runRenderLoop(() => {
 
   env.update(dt);
   const hint = g?.phase === 'lobby' ? seatHint() : '';
+  // button hints follow the device: seat 0 by its last used device, extra seats are controllers
+  const pad0 = kbm.usingPad;
+  if (document.body.classList.contains('padmode') !== pad0) document.body.classList.toggle('padmode', pad0);
   for (const s of seats) {
-    s.ui.lobbyHint = s.primary ? hint : s.pad ? '🎮 Back + Start halten: Splitscreen verlassen' : '';
+    const pm = s.primary ? pad0 : !!s.pad;
+    if (s.root.classList.contains('padmode') !== pm) { s.root.classList.toggle('padmode', pm); s.root.classList.toggle('kbmode', !pm); }
+    s.ui.lobbyHint = s.primary ? hint : s.pad ? '{Back+Start} halten: Splitscreen verlassen' : '';
     s.ui.update();
   }
   const net = p0.net, me = p0.me;
