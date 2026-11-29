@@ -15,13 +15,35 @@ export interface Settings {
   mouseSens: number; // rad per pixel
   padLookSpeed: number; // rad/s at full deflection
   invertY: boolean;
+  /** controller vibration */
+  rumble: boolean;
 }
 
 export const settings: Settings = {
   mouseSens: 0.003,
   padLookSpeed: 3.4,
   invertY: false,
+  rumble: true,
 };
+
+/** what is still playing per pad (so a weak buzz never cuts off a strong hit) */
+const rumbleNow = new Map<number, { end: number; mag: number }>();
+/**
+ * Vibrate one gamepad: `strong` = low-frequency motor, `weak` = high-frequency motor (0..1), `ms` long.
+ * A weaker effect while a stronger one still runs is dropped. No-op without a vibration actuator.
+ */
+export function rumblePad(p: Gamepad | null | undefined, strong: number, weak: number, ms: number) {
+  if (!p || !settings.rumble) return;
+  const act = (p as Gamepad & { vibrationActuator?: { playEffect?: (t: string, o: object) => Promise<unknown> } }).vibrationActuator;
+  if (!act?.playEffect) return;
+  const now = performance.now(), cur = rumbleNow.get(p.index), mag = Math.max(strong, weak);
+  if (cur && cur.end > now && cur.mag > mag) return;
+  rumbleNow.set(p.index, { end: now + ms, mag });
+  act.playEffect('dual-rumble', {
+    startDelay: 0, duration: Math.round(ms),
+    strongMagnitude: Math.min(1, Math.max(0, strong)), weakMagnitude: Math.min(1, Math.max(0, weak)),
+  }).catch(() => { /* not supported / pad gone */ });
+}
 
 /**
  * Menu/turn actions since the last call (edge-triggered).
@@ -63,6 +85,8 @@ export interface InputSource {
   sampleTick(): TickInput;
   /** Aim down sights: right mouse button or left trigger held. */
   aimHeld(): boolean;
+  /** controller vibration for this player (see rumblePad); no-op on keyboard + mouse */
+  rumble(strong: number, weak: number, ms: number): void;
 }
 
 export function noEdges(): Edges {
@@ -288,6 +312,10 @@ export class Input implements InputSource {
     if (this.core.edges & ~bit(B_START)) this.padUsed = true;
   }
 
+  rumble(strong: number, weak: number, ms: number) {
+    if (this.padUsed || this.padActive) rumblePad(this.pad(), strong, weak, ms);
+  }
+
   /** Controller A/Start pressed this frame (used to start without a mouse). */
   padStartPressed(): boolean {
     if (this.core.edges & (bit(B_A) | bit(B_START))) { this.padActive = true; return true; }
@@ -408,6 +436,8 @@ export class PadInput implements InputSource {
 
   aimHeld(): boolean { return this.core.aim(this.pad()); }
 
+  rumble(strong: number, weak: number, ms: number) { rumblePad(this.pad(), strong, weak, ms); }
+
   consumeLook(dt: number) {
     const out = { yaw: 0, pitch: 0 };
     const p = this.pad();
@@ -452,6 +482,11 @@ export class VirtualInput implements InputSource {
   /** hold an axis / button: moveX, moveY (-1..1), jump, aim (0/1), lookX/lookY (rad/s) */
   hold(axis: keyof VirtualInput['axes'], v: number) { this.axes[axis] = v; }
 
+  /** last rumble request (tests) */
+  lastRumble: { strong: number; weak: number; ms: number; at: number } | null = null;
+  rumbleCount = 0;
+  rumble(strong: number, weak: number, ms: number) { this.lastRumble = { strong, weak, ms, at: performance.now() }; this.rumbleCount++; }
+
   beginFrame() {}
   consumeEdges(): Edges { const e = this.edges; this.edges = noEdges(); return e; }
   aimHeld() { return this.axes.aim > 0; }
@@ -491,4 +526,5 @@ export class MergedInput implements InputSource {
     return { moveX: x.moveX || y.moveX, moveY: x.moveY || y.moveY, buttons: x.buttons | y.buttons };
   }
   aimHeld() { return this.a.aimHeld() || this.b.aimHeld(); }
+  rumble(strong: number, weak: number, ms: number) { this.a.rumble(strong, weak, ms); this.b.rumble(strong, weak, ms); }
 }

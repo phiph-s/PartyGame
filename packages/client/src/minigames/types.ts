@@ -32,6 +32,11 @@ export interface MgViewContext {
   /** show the hit X around the crosshair (your own hit), red for head/critical hits */
   hitmarker(head?: boolean): void;
   /**
+   * Controller vibration for this player (0..1 per motor: `strong` = heavy low rumble, `weak` = light buzz).
+   * The shared view's ctx rumbles every local player (e.g. an arena-wide quake). No-op on keyboard.
+   */
+  rumble(strong: number, weak?: number, ms?: number): void;
+  /**
    * Cooldown ring around the crosshair: call every frame from update() with the remaining
    * fraction (1 = just used, 0 = ready). Not called in a frame = no ring.
    */

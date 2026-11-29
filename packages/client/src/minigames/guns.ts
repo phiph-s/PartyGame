@@ -405,6 +405,7 @@ export class GunSeat {
         if (!blocked) {
           this.hurt = Math.min(1, this.hurt + 0.35 + (ev.d ?? 0) / 100);
           ctx.audio.play('damage', { gain: 0.8 });
+          ctx.rumble(Math.min(1, 0.35 + (ev.d ?? 0) / 60), head ? 0.8 : 0.45, 160 + (ev.d ?? 0) * 3);
         } else ctx.audio.play('shieldHit', { gain: 0.7 });
       }
       return true;
@@ -421,6 +422,7 @@ export class GunSeat {
         else this.gone = true;
         this.hurt = 1;
         ctx.audio.play('death', { gain: 0.9 });
+        ctx.rumble(1, 0.7, 550);
       }
       if (ev.by === me && ev.v !== me) this.confirmKill(ctx, ev.v, !!ev.hd);
       return true;
@@ -490,6 +492,9 @@ export class GunSeat {
     const heavy = this.o.heavyRifle && w === W_RIFLE;
     ctx.audio.play(w === W_SHOTGUN ? 'shotgun' : 'rifle', { gain: 0.9, pitch: heavy ? 0.85 : 1 });
     this.recoil.impulse((w === W_SHOTGUN ? 22 : heavy ? 20 : 12) * (this.aimK > 0.5 ? 0.6 : 1));
+    if (w === W_SHOTGUN) ctx.rumble(0.55, 0.5, 130);
+    else if (heavy) ctx.rumble(0.45, 0.35, 120);
+    else ctx.rumble(0.06, 0.3, 45);
   }
 
   update(ctx: SeatContext, dt: number) {

@@ -56,11 +56,34 @@ export interface VehicleParams {
   /** constant forward speed (cycle), 0 = throttle controlled */
   cruise: number;
   hop: number;
+  /**
+   * Speed lost while the velocity slides sideways (per second, times |sin slip angle|). The grip turns the
+   * velocity towards the heading instead of throwing the sideways part away, so a clean corner keeps its
+   * speed and only a slide (or a drift) scrubs some off.
+   */
+  scrub: number;
+  /** acceleration at top speed as a fraction of `accel` (the curve falls off linearly from standstill) */
+  accelTail: number;
+  /** how fast a speed above the top speed (after a boost) eases back down, m/s² */
+  overSpeed: number;
+  /** steering input smoothing: rad of lock per second towards the stick / key (0 = raw input) */
+  steerRate: number; /** back to center */ steerReturn: number;
+  /** fraction of the steering left at top speed (stability at speed, full lock when slow) */
+  steerAtTop: number;
 }
 export const VEHICLES: Record<number, VehicleParams> = {
-  [VEH_KART]: { maxSpeed: 22, boostSpeed: 32, accel: 15, boostAccel: 60, reverseMax: 6, brake: 34, coast: 4, steer: 2.3, steerFull: 7, grip: 9, driftGrip: 1.6, driftSteer: 1.35, cruise: 0, hop: 4.5 },
-  [VEH_TANK]: { maxSpeed: 5, boostSpeed: 8, accel: 22, boostAccel: 30, reverseMax: 3.5, brake: 40, coast: 25, steer: 2.2, steerFull: 0, grip: 30, driftGrip: 30, driftSteer: 1, cruise: 0, hop: 0 },
-  [VEH_CYCLE]: { maxSpeed: 13, boostSpeed: 21, accel: 30, boostAccel: 40, reverseMax: 0, brake: 0, coast: 0, steer: 3.1, steerFull: 0, grip: 40, driftGrip: 40, driftSteer: 1, cruise: 13, hop: 0 },
+  [VEH_KART]: {
+    maxSpeed: 22, boostSpeed: 32, accel: 30, boostAccel: 55, reverseMax: 6, brake: 34, coast: 4, steer: 2.45, steerFull: 6, grip: 10, driftGrip: 4.5, driftSteer: 1.3,
+    cruise: 0, hop: 4.5, scrub: 0.3, accelTail: 0.16, overSpeed: 6, steerRate: 7, steerReturn: 11, steerAtTop: 0.88,
+  },
+  [VEH_TANK]: {
+    maxSpeed: 5, boostSpeed: 8, accel: 22, boostAccel: 30, reverseMax: 3.5, brake: 40, coast: 25, steer: 2.2, steerFull: 0, grip: 30, driftGrip: 30, driftSteer: 1,
+    cruise: 0, hop: 0, scrub: 0, accelTail: 1, overSpeed: 17, steerRate: 0, steerReturn: 0, steerAtTop: 1,
+  },
+  [VEH_CYCLE]: {
+    maxSpeed: 13, boostSpeed: 21, accel: 30, boostAccel: 40, reverseMax: 0, brake: 0, coast: 0, steer: 3.1, steerFull: 0, grip: 40, driftGrip: 40, driftSteer: 1,
+    cruise: 13, hop: 0, scrub: 0, accelTail: 1, overSpeed: 17, steerRate: 0, steerReturn: 0, steerAtTop: 1,
+  },
 };
 /** kart mini-turbo: drift at least `min` s -> `short` s of boost, `long` s after `max` */
 export const DRIFT = { min: 0.6, max: 1.5, short: 0.6, long: 1.2, minSpeed: 8 } as const;
@@ -281,7 +304,17 @@ const VEHICLE_WALL_TURN = 4;
 /** One tick of a vehicle (see MODE_VEHICLE). Deterministic like stepCharacter. */
 function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: number, respawn: (s: CharState) => void) {
   const P = VEHICLES[s.vc];
-  const steerIn = Math.max(-1, Math.min(1, input.moveX));
+  const rawSteer = Math.max(-1, Math.min(1, input.moveX));
+  // smoothed steering (in vehicle mode `coyote` holds the current lock): keys ease in instead of
+  // snapping to full lock, so small taps make small corrections
+  let steerIn = rawSteer;
+  if (P.steerRate > 0) {
+    const cur = Math.max(-1, Math.min(1, s.coyote));
+    const back = rawSteer === 0 || rawSteer * cur < 0 || Math.abs(rawSteer) < Math.abs(cur);
+    const rate = (back ? P.steerReturn : P.steerRate) * dt;
+    steerIn = cur + Math.sign(rawSteer - cur) * Math.min(Math.abs(rawSteer - cur), rate);
+  }
+  s.coyote = steerIn;
   const thr = Math.max(-1, Math.min(1, input.moveY));
   const jumpDown = (input.buttons & BTN_JUMP) !== 0;
   let sin = Math.sin(s.hd), cos = Math.cos(s.hd);
@@ -301,14 +334,18 @@ function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: 
       fwd = Math.min(top, fwd + P.boostAccel * dt);
     } else if (thr > 0.05) {
       if (fwd < 0) fwd = Math.min(0, fwd + P.brake * dt);
-      else if (fwd < top) fwd = Math.min(top * thr > fwd ? top * thr : fwd, fwd + P.accel * dt);
+      else if (fwd < top * thr) {
+        // smooth curve: strong pull from standstill, easing off towards the top speed (never a hard knee)
+        const a = P.accel * Math.max(P.accelTail, 1 - fwd / top);
+        fwd = Math.min(top * thr, fwd + a * dt);
+      }
     } else if (thr < -0.05) {
       if (fwd > 0) fwd = Math.max(0, fwd - P.brake * dt);
       else fwd = Math.max(-P.reverseMax * -thr, fwd - P.accel * dt);
     } else {
       fwd -= Math.sign(fwd) * Math.min(Math.abs(fwd), P.coast * dt);
     }
-    if (fwd > top) fwd = Math.max(top, fwd - P.brake * 0.5 * dt); // after a boost: ease back down
+    if (fwd > top) fwd = Math.max(top, fwd - P.overSpeed * dt); // after a boost: glide back down
   }
 
   // --- drift (kart) ---
@@ -325,14 +362,31 @@ function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: 
   s.jumpHeld = jumpDown;
 
   // --- steering ---
-  const authority = P.steerFull > 0 ? Math.min(1, Math.abs(fwd) / P.steerFull) * Math.sign(fwd || 1) : 1;
+  let authority = P.steerFull > 0 ? Math.min(1, Math.abs(fwd) / P.steerFull) * Math.sign(fwd || 1) : 1;
+  if (P.steerAtTop < 1 && fwd > P.steerFull) authority *= 1 - (1 - P.steerAtTop) * Math.min(1, (fwd - P.steerFull) / (P.maxSpeed - P.steerFull));
   const turn = steerIn * P.steer * (drifting ? P.driftSteer : 1) * authority;
+  const sin0 = sin, cos0 = cos;
   s.hd += turn * dt;
   if (s.hd > Math.PI) s.hd -= Math.PI * 2; else if (s.hd < -Math.PI) s.hd += Math.PI * 2;
   // grip: velocity follows the new heading, the rest slides off
   sin = Math.sin(s.hd); cos = Math.cos(s.hd);
   const g = drifting ? P.driftGrip : (s.grounded || s.vc !== VEH_KART ? P.grip : 0.5);
-  lat *= Math.exp(-g * dt);
+  if (P.scrub > 0) {
+    // kart: the hull turned, the velocity did not yet -> look at it in the new hull frame
+    const vx = sin0 * fwd + cos0 * lat, vz = cos0 * fwd - sin0 * lat;
+    fwd = vx * sin + vz * cos;
+    lat = vx * cos - vz * sin;
+  }
+  if (P.scrub > 0 && fwd > 1) {
+    // grip turns the velocity towards the heading and keeps its size: clean corners hold their speed,
+    // only the sideways slide costs a little (more while drifting, paid back by the mini-turbo)
+    const spd = Math.hypot(fwd, lat);
+    const slip = Math.atan2(lat, fwd);
+    const left = slip * Math.exp(-g * dt);
+    const sp = spd * (1 - Math.min(0.2, P.scrub * Math.abs(Math.sin(slip)) * dt));
+    fwd = sp * Math.cos(left);
+    lat = sp * Math.sin(left);
+  } else lat *= Math.exp(-g * dt);
   s.vx = sin * fwd + cos * lat;
   s.vz = cos * fwd - sin * lat;
 
@@ -372,13 +426,13 @@ function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: 
   if (grounded && s.vy < 0) s.vy = 0;
   else if (s.vy > 0 && m.y < desired.y * 0.5) s.vy = 0;
   s.grounded = grounded;
-  s.coyote = 0;
+  if (P.steerRate <= 0) s.coyote = 0;
   s.px += m.x; s.py += m.y; s.pz += m.z;
   if (s.py < s.ky) respawn(s);
 
   s.px = fr(s.px); s.py = fr(s.py); s.pz = fr(s.pz);
   s.vx = fr(s.vx); s.vy = fr(s.vy); s.vz = fr(s.vz);
   if (s.hd > Math.PI) s.hd -= Math.PI * 2; else if (s.hd < -Math.PI) s.hd += Math.PI * 2;
-  s.hd = fr(s.hd); s.bt = fr(s.bt); s.kb = fr(s.kb); s.jumpBuffer = fr(s.jumpBuffer);
+  s.hd = fr(s.hd); s.bt = fr(s.bt); s.kb = fr(s.kb); s.jumpBuffer = fr(s.jumpBuffer); s.coyote = fr(s.coyote);
   syncBody(body, s);
 }

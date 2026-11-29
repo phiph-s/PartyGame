@@ -1,5 +1,7 @@
 import { TT_TRACK } from '@party/shared/minigames/timetrial.ts';
 import { buildTrackMeshes, type TrackMeshes } from './timetrial-trackmesh.ts';
+import type { CharState } from '@party/shared/movement.ts';
+import { KartFeel, removeKartHudCss, Speedo } from './kart-hud.ts';
 import type { MinigameView, SeatView } from './types.ts';
 
 /** m:ss.cc */
@@ -72,9 +74,9 @@ export function createTimetrialView(): MinigameView {
       const at = ctx.posOf(ev.id);
       if (ev.k === 'fin' && at) ctx.effects.confetti(at);
       if (ctx.isLocal(ev.id)) return;
-      if (ev.k === 'boost') ctx.audio.play('turbo', { at, gain: 0.3 });
-      else if (ev.k === 'jump') ctx.audio.play('hop', { at, gain: 0.3, pitch: 0.7 });
-      else if (ev.k === 'fin') ctx.audio.play('reveal', { gain: 0.5 });
+      if (ev.k === 'boost') ctx.audio.play('turbo', { at, gain: 0.3, pitch: 0.8 });
+      else if (ev.k === 'jump') ctx.audio.play('hop', { at, gain: 0.3, pitch: 0.6 });
+      else if (ev.k === 'fin') ctx.audio.play('reveal', { gain: 0.5, pitch: 0.75 });
     },
 
     update(ctx, dt) {
@@ -85,9 +87,15 @@ export function createTimetrialView(): MinigameView {
     /** one local driver: race clock, checkpoint splits, own sounds */
     seat(): SeatView {
       let hud: RaceHud | null = null;
+      let speedo: Speedo | null = null;
+      let me: CharState | null = null;
+      const feel = new KartFeel();
       let myCp = 0, myFin = -1, lastText = '';
       return {
-        mount(sc) { hud = new RaceHud(sc.hudRoot); },
+        mount(sc) { hud = new RaceHud(sc.hudRoot); speedo = new Speedo(sc.hudRoot, false); },
+
+        /** no camera change: just read our predicted state for the speedo */
+        camera(_sc, cin) { me = cin.state; return undefined; },
 
         state(sc, s) {
           const p = (s as { p: number[] }).p;
@@ -101,19 +109,21 @@ export function createTimetrialView(): MinigameView {
         event(sc, e) {
           const ev = e as Ev;
           const me = ev.id === sc.myId;
-          if (ev.k === 'boost') { if (me) sc.audio.play('turbo', { gain: 0.7 }); }
-          else if (ev.k === 'jump') { if (me) sc.audio.play('hop', { gain: 0.9, pitch: 0.7 }); }
-          else if (ev.k === 'resp' && me) sc.audio.play('warp', { gain: 0.5 });
+          if (ev.k === 'boost') { if (me) sc.audio.play('turbo', { gain: 0.55, pitch: 0.8 }); }
+          else if (ev.k === 'jump') { if (me) { sc.audio.play('hop', { gain: 0.7, pitch: 0.6 }); sc.rumble(0.2, 0.2, 80); } }
+          else if (ev.k === 'resp' && me) sc.audio.play('warp', { gain: 0.4, pitch: 0.6 });
           else if (ev.k === 'cp' && me && ev.t !== undefined) {
             myCp = ev.n ?? myCp;
-            sc.audio.play('coin', { gain: 0.8, pitch: 1.2 });
+            sc.audio.play('reveal', { gain: 0.7, pitch: 0.75 });
+            sc.rumble(0.15, 0.4, 90);
             const diff = ev.best !== undefined && ev.best >= 0 ? ev.t - ev.best : null;
             hud?.popup(`Checkpoint ${ev.n}/${T.cps.length}<br><span style="font-size:24px">${fmtTime(ev.t)}`
               + (diff === null ? ' <span style="color:#7dffa0">Bestzeit</span>' : ` <span style="color:${diff <= 0 ? '#7dffa0' : '#ff7a7a'}">${fmtDiff(diff)}</span>`) + '</span>');
           } else if (ev.k === 'fin' && ev.id !== undefined && ev.t !== undefined) {
             if (me) {
               myFin = ev.t;
-              sc.audio.play('trophy', { gain: 0.9 });
+              sc.audio.play('trophy', { gain: 0.8, pitch: 0.8 });
+              sc.rumble(0.6, 0.6, 400);
               const diff = ev.best !== undefined && ev.best >= 0 ? ev.t - ev.best : null;
               hud?.popup(`ZIEL! · ${ev.place}. Platz<br><span style="font-size:26px">${fmtTime(ev.t)}`
                 + (diff === null ? '' : ` <span style="color:#ff7a7a">${fmtDiff(diff)}</span>`) + '</span>', 4);
@@ -124,6 +134,8 @@ export function createTimetrialView(): MinigameView {
         update(sc, dt) {
           const playing = sc.meta().stage === 'play';
           hud?.update(dt, playing);
+          speedo?.update(dt, me, playing && myFin < 0);
+          if (playing && myFin < 0) feel.update(sc, me, dt);
           if (!hud || !playing) return;
           const ms = myFin >= 0 ? myFin : Math.max(0, sc.playTime() * 1000);
           const text = fmtTime(ms);
@@ -136,12 +148,13 @@ export function createTimetrialView(): MinigameView {
           return myFin >= 0 ? 'Im Ziel – warte auf die anderen' : 'Klick = zurück zum letzten Checkpoint';
         },
 
-        dispose() { hud?.dispose(); hud = null; },
+        dispose() { hud?.dispose(); hud = null; speedo?.dispose(); speedo = null; },
       };
     },
 
     dispose() {
       if (tm) { tm.road.dispose(); tm.glow.dispose(); for (const m of tm.mats) m.dispose(); tm = null; }
+      removeKartHudCss();
     },
   };
 }

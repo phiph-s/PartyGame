@@ -161,6 +161,7 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   color: (id) => primary().ui.color(id),
   audio, effects,
   hitmarker: (head?: boolean) => primary().showHitmarker(head),
+  rumble: (strong: number, weak?: number, ms?: number) => { for (const s of seats) s.rumble(strong, weak, ms); },
   cooldown: (r: number) => primary().setCooldown(r),
   aiming: () => primary().input.aimHeld(),
   gunInHand: () => { primary().mgGunInHand = true; },
@@ -405,7 +406,8 @@ function eventSounds(evs: GameEvent[]) {
         audio.play('explosion', { at: e.at, gain: e.item === 'meteor' ? 0.7 : 1 });
         for (const s of seats) {
           const me = posOf(s.myId);
-          if (me && Math.hypot(me.x - e.at.x, me.z - e.at.z) < 14) s.rig.land(-8);
+          const d = me ? Math.hypot(me.x - e.at.x, me.z - e.at.z) : 99;
+          if (d < 14) { s.rig.land(-8); s.rumble(0.9 * (1 - d / 14) + 0.15, 0.4, 350); }
         }
         for (const id of e.hits) {
           seatOf(id)?.hurtFlash(0.8);
@@ -434,6 +436,7 @@ function eventSounds(evs: GameEvent[]) {
         audio.play('turbo', { at: atOf(id), pitch: 0.7 });
         audio.play('explosion', { at: atOf(id), gain: 0.35 });
         seatOf(id)?.rig.land(-10);
+        seatOf(id)?.rumble(0.9, 0.5, e.dur * 1000 * 0.4);
         break;
       }
       case 'warp': {
@@ -490,6 +493,8 @@ function eventSounds(evs: GameEvent[]) {
         break;
       case 'trophy': {
         audio.play('trophy');
+        const ts = seatOf(e.id);
+        if (ts) [0, 220, 440].forEach((ms, i) => setTimeout(() => ts.rumble(0.25 + i * 0.25, 0.5, 140), ms));
         const pos = posOf(e.id);
         if (pos) effects.confetti(pos);
         if (!isLocal(e.id) || seats.length > 1) { const id = e.id; effects.trophyOver(() => posOf(id)); }
@@ -505,7 +510,13 @@ function eventSounds(evs: GameEvent[]) {
         if (!s || seats.length > 1) figures.get(e.id)?.die();
         break;
       }
-      case 'turn': audio.play(isLocal(e.id) ? 'turn' : 'turnOther'); break;
+      case 'turn': {
+        audio.play(isLocal(e.id) ? 'turn' : 'turnOther');
+        // split screen: the controller of whoever's turn it is gives a short double buzz
+        const ts = seatOf(e.id);
+        if (ts) { ts.rumble(0, 0.45, 70); setTimeout(() => ts.rumble(0, 0.45, 70), 140); }
+        break;
+      }
       case 'round': audio.play('round', { gain: 0.6 }); break;
       case 'mapFx': mapFx(e); break;
     }

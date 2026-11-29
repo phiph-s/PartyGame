@@ -44,6 +44,36 @@ r = drive(VEH_KART, (t) => ({ x: t >= 120 && t < 216 ? 1 : 0, y: 1, jump: t >= 1
 check(r.drifted, 'drift engaged');
 check(r.s.bt > 0.9, `mini-turbo after a long drift: ${r.s.bt.toFixed(2)} s`);
 
+// clean corner at full lock and full speed: keeps (nearly) all of its speed
+r = drive(VEH_KART, (t) => ({ x: t >= 240 ? 1 : 0, y: 1 }), 420);
+check(vehicleSpeed(r.s) > 19.5, `full-lock corner holds speed: ${vehicleSpeed(r.s).toFixed(1)} m/s`);
+// half lock: practically no loss
+r = drive(VEH_KART, (t) => ({ x: t >= 240 ? 0.5 : 0, y: 1 }), 420);
+check(vehicleSpeed(r.s) > 21, `half-lock corner: ${vehicleSpeed(r.s).toFixed(1)} m/s`);
+// a key tap steers less than holding it (steering eases in)
+const tap = drive(VEH_KART, (t) => ({ x: t >= 120 && t < 123 ? 1 : 0, y: 1 }), 130).s.hd;
+const hold = drive(VEH_KART, (t) => ({ x: t >= 120 && t < 150 ? 1 : 0, y: 1 }), 160).s.hd;
+check(tap > 0 && tap < 0.06 && hold > 0.6, `tap ${tap.toFixed(3)} rad vs hold ${hold.toFixed(2)} rad`);
+// after a boost the speed glides back down instead of dropping
+{
+  const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+  world.createCollider(RAPIER.ColliderDesc.cuboid(500, 0.5, 500).setTranslation(0, -0.5, 0));
+  world.step();
+  const s = newCharState(0, 1, -400, 0); s.mode = MODE_VEHICLE; s.vc = VEH_KART; s.ky = -50;
+  const body = createCharacterBody(world, s);
+  const speeds: number[] = [];
+  for (let t = 0; t < 420; t++) {
+    if (t === 240) s.bt = 1;
+    stepCharacter(body, s, quantizeInput({ seq: t + 1, buttons: 0, moveX: 0, moveY: 1, yaw: 0, pitch: 0 }), TICK_DT, () => {});
+    speeds.push(vehicleSpeed(s));
+  }
+  let worst = 0;
+  for (let i = 1; i < speeds.length; i++) worst = Math.min(worst, speeds[i] - speeds[i - 1]);
+  check(worst > -0.15, `no speed cliff after a boost (worst drop per tick ${worst.toFixed(3)})`);
+  const t90 = speeds.findIndex((v) => v > 22 * 0.9);
+  check(t90 > 40 && t90 < 110, `0 -> 90 % in ${(t90 / 60).toFixed(2)} s`);
+}
+
 // wall at 30°: slides along it, keeps the parallel part of the speed
 r = drive(VEH_KART, () => ({ x: 0, y: 1 }), 150, true, Math.PI / 6);
 check(r.s.pz < 20 && r.s.px > 15, `slides along a wall: (${r.s.px.toFixed(1)}, ${r.s.pz.toFixed(1)})`);

@@ -148,6 +148,7 @@ export class Seat {
       name: (id) => seat.ui.name(id),
       color: (id) => seat.ui.color(id),
       hitmarker: (head) => seat.showHitmarker(head),
+      rumble: (strong, weak, ms) => seat.rumble(strong, weak, ms),
       cooldown: (r) => seat.setCooldown(r),
       aiming: () => seat.input.aimHeld(),
       gunInHand: () => { seat.mgGunInHand = true; },
@@ -186,12 +187,20 @@ export class Seat {
     this.ui.setRoster(players, id);
   }
 
+  private lastKb = 0;
+
   /** reconcile our own player from a snapshot (all connections get identical ones) */
   reconcile(s: Snapshot) {
     if (!this.me) return;
     const mine = s.players.find((p) => p.id === this.myId);
     if (!mine) return;
     const first = !this.me.initialized;
+    // knocked back by the server (punch, sumo bump, boulder, oil): a thump the size of the knock
+    if (!first && mine.state.kb > this.lastKb + 0.05) {
+      const k = Math.min(1, Math.hypot(mine.state.vx, mine.state.vz) / 18 + 0.25);
+      this.rumble(k, k * 0.6, 140 + mine.state.kb * 200);
+    }
+    this.lastKb = mine.state.kb;
     this.me.reconcile(mine);
     if (first) { this.yaw = mine.state.yaw; this.pitch = mine.state.pitch; this.acc = 0; }
   }
@@ -222,8 +231,18 @@ export class Seat {
     if (on) { this.deadEl.querySelector('h2')!.textContent = title; this.deadEl.querySelector('p')!.textContent = sub; }
   }
 
+  /**
+   * Controller vibration for this player: `strong` = heavy low motor, `weak` = light buzz (0..1).
+   * Default weak = a bit less than strong; default length scales with the strength.
+   */
+  rumble(strong: number, weak = strong * 0.6, ms = 90 + strong * 260) {
+    if (strong <= 0 && weak <= 0) return;
+    this.input.rumble(strong, weak, ms);
+  }
+
   /** X around the crosshair when our shot hits; red and bigger for head hits */
   showHitmarker(head = false) {
+    this.rumble(head ? 0.35 : 0.12, head ? 0.6 : 0.35, head ? 110 : 60);
     const el = this.hitEl;
     el.className = '';
     void el.offsetWidth; // restart the animation
@@ -231,6 +250,7 @@ export class Seat {
   }
 
   hurtFlash(strength: number) {
+    this.rumble(Math.min(1, 0.3 + strength * 0.6), Math.min(1, 0.2 + strength * 0.4));
     const el = this.hurtEl;
     el.style.transition = 'none';
     el.style.opacity = String(Math.min(1, 0.35 + strength * 0.4));
@@ -254,9 +274,9 @@ export class Seat {
   }
 
   /** died (board): fall-over camera + overlay */
-  died() { this.rig.die(); this.setDeadOverlay(true, '💀 Besiegt!', 'Auf zum Friedhof …'); this.deadUntil = performance.now() + 2300; }
+  died() { this.rumble(1, 0.7, 600); this.rig.die(); this.setDeadOverlay(true, '💀 Besiegt!', 'Auf zum Friedhof …'); this.deadUntil = performance.now() + 2300; }
   /** eliminated in a minigame */
-  eliminated() { this.setDeadOverlay(true, '❌ Ausgeschieden', 'Du schaust jetzt zu'); this.deadUntil = performance.now() + 1800; }
+  eliminated() { this.rumble(0.8, 0.5, 450); this.setDeadOverlay(true, '❌ Ausgeschieden', 'Du schaust jetzt zu'); this.deadUntil = performance.now() + 1800; }
 
   // ---- per frame ----
 
@@ -284,12 +304,20 @@ export class Seat {
     while (this.acc >= TICK_DT && n++ < 8) {
       const f = quantizeInput({ seq: ++this.seq, ...this.input.sampleTick(), yaw: aimYaw ?? this.yaw, pitch: this.pitch });
       opts.onTick?.(f.buttons);
-      const wasGrounded = me.state.grounded, vy = me.state.vy;
+      const wasGrounded = me.state.grounded, vy = me.state.vy, hv = Math.hypot(me.state.vx, me.state.vz);
       me.tick(f);
       this.net.sendInput(f);
       if (me.state.mode !== MODE_SCRIPTED) {
         // free movement stays silent on purpose; hop/land sounds are for board moves only
-        if (!wasGrounded && me.state.grounded) this.rig.land(vy);
+        if (!wasGrounded && me.state.grounded) {
+          this.rig.land(vy);
+          if (vy < -11) this.rumble(Math.min(0.8, (-vy - 11) / 22), 0.15, 110);
+        }
+        // vehicles: a crash (big speed loss in one tick) thumps the controller
+        if (me.state.mode === MODE_VEHICLE) {
+          const lost = hv - Math.hypot(me.state.vx, me.state.vz);
+          if (lost > 2.5) this.rumble(Math.min(1, lost / 12), Math.min(0.8, lost / 16), 120 + lost * 12);
+        }
         if (wasGrounded && !me.state.grounded && me.state.vy > 0) this.rig.jump();
       }
       this.acc -= TICK_DT;
@@ -302,7 +330,7 @@ export class Seat {
     const own = w.views.get(this.myId);
     if (me.state.mode === MODE_SCRIPTED && own) {
       rp.x = own.x; rp.y = own.y; rp.z = own.z;
-      if (own.grounded && !this.ownWasGrounded) { this.rig.land(-6); if (this.primary) w.audio.play('land', { gain: 0.5 }); }
+      if (own.grounded && !this.ownWasGrounded) { this.rig.land(-6); this.rumble(0.1, 0.08, 45); if (this.primary) w.audio.play('land', { gain: 0.5 }); }
       if (!own.grounded && this.ownWasGrounded && this.primary) w.audio.play('hop', { gain: 0.6 });
       this.ownWasGrounded = own.grounded;
     } else this.ownWasGrounded = true;

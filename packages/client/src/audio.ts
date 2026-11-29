@@ -10,7 +10,7 @@ export type Sfx =
   | 'stepGrass' | 'stepStone' | 'stepWood' | 'stepSand' | 'stepWater'
   | 'shotgun' | 'rifle' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker'
   | 'grenadeThrow' | 'explosion' | 'meteorFall' | 'boomerang' | 'swap' | 'warp' | 'tornado' | 'shieldUp' | 'shieldDown' | 'shieldHit'
-  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice';
+  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice' | 'tick';
 
 export class Audio {
   private ctx: AudioContext | null = null;
@@ -258,9 +258,10 @@ export class Audio {
         tone('triangle', 1200, 400, 0, 0.18, 0.25);
         tone('square', 1568, 1568, 0.2, 0.1, 0.1);
         break;
-      case 'turbo': // revving up
-        tone('sawtooth', 120, 600, 0, 0.45, 0.18);
-        noise(0.2, 0.3, 0.3, 2000, 0.8, 'highpass');
+      case 'turbo': // revving up: a warm low rev + a soft whoosh (no hiss)
+        tone('triangle', 90, 360, 0, 0.45, 0.3);
+        tone('sine', 60, 180, 0, 0.5, 0.25);
+        noise(0.15, 0.35, 0.3, 900, 0.7);
         break;
       case 'specialGet': // fanfare-ish
         [523, 784, 1047, 1568].forEach((f, i) => tone('triangle', f, f, i * 0.08, i === 3 ? 0.5 : 0.15, 0.3));
@@ -272,6 +273,9 @@ export class Audio {
       case 'tripleDice':
         [0, 0.07, 0.14].forEach((st) => noise(st, 0.05, 0.6, 2600 + Math.random() * 800, 3));
         tone('triangle', 660, 990, 0.15, 0.2, 0.25);
+        break;
+      case 'tick': // soft low roulette tick
+        tone('triangle', 520, 430, 0, 0.035, 0.14);
         break;
       case 'click':
         tone('square', 1400, 1100, 0, 0.03, 0.08);

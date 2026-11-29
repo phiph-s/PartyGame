@@ -1,3 +1,4 @@
+import { rumblePad } from './input.ts';
 import { listRooms, type RoomSummary } from './net.ts';
 import { prefs, savePrefs } from './prefs.ts';
 import type { Audio } from './audio.ts';
@@ -41,16 +42,19 @@ export class Menu {
     const sens = $('set-sens') as HTMLInputElement, sensVal = $('set-sens-val');
     const vol = $('set-vol') as HTMLInputElement, volVal = $('set-vol-val');
     const inv = $('set-invert') as HTMLInputElement;
+    const rum = $('set-rumble') as HTMLInputElement;
     const toSlider = (rad: number) => Math.round(rad * 10000); // 0.003 -> 30
     sens.value = String(toSlider(prefs.mouseSens));
     vol.value = String(Math.round(prefs.volume * 100));
     inv.checked = prefs.invertY;
+    rum.checked = prefs.rumble;
     const show = () => { sensVal.textContent = (Number(sens.value) / 10).toFixed(1); volVal.textContent = `${vol.value}%`; };
     show();
     sens.addEventListener('input', () => { prefs.mouseSens = Number(sens.value) / 10000; show(); savePrefs(); });
     vol.addEventListener('input', () => { prefs.volume = Number(vol.value) / 100; this.audio.setVolume(prefs.volume); show(); savePrefs(); });
     vol.addEventListener('change', () => this.audio.play('coin'));
     inv.addEventListener('change', () => { prefs.invertY = inv.checked; savePrefs(); });
+    rum.addEventListener('change', () => { prefs.rumble = rum.checked; savePrefs(); if (rum.checked) for (const p of navigator.getGamepads?.() ?? []) rumblePad(p, 0.6, 0.4, 180); });
     // graphics backend (needs a reload)
     const gfx = $('set-gfx') as HTMLSelectElement;
     gfx.value = prefs.graphics;

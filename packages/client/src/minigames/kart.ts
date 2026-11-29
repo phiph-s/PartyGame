@@ -2,9 +2,11 @@ import { Color3, Mesh, MeshBuilder, StandardMaterial, type InstancedMesh } from 
 import { ITEM_NAMES, KART_LAPS, KART_TRACK } from '@party/shared/minigames/kart.ts';
 import { trackAt } from '@party/shared/minigames/timetrial-track.ts';
 import { Boom } from './coinrain.ts';
+import { KartFeel, PlaceBadge, removeKartHudCss, Speedo, Standings } from './kart-hud.ts';
 import { RaceHud } from './timetrial.ts';
 import { buildTrackMeshes, MeshBuf, type TrackMeshes } from './timetrial-trackmesh.ts';
 import type { MgViewContext, MinigameView, SeatView } from './types.ts';
+import type { CharState } from '@party/shared/movement.ts';
 
 interface KState { p: number[]; b: number; o: number[]; r: number[] }
 interface Ev { k: string; id?: number; i?: number; it?: number; n?: number; place?: number; by?: number; x?: number; y?: number; z?: number; dx?: number; dz?: number }
@@ -303,29 +305,29 @@ export function createKartView(): MinigameView {
       const there = (gain: number) => ({ at, gain: gain * 0.45 });
       const flinch = remote || ctx.locals().length > 1; // a local player's figure only shows in the other seats
       switch (ev.k) {
-        case 'boost': if (remote) ctx.audio.play('turbo', there(0.6)); break;
-        case 'jump': if (remote) ctx.audio.play('hop', { ...there(0.8), pitch: 0.7 }); break;
+        case 'boost': if (remote) ctx.audio.play('turbo', { ...there(0.5), pitch: 0.8 }); break;
+        case 'jump': if (remote) ctx.audio.play('hop', { ...there(0.7), pitch: 0.6 }); break;
         case 'box': {
           const b = ev.i !== undefined ? boxes[ev.i] : undefined;
           if (b) { b.off = true; ctx.effects.spawn('spark', b, { x: 0, y: 3, z: 0 }, 0.25, 0.4, 6, 1); }
-          if (remote) ctx.audio.play('click', there(0.5));
+          if (remote) ctx.audio.play('tick', there(0.5));
           break;
         }
-        case 'use': if (remote) ctx.audio.play('turbo', there(1)); break;
+        case 'use': if (remote) ctx.audio.play('turbo', { ...there(0.8), pitch: 0.8 }); break;
         case 'oil':
           if (ev.i !== undefined && ev.x !== undefined) addOil(ev.i, ev.x, ev.y!, ev.z!);
-          if (remote) ctx.audio.play('trapSet', there(0.8));
+          if (remote) ctx.audio.play('trapSet', { ...there(0.7), pitch: 0.6 });
           break;
         case 'oilGone': if (ev.i !== undefined) removeOil(ev.i); break;
         case 'oilHit':
           if (ev.i !== undefined) removeOil(ev.i);
           if (at) for (let k = 0; k < 6; k++) ctx.effects.spawn('smoke', at, { x: (Math.random() - 0.5) * 4, y: 2 + Math.random() * 2, z: (Math.random() - 0.5) * 4 }, 0.5, 0.7, -1, 2);
-          if (remote) ctx.audio.play('trapHit', there(0.9));
+          if (remote) ctx.audio.play('trapHit', { ...there(0.8), pitch: 0.55 });
           if (flinch && ev.id !== undefined) ctx.figure(ev.id)?.hit(1.2);
           break;
         case 'rk':
           if (ev.i !== undefined && ev.x !== undefined) spawnRocket(ctx, ev.i, ev.x, ev.y!, ev.z!, ev.dx!, ev.dz!);
-          if (remote) ctx.audio.play('grenadeThrow', there(0.9));
+          if (remote) ctx.audio.play('grenadeThrow', { ...there(0.8), pitch: 0.6 });
           break;
         case 'rkHit': case 'rkGone': {
           if (ev.i !== undefined) killRocket(ev.i);
@@ -337,7 +339,7 @@ export function createKartView(): MinigameView {
         }
         case 'fin':
           if (at) ctx.effects.confetti(at);
-          if (remote) ctx.audio.play('reveal', { gain: 0.4 });
+          if (remote) ctx.audio.play('reveal', { gain: 0.4, pitch: 0.75 });
           break;
       }
     },
@@ -382,8 +384,14 @@ export function createKartView(): MinigameView {
     seat(): SeatView {
       let hud: RaceHud | null = null;
       let slot: ItemSlot | null = null;
+      let speedo: Speedo | null = null;
+      let badge: PlaceBadge | null = null;
+      let stand: Standings | null = null;
       let place = 0, lap = 1, item = 0, fin = false, popLock = 0;
-      let lastText = '';
+      let me: CharState | null = null;
+      let order: number[] = [];
+      const finished = new Set<number>();
+      const feel = new KartFeel();
       const popup = (html: string, secs = 1.6, force = false) => {
         if (!force && t < popLock) return;
         hud?.popup(html, secs);
@@ -392,16 +400,21 @@ export function createKartView(): MinigameView {
       return {
         mount(sc) {
           slot = new ItemSlot(sc.hudRoot);
-          slot.onTick = () => sc.audio.play('click', { gain: 0.25, pitch: 1.6 });
-          slot.onLand = () => sc.audio.play('itemGet', { gain: 0.8 });
-          hud = new RaceHud(sc.hudRoot);
-          hud.big.style.fontSize = '44px';
+          slot.onTick = () => sc.audio.play('tick', { gain: 0.35 });
+          slot.onLand = () => { sc.audio.play('itemGet', { gain: 0.7, pitch: 0.7 }); sc.rumble(0.15, 0.4, 80); };
+          hud = new RaceHud(sc.hudRoot); // popups only; place / lap / speed have their own pieces
+          speedo = new Speedo(sc.hudRoot, true);
+          badge = new PlaceBadge(sc.hudRoot);
+          stand = new Standings(sc.hudRoot);
           debugItem.set(sc.seatIndex, (it) => { if (it) { item = it; slot?.pick(it); } else { item = 0; slot?.use(); } });
         },
 
         state(sc, s) {
           const st = s as KState;
+          order = [];
           for (let k = 0; k < st.p.length; k += 4) {
+            order.push(st.p[k]);
+            if (st.p[k + 3] >= 0) finished.add(st.p[k]);
             if (st.p[k] !== sc.myId) continue;
             place = k / 4 + 1;
             lap = Math.min(KART_LAPS, st.p[k + 1] + 1);
@@ -414,33 +427,36 @@ export function createKartView(): MinigameView {
           const ev = e as Ev;
           const me = ev.id === sc.myId;
           switch (ev.k) {
-            case 'boost': if (me) sc.audio.play('turbo', { gain: 0.6 }); break;
-            case 'jump': if (me) sc.audio.play('hop', { gain: 0.8, pitch: 0.7 }); break;
-            case 'resp': if (me) sc.audio.play('warp', { gain: 0.5 }); break;
+            case 'boost': if (me) sc.audio.play('turbo', { gain: 0.5, pitch: 0.8 }); break;
+            case 'jump': if (me) { sc.audio.play('hop', { gain: 0.7, pitch: 0.6 }); sc.rumble(0.2, 0.2, 80); } break;
+            case 'resp': if (me) sc.audio.play('warp', { gain: 0.4, pitch: 0.6 }); break;
             case 'box':
               if (!me) break;
-              if (ev.it) { item = ev.it; slot?.pick(ev.it); } else sc.audio.play('click', { gain: 0.5 });
+              if (ev.it) { item = ev.it; slot?.pick(ev.it); } else sc.audio.play('tick', { gain: 0.5 });
+              sc.rumble(0.1, 0.3, 60);
               break;
-            case 'use': if (me) { item = 0; slot?.use(); sc.audio.play('turbo', { gain: 1 }); } break;
-            case 'oil': if (me) { item = 0; slot?.use(); sc.audio.play('trapSet', { gain: 0.8 }); } break;
+            case 'use': if (me) { item = 0; slot?.use(); sc.audio.play('turbo', { gain: 0.8, pitch: 0.8 }); } break;
+            case 'oil': if (me) { item = 0; slot?.use(); sc.audio.play('trapSet', { gain: 0.7, pitch: 0.6 }); } break;
             case 'oilHit':
-              if (me) { sc.audio.play('trapHit', { gain: 0.9 }); popup('Ausgerutscht! 🛢️', 1.2, true); }
+              if (me) { sc.audio.play('trapHit', { gain: 0.8, pitch: 0.55 }); sc.rumble(0.7, 0.5, 450); popup('Ausgerutscht! 🛢️', 1.2, true); }
               if (ev.by === sc.myId && !me) popup('Treffer! 🛢️', 1.2, true);
               break;
-            case 'rk': if (me) { item = 0; slot?.use(); sc.audio.play('grenadeThrow', { gain: 0.9 }); } break;
+            case 'rk': if (me) { item = 0; slot?.use(); sc.audio.play('grenadeThrow', { gain: 0.8, pitch: 0.6 }); sc.rumble(0.3, 0.3, 120); } break;
             case 'rkHit':
-              if (me) popup('Getroffen! 🚀', 1.3, true);
+              if (me) { sc.rumble(1, 0.7, 500); popup('Getroffen! 🚀', 1.3, true); }
               if (ev.by === sc.myId && !me) { popup('Volltreffer! 🚀', 1.3, true); sc.hitmarker(); }
               break;
             case 'lap':
               if (me && ev.n !== undefined) {
                 lap = ev.n;
-                sc.audio.play('reveal', { gain: 0.8 });
+                sc.audio.play('reveal', { gain: 0.7, pitch: 0.75 });
+                sc.rumble(0.2, 0.45, 120);
                 popup(ev.n >= KART_LAPS ? 'Letzte Runde!' : `Runde ${ev.n}/${KART_LAPS}`, 1.6, true);
               }
               break;
             case 'fin':
-              if (me) { fin = true; sc.audio.play('trophy', { gain: 0.9 }); popup(`ZIEL! · ${ev.place}. Platz`, 4, true); }
+              if (ev.id !== undefined) finished.add(ev.id);
+              if (me) { fin = true; sc.audio.play('trophy', { gain: 0.8, pitch: 0.8 }); sc.rumble(0.6, 0.6, 400); popup(`ZIEL! · ${ev.place}. Platz`, 4, true); }
               break;
           }
         },
@@ -449,12 +465,14 @@ export function createKartView(): MinigameView {
           const playing = sc.meta().stage === 'play';
           hud?.update(dt, playing);
           slot?.update(dt, fin ? 0 : item, playing && !fin);
-          if (!hud || !playing) return;
-          const text = `${place || '–'}. Platz`;
-          if (text !== lastText) { lastText = text; hud.big.textContent = text; hud.big.style.color = place === 1 ? '#ffd34d' : '#fff'; }
-          const sub = fin ? `Im Ziel · ${racers} Fahrer` : `Runde ${lap}/${KART_LAPS} · von ${racers}`;
-          if (hud.sub.textContent !== sub) hud.sub.textContent = sub;
+          speedo?.update(dt, me, playing && !fin, [lap, KART_LAPS]);
+          badge?.update(place, racers, playing, fin ? 'im Ziel 🏁' : undefined);
+          stand?.update(order, sc.myId, finished, sc.name, sc.color, playing);
+          if (playing && !fin) feel.update(sc, me, dt);
         },
+
+        /** no camera change: just read our predicted state for the speedo */
+        camera(_sc, cin) { me = cin.state; return undefined; },
 
         hud() {
           if (fin) return 'Im Ziel!';
@@ -465,6 +483,9 @@ export function createKartView(): MinigameView {
           debugItem.delete(sc.seatIndex);
           hud?.dispose(); hud = null;
           slot?.dispose(); slot = null;
+          speedo?.dispose(); speedo = null;
+          badge?.dispose(); badge = null;
+          stand?.dispose(); stand = null;
         },
       };
     },
@@ -482,6 +503,7 @@ export function createKartView(): MinigameView {
       boom?.dispose(); boom = null;
       debugItem.clear();
       document.getElementById('kslot-css')?.remove();
+      removeKartHudCss();
     },
   };
 }

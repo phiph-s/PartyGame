@@ -122,8 +122,11 @@ Regeln (Rezept zum Umbauen einer bestehenden View):
    ihre eigenen `action`/`camera`/`aimYaw`/`hud` **nicht** mehr auf – nur noch die der SeatViews.
 2. **`ctx.myId` → `sc.myId`** in allem, was pro Spieler ist. Die `SeatContext` ist eine vollständige
    `MgViewContext` für diesen Spieler (`myId`, `eye`, `hitmarker`, `cooldown`, `aiming`, `gunInHand`,
-   `send`, `hotbar` wirken auf seine Kamera / sein HUD / seine Verbindung) – Helfer, die eine
-   `MgViewContext` nehmen, kann man also einfach mit `sc` aufrufen.
+   `send`, `hotbar`, `rumble` wirken auf seine Kamera / sein HUD / seine Verbindung / seinen Controller) –
+   Helfer, die eine `MgViewContext` nehmen, kann man also einfach mit `sc` aufrufen.
+   **Rumble**: `sc.rumble(strong, weak?, ms?)` (0..1 je Motor) für eigene Treffer, Crashs, Boosts.
+   Hitmarker, `hurtFlash`, Ausscheiden, harte Landungen, Rückstoß (`kb`) und Fahrzeug-Crashs
+   rumpeln schon automatisch; `ctx.rumble` der geteilten View rüttelt alle lokalen Spieler.
 3. **DOM nie an `document.body`**, sondern an `sc.hudRoot` (ein `position:fixed`-Container über dem
    Viewport des Spielers, `container-type: size`). `position:absolute`/`fixed` darin bezieht sich auf
    den Spieler-Ausschnitt; **`cqw`/`cqh` statt `vw`/`vh`**; px-Größen werden in kleinen Ansichten
