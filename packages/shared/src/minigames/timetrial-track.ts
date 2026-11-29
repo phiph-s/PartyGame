@@ -176,6 +176,37 @@ export function segLen(t: Track, i: number) {
   return Math.hypot(t.pts[j].x - t.pts[i].x, t.pts[j].z - t.pts[i].z);
 }
 
+/** distance along the track between two centerline distances (loops wrap) */
+function trackGap(t: Track, a: number, b: number) {
+  const g = Math.abs(a - b);
+  return t.loop ? Math.min(g, t.length - g) : g;
+}
+
+/**
+ * Other road parts near the vertical column at (x, z) with radius `r` (visual clearance checks for
+ * decoration: rocks under the road, gates over it). Ignores the stretch within `skip` of `selfD`.
+ * Returns the highest road surface below `y` and the lowest road underside above `y`
+ * (-Infinity / Infinity when there is none).
+ */
+export function roadsAround(t: Track, x: number, z: number, r: number, y: number, selfD: number, skip: number) {
+  let below = -Infinity, above = Infinity;
+  const reach = r + t.w + WALL_T + 1;
+  for (let i = 0; i < t.pts.length; i++) {
+    const p = t.pts[i];
+    if (!p.road && (i === 0 || !t.pts[i - 1].road)) continue;
+    if (trackGap(t, p.d, selfD) < skip) continue;
+    // distance to the chord i..next (samples can be a few meters apart)
+    const j = nextIdx(t, i), q = j >= 0 ? t.pts[j] : p;
+    const ex = q.x - p.x, ez = q.z - p.z, L2 = ex * ex + ez * ez;
+    const f = L2 > 0 ? Math.max(0, Math.min(1, ((x - p.x) * ex + (z - p.z) * ez) / L2)) : 0;
+    if (Math.hypot(p.x + ex * f - x, p.z + ez * f - z) > reach) continue;
+    const ry = p.y + (q.y - p.y) * f;
+    if (ry <= y) below = Math.max(below, ry + WALL_H);
+    else above = Math.min(above, ry - ROAD_HY * 2);
+  }
+  return { below, above };
+}
+
 /** Point on the centerline at distance `d` (+ lateral offset), road surface height. */
 export function trackAt(t: Track, d: number, lat = 0): { x: number; y: number; z: number; h: number; i: number } {
   const n = t.pts.length;

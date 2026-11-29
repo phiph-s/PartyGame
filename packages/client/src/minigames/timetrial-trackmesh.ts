@@ -1,5 +1,5 @@
 import { Color3, Mesh, StandardMaterial, VertexData, type Scene } from '@babylonjs/core';
-import { nextIdx, ROAD_HY, trackAt, WALL_H, WALL_T, type Track } from '@party/shared/minigames/timetrial-track.ts';
+import { nextIdx, ROAD_HY, roadsAround, trackAt, WALL_H, WALL_T, type Track } from '@party/shared/minigames/timetrial-track.ts';
 
 /*
  * Merged low-poly visuals for a race track (the colliders are invisible boxes): one mesh for the
@@ -140,8 +140,12 @@ export function buildTrackMeshes(scene: Scene, t: Track, st: TrackStyle, name: s
     if (!pts[i].road || pts[i].d < nextRock) continue;
     nextRock = pts[i].d + 38 + hash(i) * 20;
     const p = pts[i];
-    const r0 = w * 0.75 + hash(i + 1) * 1.5, depth = 7 + hash(i + 2) * 6;
+    const r0 = w * 0.75 + hash(i + 1) * 1.5;
     const top = p.y - H2 - 0.05, sides = 6, rot = hash(i + 3) * Math.PI;
+    // keep clear of road passing underneath (rock bottom stays above a kart's head there)
+    const { below } = roadsAround(t, p.x, p.z, r0 * 1.15 + 1, top, p.d, r0 + 8);
+    const depth = Math.min(7 + hash(i + 2) * 6, top - (below + 3.2));
+    if (depth < 2.5) continue;
     const ring = (r: number, y: number, k: number): V3 => {
       const a = rot + (k / sides) * Math.PI * 2;
       const rr = r * (0.85 + hash(i * 7 + k) * 0.3);
@@ -164,11 +168,14 @@ export function buildTrackMeshes(scene: Scene, t: Track, st: TrackStyle, name: s
     const hh = g.h, x = g.x, y = g.y, z = g.z;
     const cx = Math.cos(hh), sz = -Math.sin(hh);
     const postC = kind === 'cp' ? cpC : kind === 'start' ? C('#5ee06a') : white;
+    // a road crossing above: lower the gate so it does not poke through it
+    const { above } = roadsAround(t, x, z, 1.5, y + 0.5, d, w + 6);
+    const gateH = Math.max(2.6, Math.min(5.6, above - y - 0.35));
     for (const s of [-1, 1]) {
       const px = x + cx * s * (w + 0.9), pz = z + sz * s * (w + 0.9);
-      b.box(px, y + 2.6, pz, hh, 0.35, 3.0, 0.35, postC, postC.scale(0.85));
+      b.box(px, y + (gateH - 0.4) / 2, pz, hh, 0.35, (gateH + 0.4) / 2, 0.35, postC, postC.scale(0.85));
     }
-    const bannerTop = y + 5.6;
+    const bannerTop = y + gateH;
     if (kind === 'finish') {
       const cells = 14;
       for (let k = 0; k < cells; k++) {
