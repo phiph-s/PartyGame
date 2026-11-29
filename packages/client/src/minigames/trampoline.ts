@@ -4,7 +4,7 @@ import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import {
   BUMPERS, LEVELS, PADS, STATIONS, TRAMP, padActive, padColor, padPhase, padPos, trampIndices,
 } from '@party/shared/minigames/trampoline.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 const { x: OX, y: OY, z: OZ } = ARENA_ORIGIN;
 const FEET = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS;
@@ -28,9 +28,6 @@ export function createTrampolineView(): MinigameView {
   const bumpBoing: Boing[] = BUMPERS.map(() => ({ x: 0, v: 0 }));
   let ix: ReturnType<typeof trampIndices> | null = null;
   let beacon: Mesh | null = null, beaconMat: StandardMaterial | null = null;
-  let myLevel = 0, myPlace = 0;
-  let localPadAt = -9, localPadCd = 0;
-  let lvFlash = 0;
   let t = 0;
 
   const mat = (ctx: MgViewContext, name: string, hex: string, emissive = 0, alpha = 1, unlit = false) => {
@@ -137,39 +134,23 @@ export function createTrampolineView(): MinigameView {
       own.push(beacon);
     },
 
-    state(ctx, s) {
-      const st = s as TState;
-      const n = st.lv[ctx.myId] ?? 0;
-      if (n > myLevel) lvFlash = 1;
-      myLevel = n;
-      const place = st.fin.indexOf(ctx.myId);
-      myPlace = place >= 0 ? place + 1 : 0;
-    },
-
+    /** shared side: world effects + sounds of remote players (a local player's own sounds: its SeatView) */
     event(ctx, e) {
       const ev = e as TEvent;
-      const me = ev.id === ctx.myId;
+      const remote = !ctx.isLocal(ev.id);
       if (ev.k === 'pad' && ev.i !== undefined) {
-        if (me && ctx.playTime() - localPadAt < 0.8) return; // already played locally
-        playPad(ctx, ev.i, me ? 1 : 0.6);
+        if (remote) playPad(ctx, ev.i, 0.6);
       } else if (ev.k === 'lv') {
-        if (me) { ctx.audio.play('itemGet', { gain: 0.8 }); myLevel = Math.max(myLevel, ev.n ?? 0); lvFlash = 1; }
-        else ctx.audio.play('select', { at: ctx.posOf(ev.id), gain: 0.3 });
+        if (remote) ctx.audio.play('select', { at: ctx.posOf(ev.id), gain: 0.3 });
       } else if (ev.k === 'fin') {
         const p = { x: ev.x ?? 0, y: (ev.y ?? 0) - 0.9, z: ev.z ?? 0 };
         ctx.effects.confetti(p);
         ctx.effects.confetti({ x: p.x + 1.5, y: p.y, z: p.z });
-        ctx.audio.play(me ? 'trophy' : 'coin', { at: p, gain: me ? 1 : 0.6 });
-        if (me) myPlace = ev.place ?? myPlace;
-        else ctx.effects.trophyOver(() => ctx.posOf(ev.id), 3);
+        if (remote) { ctx.audio.play('coin', { at: p, gain: 0.6 }); ctx.effects.trophyOver(() => ctx.posOf(ev.id), 3); }
       } else if (ev.k === 'bump') {
         if (ev.b !== undefined) kick(bumpBoing[ev.b], 7);
-        const at = { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 };
-        ctx.audio.play('trapHit', { at, gain: me ? 0.8 : 0.45, pitch: 1.4 });
-        if (me) ctx.audio.play('damage', { gain: 0.6, pitch: 1.2 });
-        else ctx.figure(ev.id)?.hit(1.2);
-      } else if (ev.k === 'respawn' && me) {
-        ctx.audio.play('reveal', { gain: 0.6 });
+        if (remote) ctx.audio.play('trapHit', { at: { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 }, gain: 0.45, pitch: 1.4 });
+        if (remote || ctx.locals().length > 1) ctx.figure(ev.id)?.hit(1.2);
       }
     },
 
@@ -178,24 +159,6 @@ export function createTrampolineView(): MinigameView {
       if (!ix) return;
       const pt = ctx.playTime();
       const off = ctx.meta().off;
-      lvFlash = Math.max(0, lvFlash - dt * 1.2);
-      localPadCd = Math.max(0, localPadCd - dt);
-      // local pad detection: instant boing for my own launch (the server's launch arrives a moment later)
-      if (pt >= 0 && localPadCd <= 0 && !myPlace) {
-        const eye = ctx.eye();
-        const feet = eye.pos.y - EYE_OFFSET - FEET - OY;
-        for (let i = 0; i < PADS.length; i++) {
-          const p = PADS[i];
-          const surf = p.top + TRAMP.padBaseH;
-          if (feet < surf - TRAMP.trigBelow || feet > surf + 0.35 || !padActive(p, pt)) continue;
-          const q = padPos(p, pt);
-          if (Math.hypot(eye.pos.x - OX - q.x, eye.pos.z - OZ - q.z) > p.r + TRAMP.trigExtraR) continue;
-          playPad(ctx, i, 1);
-          localPadAt = pt;
-          localPadCd = 0.9;
-          break;
-        }
-      }
       // springs (stiff, bouncy)
       const step = (b: Boing) => { b.v += (-b.x * 260 - b.v * 9) * dt; b.x += b.v * dt; };
       PADS.forEach((p, i) => {
@@ -240,13 +203,71 @@ export function createTrampolineView(): MinigameView {
       if (beacon) beacon.rotation.y += dt * 0.3;
     },
 
-    hud(ctx) {
-      if (myPlace) return `🏁 Oben! Platz ${myPlace}`;
-      const eye = ctx.eye();
-      const h = Math.max(0, Math.round(eye.pos.y - EYE_OFFSET - FEET - OY));
-      const lv = lvFlash > 0.5 ? `⭐ Level ${myLevel}/${LEVELS}` : `Level ${myLevel}/${LEVELS}`;
-      if (ctx.playTime() < 0) return `🦘 Gipfel auf ${STATIONS[LEVELS].top} m – tritt auf die Sprungfelder!`;
-      return `Höhe ${h} m · ${lv}`;
+    /** one local climber: level / place, instant own pad boing, own sounds, HUD line */
+    seat(): SeatView {
+      let myLevel = 0, myPlace = 0;
+      let localPadAt = -9, localPadCd = 0;
+      let lvFlash = 0;
+      return {
+        state(sc, s) {
+          const st = s as TState;
+          const n = st.lv[sc.myId] ?? 0;
+          if (n > myLevel) lvFlash = 1;
+          myLevel = n;
+          const place = st.fin.indexOf(sc.myId);
+          myPlace = place >= 0 ? place + 1 : 0;
+        },
+
+        event(sc, e) {
+          const ev = e as TEvent;
+          if (ev.id !== sc.myId) return;
+          if (ev.k === 'pad' && ev.i !== undefined) {
+            if (sc.playTime() - localPadAt < 0.8) return; // already played locally
+            playPad(sc, ev.i, 1);
+          } else if (ev.k === 'lv') {
+            sc.audio.play('itemGet', { gain: 0.8 }); myLevel = Math.max(myLevel, ev.n ?? 0); lvFlash = 1;
+          } else if (ev.k === 'fin') {
+            sc.audio.play('trophy', { at: { x: ev.x ?? 0, y: (ev.y ?? 0) - 0.9, z: ev.z ?? 0 }, gain: 1 });
+            myPlace = ev.place ?? myPlace;
+          } else if (ev.k === 'bump') {
+            sc.audio.play('trapHit', { at: { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 }, gain: 0.8, pitch: 1.4 });
+            sc.audio.play('damage', { gain: 0.6, pitch: 1.2 });
+          } else if (ev.k === 'respawn') {
+            sc.audio.play('reveal', { gain: 0.6 });
+          }
+        },
+
+        update(sc, dt) {
+          const pt = sc.playTime();
+          lvFlash = Math.max(0, lvFlash - dt * 1.2);
+          localPadCd = Math.max(0, localPadCd - dt);
+          // local pad detection: instant boing for my own launch (the server's launch arrives a moment later)
+          if (pt >= 0 && localPadCd <= 0 && !myPlace) {
+            const eye = sc.eye();
+            const feet = eye.pos.y - EYE_OFFSET - FEET - OY;
+            for (let i = 0; i < PADS.length; i++) {
+              const p = PADS[i];
+              const surf = p.top + TRAMP.padBaseH;
+              if (feet < surf - TRAMP.trigBelow || feet > surf + 0.35 || !padActive(p, pt)) continue;
+              const q = padPos(p, pt);
+              if (Math.hypot(eye.pos.x - OX - q.x, eye.pos.z - OZ - q.z) > p.r + TRAMP.trigExtraR) continue;
+              playPad(sc, i, 1);
+              localPadAt = pt;
+              localPadCd = 0.9;
+              break;
+            }
+          }
+        },
+
+        hud(sc) {
+          if (myPlace) return `🏁 Oben! Platz ${myPlace}`;
+          const eye = sc.eye();
+          const h = Math.max(0, Math.round(eye.pos.y - EYE_OFFSET - FEET - OY));
+          const lv = lvFlash > 0.5 ? `⭐ Level ${myLevel}/${LEVELS}` : `Level ${myLevel}/${LEVELS}`;
+          if (sc.playTime() < 0) return `🦘 Gipfel auf ${STATIONS[LEVELS].top} m – tritt auf die Sprungfelder!`;
+          return `Höhe ${h} m · ${lv}`;
+        },
+      };
     },
 
     dispose(ctx) {

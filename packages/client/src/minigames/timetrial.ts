@@ -1,6 +1,6 @@
 import { TT_TRACK } from '@party/shared/minigames/timetrial.ts';
 import { buildTrackMeshes, type TrackMeshes } from './timetrial-trackmesh.ts';
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
 /** m:ss.cc */
 export function fmtTime(ms: number) {
@@ -49,13 +49,11 @@ export class RaceHud {
 
 interface Ev { k: string; id?: number; n?: number; t?: number; best?: number; place?: number }
 
-/** Turbo-Zeitfahren view: merged track meshes, race clock, splits, boost/jump sounds. */
+/** Turbo-Zeitfahren view: merged track meshes (shared); race clock, splits, own sounds per seat. */
 export function createTimetrialView(): MinigameView {
   const T = TT_TRACK;
   let tm: TrackMeshes | null = null;
-  let hud: RaceHud | null = null;
-  let myCp = 0, myFin = -1, t = 0, lastText = '';
-  const finishers: number[] = [];
+  let t = 0;
 
   return {
     mount(ctx) {
@@ -65,64 +63,85 @@ export function createTimetrialView(): MinigameView {
         rock: '#b48a6a', grass: '#9be27a', pad: '#35f0ff', ramp: '#ffd36e',
         cp: '#7fd1ff', banner: '#ffd36e',
       }, 'tt');
-      hud = new RaceHud();
     },
 
-    state(ctx, s) {
-      const p = (s as { p: number[] }).p;
-      for (let i = 0; i < p.length; i += 4) {
-        if (p[i] !== ctx.myId) continue;
-        myCp = p[i + 1];
-        if (p[i + 2] >= 0) myFin = p[i + 2];
-      }
-    },
-
+    /** shared side: confetti + sounds of remote players (a local player's own sounds: its SeatView) */
     event(ctx, e) {
       const ev = e as Ev;
-      const me = ev.id === ctx.myId;
-      const at = ev.id !== undefined ? ctx.posOf(ev.id) : undefined;
-      if (ev.k === 'boost') ctx.audio.play('turbo', { at: me ? undefined : at, gain: me ? 0.7 : 0.3 });
-      else if (ev.k === 'jump') ctx.audio.play('hop', { at: me ? undefined : at, gain: me ? 0.9 : 0.3, pitch: 0.7 });
-      else if (ev.k === 'resp' && me) ctx.audio.play('warp', { gain: 0.5 });
-      else if (ev.k === 'cp' && me && ev.t !== undefined) {
-        myCp = ev.n ?? myCp;
-        ctx.audio.play('coin', { gain: 0.8, pitch: 1.2 });
-        const diff = ev.best !== undefined && ev.best >= 0 ? ev.t - ev.best : null;
-        hud?.popup(`Checkpoint ${ev.n}/${T.cps.length}<br><span style="font-size:24px">${fmtTime(ev.t)}`
-          + (diff === null ? ' <span style="color:#7dffa0">Bestzeit</span>' : ` <span style="color:${diff <= 0 ? '#7dffa0' : '#ff7a7a'}">${fmtDiff(diff)}</span>`) + '</span>');
-      } else if (ev.k === 'fin' && ev.id !== undefined && ev.t !== undefined) {
-        finishers.push(ev.id);
-        if (at) ctx.effects.confetti(at);
-        if (me) {
-          myFin = ev.t;
-          ctx.audio.play('trophy', { gain: 0.9 });
-          const diff = ev.best !== undefined && ev.best >= 0 ? ev.t - ev.best : null;
-          hud?.popup(`ZIEL! · ${ev.place}. Platz<br><span style="font-size:26px">${fmtTime(ev.t)}`
-            + (diff === null ? '' : ` <span style="color:#ff7a7a">${fmtDiff(diff)}</span>`) + '</span>', 4);
-        } else ctx.audio.play('reveal', { gain: 0.5 });
-      }
+      if (ev.id === undefined) return;
+      const at = ctx.posOf(ev.id);
+      if (ev.k === 'fin' && at) ctx.effects.confetti(at);
+      if (ctx.isLocal(ev.id)) return;
+      if (ev.k === 'boost') ctx.audio.play('turbo', { at, gain: 0.3 });
+      else if (ev.k === 'jump') ctx.audio.play('hop', { at, gain: 0.3, pitch: 0.7 });
+      else if (ev.k === 'fin') ctx.audio.play('reveal', { gain: 0.5 });
     },
 
     update(ctx, dt) {
       t += dt;
       if (tm) tm.glowMat.emissiveColor.set(0.2 + 0.25 * (0.5 + 0.5 * Math.sin(t * 9)), 0.75 + 0.25 * Math.sin(t * 9), 1);
-      const playing = ctx.meta().stage === 'play';
-      hud?.update(dt, playing);
-      if (!hud || !playing) return;
-      const ms = myFin >= 0 ? myFin : Math.max(0, ctx.playTime() * 1000);
-      const text = fmtTime(ms);
-      if (text !== lastText) { lastText = text; hud.big.textContent = text; hud.big.style.color = myFin >= 0 ? '#7dffa0' : '#fff'; }
-      const sub = myFin >= 0 ? 'Im Ziel!' : `Checkpoint ${myCp}/${T.cps.length}`;
-      if (hud.sub.textContent !== sub) hud.sub.textContent = sub;
     },
 
-    hud() {
-      return myFin >= 0 ? 'Im Ziel – warte auf die anderen' : 'Klick = zurück zum letzten Checkpoint';
+    /** one local driver: race clock, checkpoint splits, own sounds */
+    seat(): SeatView {
+      let hud: RaceHud | null = null;
+      let myCp = 0, myFin = -1, lastText = '';
+      return {
+        mount(sc) { hud = new RaceHud(sc.hudRoot); },
+
+        state(sc, s) {
+          const p = (s as { p: number[] }).p;
+          for (let i = 0; i < p.length; i += 4) {
+            if (p[i] !== sc.myId) continue;
+            myCp = p[i + 1];
+            if (p[i + 2] >= 0) myFin = p[i + 2];
+          }
+        },
+
+        event(sc, e) {
+          const ev = e as Ev;
+          const me = ev.id === sc.myId;
+          if (ev.k === 'boost') { if (me) sc.audio.play('turbo', { gain: 0.7 }); }
+          else if (ev.k === 'jump') { if (me) sc.audio.play('hop', { gain: 0.9, pitch: 0.7 }); }
+          else if (ev.k === 'resp' && me) sc.audio.play('warp', { gain: 0.5 });
+          else if (ev.k === 'cp' && me && ev.t !== undefined) {
+            myCp = ev.n ?? myCp;
+            sc.audio.play('coin', { gain: 0.8, pitch: 1.2 });
+            const diff = ev.best !== undefined && ev.best >= 0 ? ev.t - ev.best : null;
+            hud?.popup(`Checkpoint ${ev.n}/${T.cps.length}<br><span style="font-size:24px">${fmtTime(ev.t)}`
+              + (diff === null ? ' <span style="color:#7dffa0">Bestzeit</span>' : ` <span style="color:${diff <= 0 ? '#7dffa0' : '#ff7a7a'}">${fmtDiff(diff)}</span>`) + '</span>');
+          } else if (ev.k === 'fin' && ev.id !== undefined && ev.t !== undefined) {
+            if (me) {
+              myFin = ev.t;
+              sc.audio.play('trophy', { gain: 0.9 });
+              const diff = ev.best !== undefined && ev.best >= 0 ? ev.t - ev.best : null;
+              hud?.popup(`ZIEL! · ${ev.place}. Platz<br><span style="font-size:26px">${fmtTime(ev.t)}`
+                + (diff === null ? '' : ` <span style="color:#ff7a7a">${fmtDiff(diff)}</span>`) + '</span>', 4);
+            }
+          }
+        },
+
+        update(sc, dt) {
+          const playing = sc.meta().stage === 'play';
+          hud?.update(dt, playing);
+          if (!hud || !playing) return;
+          const ms = myFin >= 0 ? myFin : Math.max(0, sc.playTime() * 1000);
+          const text = fmtTime(ms);
+          if (text !== lastText) { lastText = text; hud.big.textContent = text; hud.big.style.color = myFin >= 0 ? '#7dffa0' : '#fff'; }
+          const sub = myFin >= 0 ? 'Im Ziel!' : `Checkpoint ${myCp}/${T.cps.length}`;
+          if (hud.sub.textContent !== sub) hud.sub.textContent = sub;
+        },
+
+        hud() {
+          return myFin >= 0 ? 'Im Ziel – warte auf die anderen' : 'Klick = zurück zum letzten Checkpoint';
+        },
+
+        dispose() { hud?.dispose(); hud = null; },
+      };
     },
 
     dispose() {
       if (tm) { tm.road.dispose(); tm.glow.dispose(); for (const m of tm.mats) m.dispose(); tm = null; }
-      hud?.dispose(); hud = null;
     },
   };
 }

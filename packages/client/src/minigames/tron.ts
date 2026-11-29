@@ -2,7 +2,7 @@ import { Color3, Mesh, MeshBuilder, StandardMaterial, Vector3, VertexBuffer, Ver
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { TRON, tronHalf } from '@party/shared/minigames/tron.ts';
 import { Boom } from './coinrain.ts';
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
 /** segments per player trail (8 vertices each); ~70 s of hard turning fits */
 const CAP = 5000;
@@ -105,7 +105,7 @@ export function createTronView(): MinigameView {
   const danger: Mesh[] = [];
   let boom: Boom | null = null;
   let ready: Record<number, number> = {};
-  let camX: number = ARENA_ORIGIN.x, camZ: number = ARENA_ORIGIN.z, camH = 40, clock = 0, lastHalf = -1;
+  let clock = 0, lastHalf = -1;
 
   const unlit = (scene: Scene, c: Color3, alpha = 1) => {
     const m = new StandardMaterial('tronMat', scene);
@@ -175,9 +175,9 @@ export function createTronView(): MinigameView {
         const at = { x: ev.x!, y: TRON.floorY + 0.6, z: ev.z! };
         trails.get(ev.id)?.head(null);
         boom?.fire(at, 1.8);
-        ctx.audio.play('trapHit', { at, gain: ev.id === ctx.myId ? 1 : 0.7, pitch: 0.8 });
+        ctx.audio.play('trapHit', { at, gain: ctx.isLocal(ev.id) ? 1 : 0.7, pitch: 0.8 });
       } else if (ev.k === 'boost' && ev.id !== undefined) {
-        ctx.audio.play('magnet', { at: ctx.posOf(ev.id), gain: ev.id === ctx.myId ? 0.8 : 0.4, pitch: 1.4 });
+        ctx.audio.play('magnet', { at: ctx.posOf(ev.id), gain: ctx.isLocal(ev.id) ? 0.8 : 0.4, pitch: 1.4 });
       }
     },
 
@@ -200,24 +200,30 @@ export function createTronView(): MinigameView {
       }
     },
 
-    camera(ctx, me) {
-      const { x: ox, z: oz } = ARENA_ORIGIN;
-      const out = ctx.meta().out.includes(ctx.myId) || ctx.meta().stage === 'results';
-      const h = tronHalf(Math.max(0, ctx.playTime()));
-      // follow my cycle part of the way; when out, look at the whole (remaining) arena
-      const tx = out ? ox : ox + (me.pos.x - ox) * 0.55, tz = out ? oz : oz + (me.pos.z - oz) * 0.55;
-      const th = out ? 22 + h * 1.4 : 26 + h * 0.45;
-      const k = Math.min(1, me.dt * 3);
-      camX += (tx - camX) * k; camZ += (tz - camZ) * k; camH += (th - camH) * k;
-      return { pos: { x: camX, y: TRON.floorY + camH, z: camZ - camH * 0.36 }, target: { x: camX, y: TRON.floorY, z: camZ + 1 }, fov: 1.05 };
-    },
+    /** one local rider: own follow camera + turbo HUD line */
+    seat(): SeatView {
+      let camX: number = ARENA_ORIGIN.x, camZ: number = ARENA_ORIGIN.z, camH = 40;
+      return {
+        camera(sc, me) {
+          const { x: ox, z: oz } = ARENA_ORIGIN;
+          const out = sc.meta().out.includes(sc.myId) || sc.meta().stage === 'results';
+          const h = tronHalf(Math.max(0, sc.playTime()));
+          // follow my cycle part of the way; when out, look at the whole (remaining) arena
+          const tx = out ? ox : ox + (me.pos.x - ox) * 0.55, tz = out ? oz : oz + (me.pos.z - oz) * 0.55;
+          const th = out ? 22 + h * 1.4 : 26 + h * 0.45;
+          const k = Math.min(1, me.dt * 3);
+          camX += (tx - camX) * k; camZ += (tz - camZ) * k; camH += (th - camH) * k;
+          return { pos: { x: camX, y: TRON.floorY + camH, z: camZ - camH * 0.36 }, target: { x: camX, y: TRON.floorY, z: camZ + 1 }, fov: 1.05, fitV: true };
+        },
 
-    hud(ctx) {
-      const m = ctx.meta();
-      if (m.out.includes(ctx.myId)) return 'Ausgeschieden – schau zu!';
-      if (m.stage !== 'play') return '';
-      const left = (ready[ctx.myId] ?? 0) - ctx.playTime();
-      return left > 0 ? `Turbo in ${Math.ceil(left)} s` : 'Turbo bereit · Leertaste';
+        hud(sc) {
+          const m = sc.meta();
+          if (m.out.includes(sc.myId)) return 'Ausgeschieden – schau zu!';
+          if (m.stage !== 'play') return '';
+          const left = (ready[sc.myId] ?? 0) - sc.playTime();
+          return left > 0 ? `Turbo in ${Math.ceil(left)} s` : 'Turbo bereit · Leertaste';
+        },
+      };
     },
 
     dispose() {

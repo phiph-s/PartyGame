@@ -1,7 +1,7 @@
 import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode, type Scene } from '@babylonjs/core';
 import { Spring } from '@party/shared/spring.ts';
 import { GALLERY, KIND_GOLD, KIND_NORMAL, targetRadius, targetX, targetY, targetZ, type TargetWire } from '@party/shared/minigames/gallery.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Schießbude view: pooled pop-up targets with a springy rise, flip-down when hit,
@@ -26,9 +26,7 @@ export function createGalleryView(): MinigameView {
   const popups: Popup[] = [];
   const mats: StandardMaterial[] = [];
   const nodes: TransformNode[] = [];
-  let lastFire = -9;
   let clock = 0;
-  let shots = 0, hits = 0;
 
   const mat = (scene: Scene, hex: string, glow = 0.25) => {
     const m = new StandardMaterial('galMat', scene);
@@ -204,7 +202,7 @@ export function createGalleryView(): MinigameView {
         ctx.audio.play('hop', { at: { x: targetX(w, now), y: targetY(w[2]), z: targetZ(w[2]) }, gain: 0.25, pitch: w[1] === KIND_GOLD ? 1.6 : 1.1 });
       } else if (ev.k === 's') {
         const s = e as { id: number; o: number[]; d: number[]; l: number };
-        if (s.id === ctx.myId) return;
+        if (ctx.isLocal(s.id)) return; // predicted by that seat (its tracer is a world effect: every view sees it)
         const o = { x: s.o[0], y: s.o[1] - 0.15, z: s.o[2] };
         ctx.effects.tracer(o, { x: s.d[0], y: s.d[1], z: s.d[2] }, s.l, Color3.FromHexString(ctx.color(s.id)), 0.7);
         ctx.audio.play('rifle', { at: o, gain: 0.18, pitch: 1.35 + Math.random() * 0.1 });
@@ -213,17 +211,9 @@ export function createGalleryView(): MinigameView {
         const sl = slots.find((x) => x.w && x.w[0] === h.tid);
         if (sl) { sl.hitT = 0; sl.rise.target = 1; }
         const p = { x: h.x, y: h.y, z: h.z };
-        const mine = h.by === ctx.myId;
-        if (mine) hits++;
         showPopup(h.pts > 0 ? `+${h.pts}` : `${h.pts}`, h.pts < 0 ? '#ff4a4a' : ctx.color(h.by), h.x, h.y + 0.9, h.z - 0.3);
         if (h.pts >= 3) ctx.effects.confetti({ x: p.x, y: p.y - 2, z: p.z });
-        if (mine) {
-          ctx.audio.play('hitMarker', { gain: 0.8 });
-          ctx.hitmarker();
-          ctx.audio.play(h.pts > 0 ? 'coin' : 'coinLoss', { gain: 0.7, pitch: h.pts >= 3 ? 1.25 : 1 });
-        } else {
-          ctx.audio.play('diceHit', { at: p, gain: 0.5 });
-        }
+        if (!ctx.isLocal(h.by)) ctx.audio.play('diceHit', { at: p, gain: 0.5 }); // a local shooter's feedback: its SeatView
       }
     },
 
@@ -262,39 +252,55 @@ export function createGalleryView(): MinigameView {
       }
     },
 
-    action(ctx, a) {
-      if (a !== 'fire') return;
-      const t = ctx.playTime();
-      if (t - lastFire < GALLERY.fireCooldown) return;
-      lastFire = t;
-      shots++;
-      const { pos, dir } = ctx.eye();
-      // local guess how far the shot goes (server decides what is hit)
-      let len = 45;
-      if (dir.z > 1e-4) {
-        for (const sl of slots) {
-          if (!sl.w || sl.hitT >= 0 || sl.rise.target === 0) continue;
-          const z = targetZ(sl.w[2]);
-          const s = (z - pos.z) / dir.z;
-          const hx = pos.x + dir.x * s, hy = pos.y + dir.y * s;
-          const r = targetRadius(sl.w[1], sl.w[2]) * 1.12;
-          if (s > 0 && s < len && (hx - targetX(sl.w, now)) ** 2 + (hy - targetY(sl.w[2])) ** 2 <= r * r) len = s;
-        }
-      }
-      // start slightly below/right of the eye so the tracer is visible
-      const rx = dir.z, rz = -dir.x, rl = Math.hypot(rx, rz) || 1;
-      const o = { x: pos.x + rx / rl * 0.18 + dir.x * 0.4, y: pos.y - 0.18 + dir.y * 0.4, z: pos.z + rz / rl * 0.18 + dir.z * 0.4 };
-      const end = { x: pos.x + dir.x * len, y: pos.y + dir.y * len, z: pos.z + dir.z * len };
-      const dx = end.x - o.x, dy = end.y - o.y, dz = end.z - o.z, dl = Math.hypot(dx, dy, dz);
-      ctx.effects.tracer(o, { x: dx / dl, y: dy / dl, z: dz / dl }, dl, Color3.FromHexString(ctx.color(ctx.myId)), 0.6);
-      ctx.audio.play('rifle', { gain: 0.45, pitch: 1.3 + Math.random() * 0.1 });
-    },
+    /** one local shooter: own shots (tracer + sound), hit feedback, accuracy, HUD line */
+    seat(): SeatView {
+      let lastFire = -9;
+      let shots = 0, hits = 0;
+      return {
+        event(sc, e) {
+          const h = e as { k: string; by?: number; pts?: number };
+          if (h.k !== 'hit' || h.by !== sc.myId) return;
+          hits++;
+          sc.audio.play('hitMarker', { gain: 0.8 });
+          sc.hitmarker();
+          sc.audio.play(h.pts! > 0 ? 'coin' : 'coinLoss', { gain: 0.7, pitch: h.pts! >= 3 ? 1.25 : 1 });
+        },
 
-    hud(ctx) {
-      if (ctx.meta().out.includes(ctx.myId)) return 'Du schaust zu';
-      const { mine, rank, n } = myScoreRank(ctx);
-      const acc = shots ? ` · Treffer ${hits}/${shots}` : '';
-      return n > 1 ? `${mine} Punkte · Platz ${rank}/${n}${acc}` : `${mine} Punkte${acc}`;
+        action(sc, a) {
+          if (a !== 'fire') return;
+          const t = sc.playTime();
+          if (t - lastFire < GALLERY.fireCooldown) return;
+          lastFire = t;
+          shots++;
+          const { pos, dir } = sc.eye();
+          // local guess how far the shot goes (server decides what is hit)
+          let len = 45;
+          if (dir.z > 1e-4) {
+            for (const sl of slots) {
+              if (!sl.w || sl.hitT >= 0 || sl.rise.target === 0) continue;
+              const z = targetZ(sl.w[2]);
+              const s = (z - pos.z) / dir.z;
+              const hx = pos.x + dir.x * s, hy = pos.y + dir.y * s;
+              const r = targetRadius(sl.w[1], sl.w[2]) * 1.12;
+              if (s > 0 && s < len && (hx - targetX(sl.w, now)) ** 2 + (hy - targetY(sl.w[2])) ** 2 <= r * r) len = s;
+            }
+          }
+          // start slightly below/right of the eye so the tracer is visible
+          const rx = dir.z, rz = -dir.x, rl = Math.hypot(rx, rz) || 1;
+          const o = { x: pos.x + rx / rl * 0.18 + dir.x * 0.4, y: pos.y - 0.18 + dir.y * 0.4, z: pos.z + rz / rl * 0.18 + dir.z * 0.4 };
+          const end = { x: pos.x + dir.x * len, y: pos.y + dir.y * len, z: pos.z + dir.z * len };
+          const dx = end.x - o.x, dy = end.y - o.y, dz = end.z - o.z, dl = Math.hypot(dx, dy, dz);
+          sc.effects.tracer(o, { x: dx / dl, y: dy / dl, z: dz / dl }, dl, Color3.FromHexString(sc.color(sc.myId)), 0.6);
+          sc.audio.play('rifle', { gain: 0.45, pitch: 1.3 + Math.random() * 0.1 });
+        },
+
+        hud(sc) {
+          if (sc.meta().out.includes(sc.myId)) return 'Du schaust zu';
+          const { mine, rank, n } = myScoreRank(sc);
+          const acc = shots ? ` · Treffer ${hits}/${shots}` : '';
+          return n > 1 ? `${mine} Punkte · Platz ${rank}/${n}${acc}` : `${mine} Punkte${acc}`;
+        },
+      };
     },
 
     dispose(ctx) {

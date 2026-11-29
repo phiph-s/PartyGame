@@ -4,7 +4,7 @@ import {
   type Obstacle, type ObstaclePose,
 } from '@party/shared/minigames/uphill.ts';
 import { Boom } from './coinrain.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Gipfelsturm view: pooled low-poly obstacles (snowballs, barrels, boulders, logs, cars) following
@@ -43,13 +43,15 @@ export function createUphillView(): MinigameView {
   let boom: Boom | null = null;
   let st: Wire | null = null;
   let flag: Mesh | null = null;
-  let clock = 0, flash = 0, sndSpawn = 0, sndPass = 0, nextRumble = 0;
-  let fellMsg = 0;
-  let finished = false;
+  let clock = 0, sndSpawn = 0, sndPass = 0, nextRumble = 0;
   const pose: ObstaclePose = { x: 0, y: 0, z: 0, pitch: 0, along: 0, live: false, done: false };
-  // DOM
-  let root: HTMLDivElement | null = null, ladder: HTMLDivElement | null = null, flashEl: HTMLDivElement | null = null, msgEl: HTMLDivElement | null = null;
-  const dots = new Map<number, HTMLDivElement>();
+  /** where the local players are (x/z), for "near me" sounds: the eye with one player, every local player's position in split screen */
+  const ears: { x: number; z: number }[] = [];
+  const earPool: { x: number; z: number }[] = [{ x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }, { x: 0, z: 0 }];
+  const heightOf = (ctx: MgViewContext, id: number) => {
+    const p = ctx.posOf(id);
+    return p ? Math.max(0, Math.min(UH_TOTAL, p.y - 1 - UH.y0)) : 0;
+  };
 
   const mk = (scene: Scene, hex: string, glow = 0.12) => {
     const m = new StandardMaterial('uhMat', scene);
@@ -197,35 +199,11 @@ export function createUphillView(): MinigameView {
         // thin pitched rails: no self-shadow stripes
         if (o.tag === 'rail' || o.tag === 'cover') { const m = ctx.meshes[i]; if (m) m.receiveShadows = false; }
       });
-      if (typeof document !== 'undefined') {
-        root = document.createElement('div');
-        root.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:4;font-family:system-ui,sans-serif;';
-        flashEl = document.createElement('div');
-        flashEl.style.cssText = 'position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center, transparent 35%, rgba(255,60,40,0.65) 100%);';
-        ladder = document.createElement('div');
-        ladder.style.cssText = 'position:absolute;right:22px;top:36vh;height:44vh;width:10px;border-radius:5px;background:linear-gradient(to top, rgba(143,209,111,0.85), rgba(200,176,138,0.85) 50%, rgba(244,247,255,0.95));box-shadow:0 0 0 2px rgba(14,20,36,0.5);';
-        const top = document.createElement('div');
-        top.textContent = '🚩';
-        top.style.cssText = 'position:absolute;top:-30px;left:-7px;font-size:22px;';
-        ladder.appendChild(top);
-        msgEl = document.createElement('div');
-        msgEl.style.cssText = 'position:absolute;top:28%;left:50%;transform:translateX(-50%);color:#fff;font:900 34px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.6);opacity:0;transition:opacity 0.25s;';
-        root.append(flashEl, ladder, msgEl);
-        document.body.appendChild(root);
-        for (const id of ctx.meta().participants) {
-          const d = document.createElement('div');
-          const me = id === ctx.myId;
-          d.style.cssText = `position:absolute;left:${me ? -6 : -3}px;width:${me ? 22 : 16}px;height:${me ? 22 : 16}px;border-radius:50%;background:${ctx.color(id)};border:${me ? 3 : 2}px solid #fff;box-sizing:border-box;bottom:0;transform:translateY(50%);transition:bottom 0.1s linear;${me ? 'z-index:2;' : ''}`;
-          ladder.appendChild(d);
-          dots.set(id, d);
-        }
-      }
     },
 
     state(ctx, s) {
       st = s as Wire;
       for (const o of st.o) add(ctx, o);
-      if (st.f.includes(ctx.myId)) finished = true;
     },
 
     event(ctx, e) {
@@ -235,28 +213,13 @@ export function createUphillView(): MinigameView {
         const at = { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 };
         const big = ev.kk === K_CAR || ev.kk === K_BOULDER;
         boom?.fire(at, big ? 1.6 : 1.0);
-        if (ev.id === ctx.myId) {
-          flash = 1;
-          ctx.audio.play('damage', { gain: 0.9 });
-          ctx.audio.play('trapHit', { gain: 0.8, pitch: big ? 0.5 : 0.8 });
-          if (msgEl) { msgEl.textContent = ev.kk === K_CAR ? '🚗 Überfahren!' : '💥 Umgehauen!'; fellMsg = 1.2; }
-        } else {
-          ctx.figure(ev.id)?.hit(1.4);
-          ctx.audio.play('trapHit', { at, gain: 0.8, pitch: 0.6 });
-        }
+        if (!ctx.isLocal(ev.id)) ctx.audio.play('trapHit', { at, gain: 0.8, pitch: 0.6 }); // a local player's own: its SeatView
+        if (!ctx.isLocal(ev.id) || ctx.locals().length > 1) ctx.figure(ev.id)?.hit(1.4);
         ctx.audio.play('diceHit', { at, gain: 0.8, pitch: big ? 0.4 : 0.7 });
-      } else if (ev.k === 'fall' && ev.id === ctx.myId) {
-        ctx.audio.play('death', { gain: 0.5, pitch: 1.3 });
-        flash = 0.6;
-        if (msgEl) { msgEl.textContent = '😵 Abgestürzt! Zurück zum Rastplatz'; fellMsg = 1.6; }
       } else if (ev.k === 'fin' && ev.id !== undefined) {
         const p = ctx.posOf(ev.id);
         if (p) ctx.effects.confetti({ x: p.x, y: p.y - 1, z: p.z });
-        if (ev.id === ctx.myId) {
-          finished = true;
-          ctx.audio.play('trophy', { gain: 1 });
-          if (msgEl) { msgEl.textContent = ev.n === 1 ? '🏆 Erster auf dem Gipfel!' : `🚩 Gipfel erreicht! Platz ${ev.n}`; fellMsg = 3; }
-        } else ctx.audio.play('reveal', { gain: 0.6 });
+        if (!ctx.isLocal(ev.id)) ctx.audio.play('reveal', { gain: 0.6 });
       }
     },
 
@@ -264,7 +227,13 @@ export function createUphillView(): MinigameView {
       clock += dt;
       const now = ctx.playTime();
       boom?.update(dt);
-      const eye = ctx.eye().pos;
+      ears.length = 0;
+      const locals = ctx.locals();
+      if (locals.length <= 1) { const e = ctx.eye().pos; earPool[0].x = e.x; earPool[0].z = e.z; ears.push(earPool[0]); }
+      else for (let i = 0; i < locals.length && i < earPool.length; i++) {
+        const p = ctx.posOf(locals[i]);
+        if (p) { earPool[i].x = p.x; earPool[i].z = p.z; ears.push(earPool[i]); }
+      }
       let nearest = Infinity, nx = 0, ny = 0, nz = 0, nk = 0;
       for (const s of slots) {
         const o = s.o;
@@ -298,16 +267,18 @@ export function createUphillView(): MinigameView {
           s.broke = true;
           const onCover = o.e > UH.endZ + 0.1;
           boom?.fire({ x: pose.x, y: pose.y, z: pose.z - K.len * 0.5 }, onCover ? (o.k === K_CAR || o.k === K_BOULDER ? 1.5 : 1) : 0.8);
-          if (Math.hypot(pose.x - eye.x, pose.z - eye.z) < 40) ctx.audio.play('diceHit', { at: pose, gain: 0.7, pitch: 0.5 });
+          if (ears.some((e) => Math.hypot(pose.x - e.x, pose.z - e.z) < 40)) ctx.audio.play('diceHit', { at: pose, gain: 0.7, pitch: 0.5 });
           s.mesh.setEnabled(false);
         }
         if (s.broke) s.mesh.setEnabled(false);
         if (pose.live) {
-          const dd = Math.hypot(pose.x - eye.x, pose.z - eye.z);
-          if (dd < nearest) { nearest = dd; nx = pose.x; ny = pose.y; nz = pose.z; nk = o.k; }
-          if (!s.passed && dd < K.lat + 2.2 && Math.abs(pose.z - eye.z) < 1.5) {
-            s.passed = true;
-            if (clock >= sndPass) { sndPass = clock + 0.12; ctx.audio.play(o.k === K_CAR ? 'turbo' : 'diceThrow', { gain: 0.8, pitch: o.k === K_CAR ? 1.1 : 0.5 }); }
+          for (const eye of ears) {
+            const dd = Math.hypot(pose.x - eye.x, pose.z - eye.z);
+            if (dd < nearest) { nearest = dd; nx = pose.x; ny = pose.y; nz = pose.z; nk = o.k; }
+            if (!s.passed && dd < K.lat + 2.2 && Math.abs(pose.z - eye.z) < 1.5) {
+              s.passed = true;
+              if (clock >= sndPass) { sndPass = clock + 0.12; ctx.audio.play(o.k === K_CAR ? 'turbo' : 'diceThrow', { gain: 0.8, pitch: o.k === K_CAR ? 1.1 : 0.5 }); }
+            }
           }
         }
       }
@@ -316,37 +287,96 @@ export function createUphillView(): MinigameView {
         ctx.audio.play('diceHit', { at: { x: nx, y: ny, z: nz }, gain: nk === K_CAR ? 0.18 : 0.25, pitch: nk === K_BOULDER ? 0.3 : 0.5 + Math.random() * 0.1 });
       }
       if (flag) flag.rotation.y = Math.sin(clock * 3) * 0.25;
-      // DOM
-      flash = Math.max(0, flash - dt * 1.6);
-      if (flashEl) flashEl.style.opacity = String(Math.min(1, flash));
-      fellMsg = Math.max(0, fellMsg - dt);
-      if (msgEl) msgEl.style.opacity = fellMsg > 0 ? '1' : '0';
-      const out = ctx.meta().out;
-      for (const [id, d] of dots) {
-        const p = ctx.posOf(id);
-        const done = st?.f.includes(id);
-        const h = done ? UH_TOTAL : p ? Math.max(0, Math.min(UH_TOTAL, p.y - 1 - UH.y0)) : 0;
-        d.style.bottom = `${(h / UH_TOTAL) * 100}%`;
-        d.style.opacity = out.includes(id) ? '0.3' : '1';
-      }
     },
 
-    hud(ctx) {
-      const m = ctx.meta();
-      if (m.stage !== 'play') return `Höhe 0 / ${Math.round(UH_TOTAL)} m`;
-      if (m.out.includes(ctx.myId)) return 'Du schaust zu';
-      const f = st?.f ?? [];
-      if (finished || f.includes(ctx.myId)) return `🚩 Oben! Platz ${f.indexOf(ctx.myId) + 1} · warte auf die anderen`;
-      const p = ctx.posOf(ctx.myId);
-      const h = p ? Math.max(0, Math.min(UH_TOTAL, p.y - 1 - UH.y0)) : 0;
-      // place among climbers by current height (finishers ahead)
-      let place = 1 + f.length;
-      for (const id of m.participants) {
-        if (id === ctx.myId || f.includes(id) || m.out.includes(id)) continue;
-        const q = ctx.posOf(id);
-        if (q && q.y - 1 - UH.y0 > h) place++;
-      }
-      return `Höhe ${Math.round(h)} / ${Math.round(UH_TOTAL)} m · Platz ${place}/${m.participants.length}`;
+    /** one local climber: red hit flash, message, height ladder (own dot big), own sounds, HUD line */
+    seat(): SeatView {
+      let root: HTMLDivElement | null = null, ladder: HTMLDivElement | null = null, flashEl: HTMLDivElement | null = null, msgEl: HTMLDivElement | null = null;
+      const dots = new Map<number, HTMLDivElement>();
+      let flash = 0, fellMsg = 0, finished = false;
+      return {
+        mount(sc) {
+          root = document.createElement('div');
+          root.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:4;font-family:system-ui,sans-serif;';
+          flashEl = document.createElement('div');
+          flashEl.style.cssText = 'position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center, transparent 35%, rgba(255,60,40,0.65) 100%);';
+          ladder = document.createElement('div');
+          ladder.style.cssText = 'position:absolute;right:22px;top:36cqh;height:44cqh;width:10px;border-radius:5px;background:linear-gradient(to top, rgba(143,209,111,0.85), rgba(200,176,138,0.85) 50%, rgba(244,247,255,0.95));box-shadow:0 0 0 2px rgba(14,20,36,0.5);';
+          const top = document.createElement('div');
+          top.textContent = '🚩';
+          top.style.cssText = 'position:absolute;top:-30px;left:-7px;font-size:22px;';
+          ladder.appendChild(top);
+          msgEl = document.createElement('div');
+          msgEl.style.cssText = 'position:absolute;top:28%;left:50%;transform:translateX(-50%);color:#fff;font:900 34px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.6);opacity:0;transition:opacity 0.25s;white-space:nowrap;';
+          root.append(flashEl, ladder, msgEl);
+          sc.hudRoot.appendChild(root);
+          for (const id of sc.meta().participants) {
+            const d = document.createElement('div');
+            const me = id === sc.myId;
+            d.style.cssText = `position:absolute;left:${me ? -6 : -3}px;width:${me ? 22 : 16}px;height:${me ? 22 : 16}px;border-radius:50%;background:${sc.color(id)};border:${me ? 3 : 2}px solid #fff;box-sizing:border-box;bottom:0;transform:translateY(50%);transition:bottom 0.1s linear;${me ? 'z-index:2;' : ''}`;
+            ladder.appendChild(d);
+            dots.set(id, d);
+          }
+        },
+
+        state(sc) { if (st?.f.includes(sc.myId)) finished = true; },
+
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; kk?: number; n?: number };
+          if (ev.id !== sc.myId) return;
+          if (ev.k === 'hit') {
+            const big = ev.kk === K_CAR || ev.kk === K_BOULDER;
+            flash = 1;
+            sc.audio.play('damage', { gain: 0.9 });
+            sc.audio.play('trapHit', { gain: 0.8, pitch: big ? 0.5 : 0.8 });
+            if (msgEl) { msgEl.textContent = ev.kk === K_CAR ? '🚗 Überfahren!' : '💥 Umgehauen!'; fellMsg = 1.2; }
+          } else if (ev.k === 'fall') {
+            sc.audio.play('death', { gain: 0.5, pitch: 1.3 });
+            flash = 0.6;
+            if (msgEl) { msgEl.textContent = '😵 Abgestürzt! Zurück zum Rastplatz'; fellMsg = 1.6; }
+          } else if (ev.k === 'fin') {
+            finished = true;
+            sc.audio.play('trophy', { gain: 1 });
+            if (msgEl) { msgEl.textContent = ev.n === 1 ? '🏆 Erster auf dem Gipfel!' : `🚩 Gipfel erreicht! Platz ${ev.n}`; fellMsg = 3; }
+          }
+        },
+
+        update(sc, dt) {
+          flash = Math.max(0, flash - dt * 1.6);
+          if (flashEl) flashEl.style.opacity = String(Math.min(1, flash));
+          fellMsg = Math.max(0, fellMsg - dt);
+          if (msgEl) msgEl.style.opacity = fellMsg > 0 ? '1' : '0';
+          const out = sc.meta().out;
+          for (const [id, d] of dots) {
+            const h = st?.f.includes(id) ? UH_TOTAL : heightOf(sc, id);
+            d.style.bottom = `${(h / UH_TOTAL) * 100}%`;
+            d.style.opacity = out.includes(id) ? '0.3' : '1';
+          }
+        },
+
+        hud(sc) {
+          const m = sc.meta();
+          if (m.stage !== 'play') return `Höhe 0 / ${Math.round(UH_TOTAL)} m`;
+          if (m.out.includes(sc.myId)) return 'Du schaust zu';
+          const f = st?.f ?? [];
+          if (finished || f.includes(sc.myId)) return `🚩 Oben! Platz ${f.indexOf(sc.myId) + 1} · warte auf die anderen`;
+          const h = heightOf(sc, sc.myId);
+          // place among climbers by current height (finishers ahead)
+          let place = 1 + f.length;
+          for (const id of m.participants) {
+            if (id === sc.myId || f.includes(id) || m.out.includes(id)) continue;
+            const q = sc.posOf(id);
+            if (q && q.y - 1 - UH.y0 > h) place++;
+          }
+          return `Höhe ${Math.round(h)} / ${Math.round(UH_TOTAL)} m · Platz ${place}/${m.participants.length}`;
+        },
+
+        dispose() {
+          root?.remove();
+          root = null; ladder = null; flashEl = null; msgEl = null;
+          dots.clear();
+        },
+      };
     },
 
     dispose(ctx) {
@@ -355,9 +385,6 @@ export function createUphillView(): MinigameView {
       boom?.dispose();
       boom = null;
       meshes.length = 0; mats.length = 0; slots.length = 0;
-      root?.remove();
-      root = null; ladder = null; flashEl = null; msgEl = null;
-      dots.clear();
       st = null; flag = null;
     },
   };

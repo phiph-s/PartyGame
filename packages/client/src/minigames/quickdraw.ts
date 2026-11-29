@@ -2,7 +2,7 @@ import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, type Scene
 import { Spring } from '@party/shared/spring.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { pedestalAngle, QUICKDRAW, type QdState } from '@party/shared/minigames/quickdraw.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Reaktionsduell view: the glowing signal lamp with colour states, a billboard sign,
@@ -33,15 +33,10 @@ export function createQuickdrawView(): MinigameView {
   let signMat: StandardMaterial | null = null;
   const beacons: Beacon[] = [];
   const mats: StandardMaterial[] = [];
-  let flashEl: HTMLDivElement | null = null;
-  let flash = 0;
-  let flashColor = '60,255,120';
   const punch = new Spring(4, 0.3, 1);
   let clock = 0;
   let tickT = 0;
   let signKey = '';
-  /** my result this round: '' | 'fs' | ms */
-  let myLast = '';
 
   const drawSign = (lines: { text: string; color: string; size: number }[], bg: string) => {
     const key = lines.map((l) => l.text + l.color).join('|') + bg;
@@ -87,8 +82,6 @@ export function createQuickdrawView(): MinigameView {
   };
 
   const pedestalOf = (ctx: MgViewContext, id: number) => ctx.meta().participants.indexOf(id) % 8;
-
-  const setFlash = (rgb: string, amount: number) => { flashColor = rgb; flash = Math.max(flash, amount); };
 
   const resultLines = (ctx: MgViewContext) => {
     const lines: { text: string; color: string; size: number }[] = [];
@@ -180,10 +173,6 @@ export function createQuickdrawView(): MinigameView {
         mesh.isPickable = false;
         beacons.push({ mesh, mat: m, pop: new Spring(5, 0.35, 1) });
       }
-
-      flashEl = document.createElement('div');
-      flashEl.style.cssText = 'position:fixed;inset:0;pointer-events:none;opacity:0;z-index:5;';
-      document.body.appendChild(flashEl);
     },
 
     state(_ctx, s) {
@@ -195,7 +184,6 @@ export function createQuickdrawView(): MinigameView {
       switch (ev.k) {
         case 'round':
           st = { ...st, r: (e as { r: number }).r, ph: 'wait', fk: '', fs: [], cl: [] };
-          myLast = '';
           ctx.audio.play('select', { gain: 0.8 });
           punch.impulse(-1.5);
           break;
@@ -203,7 +191,6 @@ export function createQuickdrawView(): MinigameView {
           st = { ...st, fk: ev.c ?? 'y' };
           ctx.audio.play('reveal', { gain: 0.6, pitch: 0.7 });
           punch.impulse(2);
-          setFlash(ev.c === 'r' ? '255,60,60' : '255,210,40', 0.35);
           break;
         case 'unfake':
           st = { ...st, fk: '' };
@@ -213,37 +200,24 @@ export function createQuickdrawView(): MinigameView {
           ctx.audio.play('reveal', { gain: 1, pitch: 1.25 });
           ctx.audio.play('turn', { gain: 0.9 });
           punch.impulse(5);
-          setFlash('60,255,120', 0.75);
           break;
         case 'fs':
-          if (ev.id === ctx.myId) {
-            myLast = 'fs';
-            ctx.audio.play('coinLoss', { gain: 0.9 });
-            ctx.audio.play('damage', { gain: 0.35 });
-            setFlash('255,40,40', 0.6);
-          } else ctx.audio.play('click', { gain: 0.3, pitch: 0.6 });
+          if (ev.id === undefined || !ctx.isLocal(ev.id)) ctx.audio.play('click', { gain: 0.3, pitch: 0.6 }); // a local player's: its SeatView
           if (ev.id !== undefined) { st = { ...st, fs: [...st.fs, ev.id] }; beacons[pedestalOf(ctx, ev.id)]?.pop.impulse(6); }
           break;
         case 'click':
           if (ev.id === undefined) break;
           st = { ...st, cl: [...st.cl, [ev.id, ev.ms ?? 0, ev.pl ?? 0]] };
           beacons[pedestalOf(ctx, ev.id)]?.pop.impulse(8);
-          if (ev.id === ctx.myId) {
-            myLast = String(ev.ms);
-            ctx.audio.play(ev.pl === 1 ? 'trophy' : (ev.pts ?? 0) > 0 ? 'coin' : 'click', { gain: 0.8 });
-          } else ctx.audio.play('hitMarker', { gain: 0.35, pitch: 0.8 + (ev.pl ?? 1) * 0.1 });
+          if (!ctx.isLocal(ev.id)) ctx.audio.play('hitMarker', { gain: 0.35, pitch: 0.8 + (ev.pl ?? 1) * 0.1 });
           break;
         case 'res': {
           const r = e as { cl: [number, number, number][]; fs: number[] };
           st = { ...st, ph: 'res', cl: r.cl, fs: r.fs };
           const win = r.cl[0];
-          if (win && win[0] !== ctx.myId) {
+          if (win && !ctx.isLocal(win[0])) { // a local winner: confetti in front of them from its SeatView
             const p = ctx.posOf(win[0]);
             if (p) ctx.effects.confetti({ x: p.x, y: p.y - 1, z: p.z });
-          } else if (win) {
-            const p = ctx.eye().pos;
-            const d = ctx.eye().dir;
-            ctx.effects.confetti({ x: p.x + d.x * 3, y: p.y - 2.5, z: p.z + d.z * 3 });
           }
           break;
         }
@@ -306,31 +280,80 @@ export function createQuickdrawView(): MinigameView {
         const p = b.pop.update(dt);
         b.mesh.scaling.set(p, Math.max(0.2, 2 - p), p);
       }
-
-      // screen flash
-      if (flashEl) {
-        flash = Math.max(0, flash - dt * 1.6);
-        flashEl.style.opacity = flash.toFixed(3);
-        if (flash > 0) flashEl.style.background = `radial-gradient(ellipse at center, rgba(${flashColor},0.15) 30%, rgba(${flashColor},0.9) 100%)`;
-      }
     },
 
-    action(ctx, a) {
-      if (a !== 'fire') return;
-      ctx.audio.play('click', { gain: 0.6 });
-    },
+    /** one local player: own screen flash, own result + sounds, HUD line */
+    seat(): SeatView {
+      let flashEl: HTMLDivElement | null = null;
+      let flash = 0;
+      let flashColor = '60,255,120';
+      /** my result this round: '' | 'fs' | ms */
+      let myLast = '';
+      const setFlash = (rgb: string, amount: number) => { flashColor = rgb; flash = Math.max(flash, amount); };
+      return {
+        mount(sc) {
+          flashEl = document.createElement('div');
+          flashEl.style.cssText = 'position:absolute;inset:0;pointer-events:none;opacity:0;z-index:5;';
+          sc.hudRoot.appendChild(flashEl);
+        },
 
-    hud(ctx) {
-      if (ctx.meta().out.includes(ctx.myId)) return 'Du schaust zu';
-      const sc = ctx.meta().scores[ctx.myId] ?? 0;
-      const round = st.r ? `Runde ${st.r}/${st.n}` : 'Gleich geht es los';
-      const mine = st.cl.find((c) => c[0] === ctx.myId);
-      if (st.fs.includes(ctx.myId) || myLast === 'fs') return `${round} · Fehlstart! −1 · ${sc} Punkte`;
-      if (mine) return `${round} · Deine Zeit: ${mine[1]} ms · Platz ${mine[2]} · ${sc} Punkte`;
-      if (st.ph === 'go') return 'JETZT! KLICK!';
-      if (st.ph === 'wait') return `${round} · Warte … nicht zu früh klicken! · ${sc} Punkte`;
-      if (st.ph === 'res') return `${round} · Zu langsam · ${sc} Punkte`;
-      return `${round} · ${sc} Punkte`;
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; ms?: number; pl?: number; pts?: number; c?: 'y' | 'r' };
+          switch (ev.k) {
+            case 'round': myLast = ''; break;
+            case 'fake': setFlash(ev.c === 'r' ? '255,60,60' : '255,210,40', 0.35); break;
+            case 'go': setFlash('60,255,120', 0.75); break;
+            case 'fs':
+              if (ev.id !== sc.myId) break;
+              myLast = 'fs';
+              sc.audio.play('coinLoss', { gain: 0.9 });
+              sc.audio.play('damage', { gain: 0.35 });
+              setFlash('255,40,40', 0.6);
+              break;
+            case 'click':
+              if (ev.id !== sc.myId) break;
+              myLast = String(ev.ms);
+              sc.audio.play(ev.pl === 1 ? 'trophy' : (ev.pts ?? 0) > 0 ? 'coin' : 'click', { gain: 0.8 });
+              break;
+            case 'res': {
+              const win = (e as { cl: [number, number, number][] }).cl[0];
+              if (win && win[0] === sc.myId) {
+                const p = sc.eye().pos;
+                const d = sc.eye().dir;
+                sc.effects.confetti({ x: p.x + d.x * 3, y: p.y - 2.5, z: p.z + d.z * 3 });
+              }
+              break;
+            }
+          }
+        },
+
+        update(_sc, dt) {
+          if (!flashEl) return;
+          flash = Math.max(0, flash - dt * 1.6);
+          flashEl.style.opacity = flash.toFixed(3);
+          if (flash > 0) flashEl.style.background = `radial-gradient(ellipse at center, rgba(${flashColor},0.15) 30%, rgba(${flashColor},0.9) 100%)`;
+        },
+
+        action(sc, a) {
+          if (a !== 'fire') return;
+          sc.audio.play('click', { gain: 0.6 });
+        },
+
+        hud(sc) {
+          if (sc.meta().out.includes(sc.myId)) return 'Du schaust zu';
+          const pts = sc.meta().scores[sc.myId] ?? 0;
+          const round = st.r ? `Runde ${st.r}/${st.n}` : 'Gleich geht es los';
+          const mine = st.cl.find((c) => c[0] === sc.myId);
+          if (st.fs.includes(sc.myId) || myLast === 'fs') return `${round} · Fehlstart! −1 · ${pts} Punkte`;
+          if (mine) return `${round} · Deine Zeit: ${mine[1]} ms · Platz ${mine[2]} · ${pts} Punkte`;
+          if (st.ph === 'go') return 'JETZT! KLICK!';
+          if (st.ph === 'wait') return `${round} · Warte … nicht zu früh klicken! · ${pts} Punkte`;
+          if (st.ph === 'res') return `${round} · Zu langsam · ${pts} Punkte`;
+          return `${round} · ${pts} Punkte`;
+        },
+
+        dispose() { flashEl?.remove(); flashEl = null; },
+      };
     },
 
     dispose(ctx) {
@@ -341,8 +364,6 @@ export function createQuickdrawView(): MinigameView {
       sign?.dispose();
       signTex?.dispose();
       for (const m of mats) m.dispose();
-      flashEl?.remove();
-      flashEl = null;
       bulbs.length = 0; beacons.length = 0; mats.length = 0;
       lamp = null; halo = null; sign = null; signTex = null;
     },
