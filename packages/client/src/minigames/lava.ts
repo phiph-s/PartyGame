@@ -2,7 +2,7 @@ import { Color3, Mesh, MeshBuilder, PointLight, StandardMaterial, Vector3 } from
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { LAVA, lavaHeight, lavaSpeed } from '@party/shared/minigames/lava.ts';
 import { EYE_OFFSET } from '@party/shared/movement.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 const FOOT = 0.9;
 const HOT = Color3.FromHexString('#ff5a1f');
@@ -24,10 +24,9 @@ export function createLavaView(): MinigameView {
   let shaking = new Set<number>();
   let finished: number[] = [];
   let beam: Mesh | null = null, beamMat: StandardMaterial | null = null;
-  let topT = 0;
-  let overlay: HTMLDivElement | null = null;
-  let t = 0, emberAcc = 0, bubbleAcc = 0, beep = 0;
-  let distBelow = 99;
+  let t = 0, emberAcc = 0, bubbleAcc = 0;
+  /** current lava surface height (world y), set in the shared update */
+  let ly = 0;
   let ei = 0;
 
   const mat = (ctx: MgViewContext, name: string, c: string, emissive: number, lit = true) => {
@@ -117,11 +116,6 @@ export function createLavaView(): MinigameView {
       light.specular = Color3.Black();
       light.range = 22;
       light.intensity = 0.8;
-      // --- heat vignette ---
-      overlay = document.createElement('div');
-      overlay.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:5;opacity:0;transition:opacity .15s;'
-        + 'background:radial-gradient(ellipse at center, rgba(255,90,20,0) 45%, rgba(255,70,10,.55) 100%);';
-      document.body.appendChild(overlay);
     },
 
     state(_ctx, s) {
@@ -142,10 +136,10 @@ export function createLavaView(): MinigameView {
         if (!finished.includes(ev.id)) finished = [...finished, ev.id];
         const at = { x: ev.x!, y: ev.y!, z: ev.z! };
         ctx.effects.confetti(at);
-        if (ev.id === ctx.myId) { ctx.audio.play('trophy', { gain: 1 }); }
-        else ctx.audio.play(place === 1 ? 'trophy' : 'coin', { at, gain: 0.7 });
+        // local players get their trophy in their SeatView
+        if (!ctx.isLocal(ev.id)) ctx.audio.play(place === 1 ? 'trophy' : 'coin', { at, gain: 0.7 });
       } else if (ev.k === 'burn') {
-        const me = ev.id === ctx.myId;
+        const me = ev.id !== undefined && ctx.isLocal(ev.id);
         ctx.audio.play('damage', { at: { x: ev.x!, y: ev.y!, z: ev.z! }, gain: me ? 1 : 0.6, pitch: 0.55 });
         for (let i = 0; i < 24; i++) spawnEmber(ev.x! + (Math.random() - 0.5), ev.y! + 0.1, ev.z! + (Math.random() - 0.5), 2.2);
       }
@@ -155,7 +149,7 @@ export function createLavaView(): MinigameView {
       t += dt;
       const { x: ox, y: oy, z: oz } = ARENA_ORIGIN;
       const pt = Math.max(0, ctx.playTime());
-      const ly = oy + lavaHeight(pt);
+      ly = oy + lavaHeight(pt);
       // --- lava surface: rises with the shared curve, color pulses ---
       if (lavaMesh && lavaMat) {
         lavaMesh.position.y = ly + Math.sin(t * 1.3) * 0.04;
@@ -167,13 +161,11 @@ export function createLavaView(): MinigameView {
         c.m.position.set(c.x + Math.sin(c.ph) * 0.6, ly + 0.08 + Math.sin(c.ph * 2.3) * 0.04, c.z + Math.cos(c.ph * 0.7) * 0.6);
         c.m.rotation.y += c.spin * dt;
       }
+      // the primary seat's camera drives the shared glow light and the bubble sounds
       const eye = ctx.eye().pos;
       const out = ctx.meta().out.includes(ctx.myId) || finished.includes(ctx.myId);
-      distBelow = out ? 99 : eye.y - EYE_OFFSET - FOOT - ly;
-      // standing on the summit (local guess, the server decides)
-      const feet = eye.y - EYE_OFFSET - FOOT;
-      const onSummit = !out && Math.abs(feet - (oy + LAVA.summit)) < 0.4 && Math.hypot(eye.x - ox, eye.z - oz) < LAVA.summitR + 0.2;
-      topT = onSummit ? topT + dt : 0;
+      const distBelow = out ? 99 : eye.y - EYE_OFFSET - FOOT - ly;
+      const locals = ctx.locals();
       if (beam && beamMat) {
         beam.rotation.y = t * 0.4;
         beamMat.alpha = (ly > oy + LAVA.summit ? 0.06 : 0.16) + 0.08 * Math.sin(t * 3);
@@ -184,7 +176,10 @@ export function createLavaView(): MinigameView {
         emberAcc--;
         const near = Math.random() < 0.6;
         const a = Math.random() * Math.PI * 2, d = near ? 2 + Math.random() * 10 : 4 + Math.random() * 14;
-        const cx = near ? eye.x : ox, cz = near ? eye.z : oz;
+        // split-screen: around a random local player
+        const lp = near && locals.length > 1 ? ctx.posOf(locals[Math.floor(Math.random() * locals.length)]) : undefined;
+        const c = lp ?? eye;
+        const cx = near ? c.x : ox, cz = near ? c.z : oz;
         spawnEmber(cx + Math.cos(a) * d, ly + 0.1, cz + Math.sin(a) * d);
       }
       for (const e of embers) {
@@ -235,33 +230,65 @@ export function createLavaView(): MinigameView {
         m.unfreezeWorldMatrix();
         m.position.set(o.x + Math.sin(t * 61 + i) * 0.06, o.y + Math.sin(t * 47 + i) * 0.04, o.z + Math.cos(t * 53 + i) * 0.06);
       }
-      // --- heat warning ---
-      if (overlay) {
-        const k = distBelow < 4.5 ? Math.min(1, (4.5 - distBelow) / 4) : 0;
-        overlay.style.opacity = (k * (0.75 + 0.25 * Math.sin(t * 9))).toFixed(2);
-      }
-      beep -= dt;
-      if (!out && ctx.meta().stage === 'play' && distBelow < 3 && beep <= 0) {
-        beep = 0.25 + Math.max(0, distBelow) * 0.15;
-        ctx.audio.play('click', { gain: 0.5, pitch: 1.6 - Math.max(0, distBelow) * 0.2 });
-      }
     },
 
-    hud(ctx) {
-      const place = finished.indexOf(ctx.myId);
-      if (place >= 0) return `🏁 Gipfel erreicht – Platz ${place + 1}!`;
-      if (ctx.meta().out.includes(ctx.myId)) return 'Verbrannt! Schau den anderen zu.';
-      const pt = ctx.playTime();
-      if (pt < 0) return 'Gleich steigt die Lava! Ziel: der goldene Gipfel';
-      if (topT > 0) return '⛰️ Oben! Kurz stehen bleiben…';
-      const d = Math.max(0, distBelow).toFixed(1).replace('.', ',');
-      const eye = ctx.eye().pos;
-      const toTop = Math.max(0, ARENA_ORIGIN.y + LAVA.summit - (eye.y - EYE_OFFSET - FOOT));
-      const top = `Gipfel noch ${Math.ceil(toTop)} m`;
-      const lead = finished.length ? ` · ${finished.length} schon oben` : '';
-      if (distBelow < 3.5) return `🔥 Lava ${d} m unter dir! · ${top}`;
-      const v = lavaSpeed(pt);
-      return `${top} · Lava ${d} m unter dir${v > 1.2 ? ' · schnell!' : ''}${lead}`;
+    seat(): SeatView {
+      // per player: heat vignette, distance to the lava, summit timer, warning beeps, HUD line
+      let overlay: HTMLDivElement | null = null;
+      let topT = 0, beep = 0, distBelow = 99;
+      return {
+        mount(sc) {
+          overlay = document.createElement('div');
+          overlay.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:4;opacity:0;transition:opacity .15s;'
+            + 'background:radial-gradient(ellipse at center, rgba(255,90,20,0) 45%, rgba(255,70,10,.55) 100%);';
+          sc.hudRoot.appendChild(overlay);
+        },
+        event(sc, e) {
+          const ev = e as { k: string; id?: number };
+          if (ev.k === 'finish' && ev.id === sc.myId) sc.audio.play('trophy', { gain: 1 });
+        },
+        update(sc, dt) {
+          const { x: ox, y: oy, z: oz } = ARENA_ORIGIN;
+          const eye = sc.eye().pos;
+          const out = sc.meta().out.includes(sc.myId) || finished.includes(sc.myId);
+          distBelow = out ? 99 : eye.y - EYE_OFFSET - FOOT - ly;
+          // standing on the summit (local guess, the server decides)
+          const feet = eye.y - EYE_OFFSET - FOOT;
+          const onSummit = !out && Math.abs(feet - (oy + LAVA.summit)) < 0.4 && Math.hypot(eye.x - ox, eye.z - oz) < LAVA.summitR + 0.2;
+          topT = onSummit ? topT + dt : 0;
+          // --- heat warning ---
+          if (overlay) {
+            const k = distBelow < 4.5 ? Math.min(1, (4.5 - distBelow) / 4) : 0;
+            overlay.style.opacity = (k * (0.75 + 0.25 * Math.sin(t * 9))).toFixed(2);
+          }
+          beep -= dt;
+          if (!out && sc.meta().stage === 'play' && distBelow < 3 && beep <= 0) {
+            beep = 0.25 + Math.max(0, distBelow) * 0.15;
+            sc.audio.play('click', { gain: 0.5, pitch: 1.6 - Math.max(0, distBelow) * 0.2 });
+          }
+        },
+        hud(sc) {
+          const place = finished.indexOf(sc.myId);
+          if (place >= 0) return `🏁 Gipfel erreicht – Platz ${place + 1}!`;
+          if (sc.meta().out.includes(sc.myId)) return 'Verbrannt! Schau den anderen zu.';
+          const pt = sc.playTime();
+          if (pt < 0) return 'Gleich steigt die Lava! Ziel: der goldene Gipfel';
+          if (topT > 0) return '⛰️ Oben! Kurz stehen bleiben…';
+          const d = Math.max(0, distBelow).toFixed(1).replace('.', ',');
+          const eye = sc.eye().pos;
+          const toTop = Math.max(0, ARENA_ORIGIN.y + LAVA.summit - (eye.y - EYE_OFFSET - FOOT));
+          const top = `Gipfel noch ${Math.ceil(toTop)} m`;
+          const lead = finished.length ? ` · ${finished.length} schon oben` : '';
+          if (distBelow < 3.5) return `🔥 Lava ${d} m unter dir! · ${top}`;
+          const v = lavaSpeed(pt);
+          return `${top} · Lava ${d} m unter dir${v > 1.2 ? ' · schnell!' : ''}${lead}`;
+        },
+        dispose() {
+          overlay?.remove();
+          overlay = null;
+          topT = 0; distBelow = 99;
+        },
+      };
     },
 
     dispose() {
@@ -271,10 +298,8 @@ export function createLavaView(): MinigameView {
       mats.length = 0;
       light?.dispose();
       light = null;
-      overlay?.remove();
-      overlay = null;
       embers.length = 0; bubbles.length = 0; crusts.length = 0;
-      beam = null; beamMat = null; finished = []; topT = 0; shaking = new Set();
+      beam = null; beamMat = null; finished = []; shaking = new Set();
     },
   };
 }

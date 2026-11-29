@@ -1,4 +1,4 @@
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
 /** Bröckelboden: tiles that were stepped on wobble before they drop (the host animates the drop). */
 export function createCrumbleView(): MinigameView {
@@ -24,9 +24,14 @@ export function createCrumbleView(): MinigameView {
         m.position.set(o.x + Math.sin(t * 61 + i) * 0.05, o.y + Math.sin(t * 47 + i) * 0.03, o.z + Math.cos(t * 53 + i) * 0.05);
       }
     },
-    hud(ctx) {
-      const alive = ctx.meta().participants.length - ctx.meta().out.length;
-      return `Noch ${alive} im Spiel`;
+    seat(): SeatView {
+      // nothing per player but the HUD line (the board is the same for everyone)
+      return {
+        hud(sc) {
+          const alive = sc.meta().participants.length - sc.meta().out.length;
+          return `Noch ${alive} im Spiel`;
+        },
+      };
     },
   };
 }

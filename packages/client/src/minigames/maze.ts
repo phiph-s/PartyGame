@@ -2,7 +2,7 @@ import { Color3, Matrix, Mesh, MeshBuilder, StandardMaterial, Vector3, VertexDat
 import { ARENA_ORIGIN, type ArenaObject } from '@party/shared/minigames/types.ts';
 import { MAZE, cLv, floorY, mazeCellAt, mazeOf, type MazeLayout } from '@party/shared/minigames/maze.ts';
 import { EYE_OFFSET } from '@party/shared/movement.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /** merged geometry buffer (flat-shaded boxes / prisms with vertex colours) */
 class Geo {
@@ -101,7 +101,6 @@ export function createMazeView(): MinigameView {
   let beam: Mesh | null = null;
   let finished: number[] = [];
   let t = 0;
-  let hudCell = -1, hudT = 0;
 
   const mat = (ctx: MgViewContext, name: string) => {
     const m = new StandardMaterial(name, ctx.scene);
@@ -177,15 +176,14 @@ export function createMazeView(): MinigameView {
     event(ctx, e) {
       const ev = e as { k: string; id: number; place?: number; x: number; y: number; z: number };
       const at = { x: ev.x, y: ev.y, z: ev.z };
-      const me = ev.id === ctx.myId;
+      const me = ctx.isLocal(ev.id);
       if (ev.k === 'jump') ctx.audio.play('hop', { at, gain: me ? 0.9 : 0.5, pitch: 0.6 });
-      else if (ev.k === 'push') { if (me) ctx.audio.play('hop', { gain: 0.5, pitch: 1.2 }); }
       else if (ev.k === 'dash') ctx.audio.play('turbo', { at, gain: me ? 0.8 : 0.4 });
       else if (ev.k === 'finish') {
         if (!finished.includes(ev.id)) finished = [...finished, ev.id];
         ctx.effects.confetti(at);
-        if (me) ctx.audio.play('trophy', { gain: 1 });
-        else ctx.audio.play(ev.place === 1 ? 'trophy' : 'coin', { gain: 0.6 });
+        // local players get their trophy in their SeatView
+        if (!me) ctx.audio.play(ev.place === 1 ? 'trophy' : 'coin', { gain: 0.6 });
       }
     },
 
@@ -194,26 +192,38 @@ export function createMazeView(): MinigameView {
       if (padMat) { const k = 0.35 + 0.25 * Math.sin(t * 5); padMat.emissiveColor.set(k, k, k); }
       if (glowMat) glowMat.alpha = 0.12 + 0.06 * Math.sin(t * 3);
       if (beam && beamMat) { beam.rotation.y = t * 0.5; beamMat.alpha = 0.24 + 0.08 * Math.sin(t * 2.5); }
-      hudT -= dt;
     },
 
-    hud(ctx) {
-      const place = finished.indexOf(ctx.myId);
-      if (place >= 0) return `🏁 Im Ziel – Platz ${place + 1}!`;
-      if (ctx.meta().out.includes(ctx.myId)) return 'Ausgeschieden – schau den anderen zu.';
-      if (ctx.playTime() < 0) return 'Finde den Weg nach oben zum goldenen Lichtstrahl!';
-      if (!L) return '';
-      // cell lookup ~10× per second is plenty
-      if (hudT <= 0) {
-        hudT = 0.1;
-        const p = ctx.eye().pos;
-        const c = mazeCellAt(L, p.x, p.y - EYE_OFFSET, p.z);
-        if (c >= 0) hudCell = c;
-      }
-      if (hudCell < 0) return '';
-      const m = Math.max(5, Math.round((L.dist[hudCell] * MAZE.cell) / 5) * 5);
-      const lead = finished.length ? ` · ${finished.length} im Ziel` : '';
-      return `Ebene ${cLv(hudCell) + 1}/${MAZE.levels} · Ziel noch ~${m} m${lead}`;
+    seat(): SeatView {
+      // per player: own push / finish sounds and the "level + distance to the goal" line
+      let hudCell = -1, hudT = 0;
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; id: number };
+          if (ev.id !== sc.myId) return;
+          if (ev.k === 'push') sc.audio.play('hop', { gain: 0.5, pitch: 1.2 });
+          else if (ev.k === 'finish') sc.audio.play('trophy', { gain: 1 });
+        },
+        update(_sc, dt) { hudT -= dt; },
+        hud(sc) {
+          const place = finished.indexOf(sc.myId);
+          if (place >= 0) return `🏁 Im Ziel – Platz ${place + 1}!`;
+          if (sc.meta().out.includes(sc.myId)) return 'Ausgeschieden – schau den anderen zu.';
+          if (sc.playTime() < 0) return 'Finde den Weg nach oben zum goldenen Lichtstrahl!';
+          if (!L) return '';
+          // cell lookup ~10× per second is plenty
+          if (hudT <= 0) {
+            hudT = 0.1;
+            const p = sc.eye().pos;
+            const c = mazeCellAt(L, p.x, p.y - EYE_OFFSET, p.z);
+            if (c >= 0) hudCell = c;
+          }
+          if (hudCell < 0) return '';
+          const m = Math.max(5, Math.round((L.dist[hudCell] * MAZE.cell) / 5) * 5);
+          const lead = finished.length ? ` · ${finished.length} im Ziel` : '';
+          return `Ebene ${cLv(hudCell) + 1}/${MAZE.levels} · Ziel noch ~${m} m${lead}`;
+        },
+      };
     },
 
     dispose() {
@@ -222,7 +232,7 @@ export function createMazeView(): MinigameView {
       for (const m of mats) m.dispose();
       mats.length = 0;
       L = null; beam = null; padMat = null; glowMat = null; beamMat = null;
-      finished = []; hudCell = -1;
+      finished = [];
     },
   };
 }

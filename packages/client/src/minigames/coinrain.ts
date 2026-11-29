@@ -1,7 +1,7 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, Vector3, type Scene } from '@babylonjs/core';
 import { COINRAIN, CR_BIG, CR_BOMB, coinrainY } from '@party/shared/minigames/coinrain.ts';
 import type { Vec3 } from '@party/shared/items.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /* ------------------------------------------------------------------------------------------------
  * Small pooled explosion effect (flash ball + shock ring + debris). Also used by Bombenpost.
@@ -202,12 +202,8 @@ export function createCoinrainView(): MinigameView {
         const sl = find(ev.i);
         if (sl) release(sl);
         const p = { x: ev.x, y: ev.y, z: ev.z };
-        if (ev.by === ctx.myId) {
-          ctx.audio.play('coin', { gain: ev.v > 1 ? 1 : 0.7, pitch: ev.v > 1 ? 0.8 : 1 + Math.random() * 0.15 });
-          if (ev.v > 1) { ctx.audio.play('itemGet', { gain: 0.6 }); ctx.effects.confetti({ x: p.x, y: p.y - 1.8, z: p.z }); }
-          const me = () => { const e2 = ctx.eye(); return { x: e2.pos.x, y: e2.pos.y - 1.2, z: e2.pos.z }; };
-          ctx.effects.coinFlight(() => p, me, ev.v, () => {});
-        } else {
+        // a local player's own pickup: sound, confetti and coin flight in their SeatView
+        if (!ctx.isLocal(ev.by)) {
           ctx.audio.play('coin', { at: p, gain: 0.35, pitch: 1.1 + Math.random() * 0.2 });
           const by = ev.by;
           ctx.effects.coinFlight(() => p, () => ctx.posOf(by) ?? p, ev.v, () => {});
@@ -224,7 +220,6 @@ export function createCoinrainView(): MinigameView {
         boom?.fire(p, COINRAIN.bombRadius);
         ctx.audio.play('shotgun', { at: p, gain: 1, pitch: 0.45 });
         ctx.audio.play('trapHit', { at: p, gain: 0.6, pitch: 0.6 });
-        if (ev.h.includes(ctx.myId)) { ctx.audio.play('coinLoss', { gain: 0.9 }); ctx.audio.play('damage', { gain: 0.7 }); }
       }
     },
 
@@ -256,14 +251,32 @@ export function createCoinrainView(): MinigameView {
       }
     },
 
-    hud(ctx) {
-      const m = ctx.meta();
-      const mine = m.scores[ctx.myId] ?? 0;
-      if (!m.participants.includes(ctx.myId)) return '';
-      const better = m.participants.filter((id) => (m.scores[id] ?? 0) > mine).length;
-      return m.participants.length > 1
-        ? `🪙 ${mine} Punkte · Platz ${better + 1} von ${m.participants.length}`
-        : `🪙 ${mine} Punkte`;
+    seat(): SeatView {
+      // per player: own pickup / bomb feedback and the score line
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; x: number; y: number; z: number; by: number; v: number; h: number[] };
+          if (ev.k === 'c' && ev.by === sc.myId) {
+            const p = { x: ev.x, y: ev.y, z: ev.z };
+            sc.audio.play('coin', { gain: ev.v > 1 ? 1 : 0.7, pitch: ev.v > 1 ? 0.8 : 1 + Math.random() * 0.15 });
+            if (ev.v > 1) { sc.audio.play('itemGet', { gain: 0.6 }); sc.effects.confetti({ x: p.x, y: p.y - 1.8, z: p.z }); }
+            const me = () => { const e2 = sc.eye(); return { x: e2.pos.x, y: e2.pos.y - 1.2, z: e2.pos.z }; };
+            sc.effects.coinFlight(() => p, me, ev.v, () => {});
+          } else if (ev.k === 'b' && ev.h.includes(sc.myId)) {
+            sc.audio.play('coinLoss', { gain: 0.9 });
+            sc.audio.play('damage', { gain: 0.7 });
+          }
+        },
+        hud(sc) {
+          const m = sc.meta();
+          const mine = m.scores[sc.myId] ?? 0;
+          if (!m.participants.includes(sc.myId)) return '';
+          const better = m.participants.filter((id) => (m.scores[id] ?? 0) > mine).length;
+          return m.participants.length > 1
+            ? `🪙 ${mine} Punkte · Platz ${better + 1} von ${m.participants.length}`
+            : `🪙 ${mine} Punkte`;
+        },
+      };
     },
 
     dispose(ctx) {

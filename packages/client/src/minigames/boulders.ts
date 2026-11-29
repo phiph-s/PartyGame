@@ -2,14 +2,14 @@ import { Color3, Mesh, MeshBuilder, Quaternion, StandardMaterial, TransformNode,
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { BOULDERS, boulderAt, boulderEnd, sideDir, type BoulderPose, type BoulderShot } from '@party/shared/minigames/boulders.ts';
 import { Boom } from './coinrain.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 interface BState { w: number; b: BoulderShot[] }
 interface Slot {
   shot: BoulderShot | null;
   big: Mesh; small: Mesh;
   lane: Mesh; laneMat: StandardMaterial; core: Mesh;
-  fired: boolean; cannon: number; passed: boolean;
+  fired: boolean; cannon: number;
   axis: Vector3; q: Quaternion;
 }
 interface Cannon {
@@ -29,9 +29,9 @@ export function createBouldersView(): MinigameView {
   let lamps: Mesh[] = [];
   let boom: Boom | null = null;
   let st: BState | null = null;
-  let flash = 0, t = 0, nextRumble = 0, puffNext = 0;
+  let t = 0, puffNext = 0;
   /** throttles so a salvo of 12 boulders doesn't play 12 sounds in the same frame */
-  let sndWarn = 0, sndFire = 0, sndPass = 0;
+  let sndWarn = 0, sndFire = 0;
   const RED = Color3.FromHexString('#ff4d3a'), AMBER = Color3.FromHexString('#ffb020'), PINK = Color3.FromHexString('#ff5ad1');
   const pose: BoulderPose = { x: 0, y: 0, z: 0, along: 0, lat: 0, live: false };
 
@@ -76,7 +76,6 @@ export function createBouldersView(): MinigameView {
     if (!s) return;
     s.shot = b;
     s.fired = ctx.playTime() >= b.t;
-    s.passed = false;
     const d = sideDir(b.s);
     s.axis.set(d.z, 0, -d.x);
     const rockMesh = b.r > 0.6 ? s.big : s.small;
@@ -149,7 +148,7 @@ export function createBouldersView(): MinigameView {
         const core = MeshBuilder.CreateBox('bldLaneCore', { width: 1, height: 0.03, depth: 1 }, scene);
         core.material = laneMat; core.parent = lane; core.isPickable = false; core.position.y = 0.004;
         own.push(big, small, lane, core);
-        slots.push({ shot: null, big, small, lane, laneMat, core, fired: false, cannon: -1, passed: false, axis: new Vector3(), q: new Quaternion() });
+        slots.push({ shot: null, big, small, lane, laneMat, core, fired: false, cannon: -1, axis: new Vector3(), q: new Quaternion() });
       }
       // ---- cannons: 3 per side on the rails ----
       const wood = mk(scene, '#c98b5a', 0.12), iron = mk(scene, '#3b3f5c', 0.1), gold = mk(scene, '#ffd36e', 0.35);
@@ -212,14 +211,10 @@ export function createBouldersView(): MinigameView {
       else if (ev.k === 'hit') {
         const at = { x: ev.x, y: ev.y, z: ev.z };
         boom?.fire(at, (ev.r ?? 1) > 1 ? 1.8 : 1.1);
-        if (ev.id === ctx.myId) {
-          ctx.audio.play('damage', { gain: 1 });
-          ctx.audio.play('trapHit', { gain: 0.8, pitch: 0.5 });
-          flash = 1.5;
-        } else {
-          if (ev.id !== undefined) ctx.figure(ev.id)?.hit(1.6);
-          ctx.audio.play('trapHit', { at, gain: 0.9, pitch: 0.6 });
-        }
+        const local = ev.id !== undefined && ctx.isLocal(ev.id);
+        // a local player's figure only shows in the other seats; their own sounds + flash: SeatView
+        if (ev.id !== undefined && (!local || ctx.locals().length > 1)) ctx.figure(ev.id)?.hit(1.6);
+        if (!local) ctx.audio.play('trapHit', { at, gain: 0.9, pitch: 0.6 });
         ctx.audio.play('diceHit', { at, gain: 0.8, pitch: 0.4 });
       }
     },
@@ -227,10 +222,7 @@ export function createBouldersView(): MinigameView {
     update(ctx, dt) {
       t += dt;
       const now = ctx.playTime();
-      flash = Math.max(0, flash - dt);
       boom?.update(dt);
-      const eye = ctx.eye().pos;
-      let nearest = Infinity, nearX = 0, nearY = 0, nearZ = 0, nearR = 1;
       for (const s of slots) {
         const b = s.shot;
         if (!b) continue;
@@ -266,19 +258,6 @@ export function createBouldersView(): MinigameView {
         }
         s.laneMat.alpha = a;
         s.lane.setEnabled(a > 0.01);
-        // close pass-by whoosh + rumble of the nearest live boulder
-        if (pose.live && now >= b.t) {
-          const dd = Math.hypot(pose.x - eye.x, pose.z - eye.z);
-          if (dd < nearest) { nearest = dd; nearX = pose.x; nearY = pose.y; nearZ = pose.z; nearR = b.r; }
-          if (!s.passed && dd < b.r + 2.5) {
-            s.passed = true;
-            if (t >= sndPass) { sndPass = t + 0.1; ctx.audio.play('diceThrow', { gain: 1, pitch: b.r > 1 ? 0.35 : 0.6 }); }
-          }
-        }
-      }
-      if (nearest < 30 && t >= nextRumble) {
-        nextRumble = t + 0.16;
-        ctx.audio.play('diceHit', { at: { x: nearX, y: nearY, z: nearZ }, gain: 0.25, pitch: nearR > 1 ? 0.25 + Math.random() * 0.06 : 0.45 + Math.random() * 0.1 });
       }
       // cannons slide to their target lane, recoil
       for (const c of cannons) {
@@ -309,16 +288,54 @@ export function createBouldersView(): MinigameView {
       }
     },
 
-    hud(ctx) {
-      const m = ctx.meta() as ReturnType<MgViewContext['meta']> | null;
-      if (!m) return '';
-      const alive = m.participants.length - m.out.length;
-      const w = st?.w ?? 0;
-      if (m.stage !== 'play') return `Noch ${alive} im Spiel`;
-      if (m.out.includes(ctx.myId)) return `Abgeräumt! Noch ${alive} · Welle ${w}`;
-      const head = flash > 0 ? '💥 Getroffen! · ' : '';
-      const dodged = m.scores[ctx.myId] ?? 0;
-      return `${head}Noch ${alive} · Welle ${Math.max(1, w)} · ${dodged}× ausgewichen`;
+    seat(): SeatView {
+      // per player: own hit sounds + "hit" flash, pass-by whoosh and rumble around this camera, HUD line
+      let flash = 0, nextRumble = 0, sndPass = 0;
+      /** per pool slot: the shot id that already whooshed past this player */
+      const passed: number[] = [];
+      const p: BoulderPose = { x: 0, y: 0, z: 0, along: 0, lat: 0, live: false };
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; id?: number };
+          if (ev.k !== 'hit' || ev.id !== sc.myId) return;
+          sc.audio.play('damage', { gain: 1 });
+          sc.audio.play('trapHit', { gain: 0.8, pitch: 0.5 });
+          flash = 1.5;
+        },
+        update(sc, dt) {
+          flash = Math.max(0, flash - dt);
+          const now = sc.playTime();
+          const eye = sc.eye().pos;
+          let nearest = Infinity, nearX = 0, nearY = 0, nearZ = 0, nearR = 1;
+          for (let k = 0; k < slots.length; k++) {
+            const b = slots[k].shot;
+            if (!b || now < b.t) continue;
+            boulderAt(b, now, p);
+            if (!p.live) continue;
+            const dd = Math.hypot(p.x - eye.x, p.z - eye.z);
+            if (dd < nearest) { nearest = dd; nearX = p.x; nearY = p.y; nearZ = p.z; nearR = b.r; }
+            if (passed[k] !== b.i && dd < b.r + 2.5) {
+              passed[k] = b.i;
+              if (t >= sndPass) { sndPass = t + 0.1; sc.audio.play('diceThrow', { gain: 1, pitch: b.r > 1 ? 0.35 : 0.6 }); }
+            }
+          }
+          if (nearest < 30 && t >= nextRumble) {
+            nextRumble = t + 0.16;
+            sc.audio.play('diceHit', { at: { x: nearX, y: nearY, z: nearZ }, gain: 0.25, pitch: nearR > 1 ? 0.25 + Math.random() * 0.06 : 0.45 + Math.random() * 0.1 });
+          }
+        },
+        hud(sc) {
+          const m = sc.meta() as ReturnType<MgViewContext['meta']> | null;
+          if (!m) return '';
+          const alive = m.participants.length - m.out.length;
+          const w = st?.w ?? 0;
+          if (m.stage !== 'play') return `Noch ${alive} im Spiel`;
+          if (m.out.includes(sc.myId)) return `Abgeräumt! Noch ${alive} · Welle ${w}`;
+          const head = flash > 0 ? '💥 Getroffen! · ' : '';
+          const dodged = m.scores[sc.myId] ?? 0;
+          return `${head}Noch ${alive} · Welle ${Math.max(1, w)} · ${dodged}× ausgewichen`;
+        },
+      };
     },
 
     dispose() {
@@ -328,7 +345,7 @@ export function createBouldersView(): MinigameView {
       boom = null;
       own.length = 0; mats.length = 0; slots.length = 0; cannons.length = 0; puffs.length = 0; lamps = [];
       st = null;
-      sndWarn = sndFire = sndPass = 0;
+      sndWarn = sndFire = 0;
     },
   };
 }

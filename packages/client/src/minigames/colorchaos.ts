@@ -1,7 +1,7 @@
 import { Color3, MeshBuilder, StandardMaterial, VertexBuffer, type Mesh } from '@babylonjs/core';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { CC_COLORS, CC_NAMES } from '@party/shared/minigames/colorchaos.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 interface CcState { c: number[]; a: number; e: number; d: number; r: number; p: 'cd' | 'drop' | 'pause' }
 
@@ -150,17 +150,22 @@ export function createColorchaosView(): MinigameView {
       }
     },
 
-    hud(ctx) {
-      const m = ctx.meta();
-      const alive = m.participants.length - m.out.length;
-      if (m.stage !== 'play' || !st) return `Noch ${alive} im Spiel`;
-      const out = m.out.includes(ctx.myId) ? 'Ausgeschieden – ' : '';
-      if (st.p === 'cd' && st.a >= 0) {
-        const rem = Math.max(0, st.e - ctx.playTime());
-        return `${out}${CC_NAMES[st.a]}! ${rem.toFixed(1)} s · noch ${alive} im Spiel`;
-      }
-      if (st.p === 'drop') return `${out}Festhalten! · noch ${alive} im Spiel`;
-      return `${out}Neue Farben… · noch ${alive} im Spiel`;
+    seat(): SeatView {
+      // everything else is shared (tiles, ring, ticks are the same for everyone): just the HUD line
+      return {
+        hud(sc) {
+          const m = sc.meta();
+          const alive = m.participants.length - m.out.length;
+          if (m.stage !== 'play' || !st) return `Noch ${alive} im Spiel`;
+          const out = m.out.includes(sc.myId) ? 'Ausgeschieden – ' : '';
+          if (st.p === 'cd' && st.a >= 0) {
+            const rem = Math.max(0, st.e - sc.playTime());
+            return `${out}${CC_NAMES[st.a]}! ${rem.toFixed(1)} s · noch ${alive} im Spiel`;
+          }
+          if (st.p === 'drop') return `${out}Festhalten! · noch ${alive} im Spiel`;
+          return `${out}Neue Farben… · noch ${alive} im Spiel`;
+        },
+      };
     },
 
     dispose() {
