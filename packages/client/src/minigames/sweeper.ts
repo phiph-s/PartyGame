@@ -1,16 +1,18 @@
 import { Color3, MeshBuilder, StandardMaterial, type Mesh } from '@babylonjs/core';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { SWEEP, barDir, highAngle, lowAngle, lowSpeed } from '@party/shared/minigames/sweeper.ts';
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
-/** Balken-Karussell: warning stripes on the bars, a floor marker under the red bar, whooshes, hit flashes. */
+/**
+ * Balken-Karussell: warning stripes on the bars, a floor marker under the red bar, whooshes, hit flashes.
+ * Split-screen ready: bars / stripes / floor marker are shared; every local player (SeatView) has its own
+ * whooshes (bars passing its position), hit feedback and HUD line.
+ */
 export function createSweeperView(): MinigameView {
   const own: Mesh[] = [];
   const mats: StandardMaterial[] = [];
   let floorMark: Mesh | null = null;
   let markMat: StandardMaterial | null = null;
-  let prevLow = NaN, prevHigh = NaN;
-  let flash = 0;
   let t = 0;
 
   const mat = (scene: import('@babylonjs/core').Scene, hex: string, emissive = 0.35, alpha = 1) => {
@@ -76,54 +78,69 @@ export function createSweeperView(): MinigameView {
       const ev = e as { k: string; id: number; b: number; x: number; y: number; z: number };
       if (ev.k !== 'hit') return;
       const at = { x: ev.x, y: ev.y, z: ev.z };
-      if (ev.id === ctx.myId) {
-        ctx.audio.play('damage', { gain: 1 });
-        ctx.audio.play('trapHit', { gain: 0.6, pitch: 0.7 });
-        flash = 1;
-      } else {
+      // a local player's own hit feedback: its SeatView
+      if (!ctx.isLocal(ev.id)) {
         ctx.figure(ev.id)?.hit(1.6);
         ctx.audio.play('trapHit', { at, gain: 0.8, pitch: ev.b ? 1.2 : 0.8 });
-      }
+      } else if (ctx.locals().length > 1) ctx.figure(ev.id)?.hit(1.6);
     },
 
-    update(ctx, dt) {
+    update(ctx) {
       t = ctx.playTime();
-      flash = Math.max(0, flash - dt * 2);
       if (floorMark && markMat) {
         const high = ctx.meshes[SWEEP.iHigh];
         if (high) floorMark.position.y = SWEEP.floorY + 0.09 - high.position.y;
         const k = Math.min(1, Math.max(0, (t - (SWEEP.highAt - 3)) / 3));
         markMat.alpha = k * (0.35 + 0.15 * Math.sin(t * 9));
       }
-      if (t < 0) return;
-      // whoosh when a bar sweeps past my position
-      const eye = ctx.eye().pos;
-      const rx = eye.x - ARENA_ORIGIN.x, rz = eye.z - ARENA_ORIGIN.z;
-      const ld = barDir(lowAngle(t));
-      const lAlong = rx * ld.x + rz * ld.z, lSide = ld.x * rz - ld.z * rx;
-      if (Math.abs(lAlong) < SWEEP.lowLen && !Number.isNaN(prevLow) && Math.sign(lSide) !== Math.sign(prevLow)) {
-        ctx.audio.play('diceThrow', { gain: 0.9, pitch: 0.45 + lowSpeed(t) * 0.15 });
-      }
-      prevLow = lSide;
-      if (t >= SWEEP.highAt - 0.2) {
-        const hd = barDir(highAngle(t));
-        const hAlong = rx * hd.x + rz * hd.z, hSide = hd.x * rz - hd.z * rx;
-        if (hAlong > SWEEP.highIn && hAlong < SWEEP.highOut && !Number.isNaN(prevHigh) && Math.sign(hSide) !== Math.sign(prevHigh)) {
-          ctx.audio.play('diceThrow', { gain: 1, pitch: 1.3 });
-        }
-        prevHigh = hSide;
-      }
     },
 
-    hud(ctx) {
-      const m = ctx.meta();
-      const alive = m.participants.length - m.out.length;
-      if (m.out.includes(ctx.myId)) return `Rausgeflogen! Noch ${alive} im Spiel`;
-      if (t < 0) return 'Gleich dreht sich das Karussell …';
-      const tempo = Math.max(1, lowSpeed(t) / 0.95).toFixed(1).replace('.', ',');
-      const warn = t > SWEEP.highAt - 3 && t < SWEEP.highAt + 4 ? ' · ⚠️ Rot = nicht springen!' : '';
-      const hitMsg = flash > 0 ? '💥 Getroffen! · ' : '';
-      return `${hitMsg}Noch ${alive} im Spiel · Tempo ×${tempo} · ${m.scores[ctx.myId] ?? 0}× ausgewichen${warn}`;
+    /** one local player: whooshes when a bar sweeps past its position, own hit feedback, HUD line */
+    seat(): SeatView {
+      let prevLow = NaN, prevHigh = NaN;
+      let flash = 0;
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; id: number };
+          if (ev.k !== 'hit' || ev.id !== sc.myId) return;
+          sc.audio.play('damage', { gain: 1 });
+          sc.audio.play('trapHit', { gain: 0.6, pitch: 0.7 });
+          flash = 1;
+        },
+
+        update(sc, dt) {
+          flash = Math.max(0, flash - dt * 2);
+          if (t < 0) return;
+          // whoosh when a bar sweeps past my position
+          const eye = sc.eye().pos;
+          const rx = eye.x - ARENA_ORIGIN.x, rz = eye.z - ARENA_ORIGIN.z;
+          const ld = barDir(lowAngle(t));
+          const lAlong = rx * ld.x + rz * ld.z, lSide = ld.x * rz - ld.z * rx;
+          if (Math.abs(lAlong) < SWEEP.lowLen && !Number.isNaN(prevLow) && Math.sign(lSide) !== Math.sign(prevLow)) {
+            sc.audio.play('diceThrow', { gain: 0.9, pitch: 0.45 + lowSpeed(t) * 0.15 });
+          }
+          prevLow = lSide;
+          if (t >= SWEEP.highAt - 0.2) {
+            const hd = barDir(highAngle(t));
+            const hAlong = rx * hd.x + rz * hd.z, hSide = hd.x * rz - hd.z * rx;
+            if (hAlong > SWEEP.highIn && hAlong < SWEEP.highOut && !Number.isNaN(prevHigh) && Math.sign(hSide) !== Math.sign(prevHigh)) {
+              sc.audio.play('diceThrow', { gain: 1, pitch: 1.3 });
+            }
+            prevHigh = hSide;
+          }
+        },
+
+        hud(sc) {
+          const m = sc.meta();
+          const alive = m.participants.length - m.out.length;
+          if (m.out.includes(sc.myId)) return `Rausgeflogen! Noch ${alive} im Spiel`;
+          if (t < 0) return 'Gleich dreht sich das Karussell …';
+          const tempo = Math.max(1, lowSpeed(t) / 0.95).toFixed(1).replace('.', ',');
+          const warn = t > SWEEP.highAt - 3 && t < SWEEP.highAt + 4 ? ' · ⚠️ Rot = nicht springen!' : '';
+          const hitMsg = flash > 0 ? '💥 Getroffen! · ' : '';
+          return `${hitMsg}Noch ${alive} im Spiel · Tempo ×${tempo} · ${m.scores[sc.myId] ?? 0}× ausgewichen${warn}`;
+        },
+      };
     },
 
     dispose() {

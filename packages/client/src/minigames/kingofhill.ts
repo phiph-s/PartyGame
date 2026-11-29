@@ -1,10 +1,14 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, Vector3, type Scene } from '@babylonjs/core';
 import { HILL_TOP, KOH, hillCenter, kingofhill } from '@party/shared/minigames/kingofhill.ts';
-import type { MinigameView } from './types.ts';
+import type { MinigameView, SeatView } from './types.ts';
 
 interface KohState { h: number; n: number; o: number; c: number; s: number }
 
-/** Hügelkönig: glowing marker + beam + floating crown on the active hill, punch fist, sounds. */
+/**
+ * Hügelkönig: glowing marker + beam + floating crown on the active hill, punch fist, sounds.
+ * Split-screen ready: hill marker / crown / hint ring are shared; every local player (SeatView) has its
+ * own punch fist (only in its view), cooldown ring, hit feedback, score blip and HUD line.
+ */
 export function createKingofhillView(): MinigameView {
   let st: KohState = { h: 0, n: -1, o: -1, c: 0, s: KOH.phase };
   const own: (Mesh | TransformNode)[] = [];
@@ -14,12 +18,6 @@ export function createKingofhillView(): MinigameView {
   let nextRing: Mesh | null = null;
   let ringMat: StandardMaterial | null = null, diskMat: StandardMaterial | null = null, beamMat: StandardMaterial | null = null;
   let crownMat: StandardMaterial | null = null, nextMat: StandardMaterial | null = null;
-  let fist: Mesh | null = null;
-  let punchT = 1;
-  /** local punch clock (seconds since our last accepted punch), drives the cooldown ring */
-  let sincePunch = 9;
-  let hitFlash = 0;
-  let lastScore = 0;
   let markerPos = new Vector3(0, 0, 0);
   let t = 0;
   const cur = new Color3(1, 0.9, 0.4);
@@ -90,13 +88,6 @@ export function createKingofhillView(): MinigameView {
       nextRing.material = nextMat;
       nextRing.isPickable = false;
       own.push(nextRing);
-      // first-person fist for punches
-      fist = MeshBuilder.CreateBox('kohFist', { width: 0.16, height: 0.16, depth: 0.22 }, scene);
-      fist.material = glow(scene, ctx.color(ctx.myId) || '#ffcc99');
-      (fist.material as StandardMaterial).disableLighting = false;
-      fist.isPickable = false;
-      fist.setEnabled(false);
-      own.push(fist);
       for (const m of own) if (m instanceof Mesh) m.isPickable = false;
       const c = hillCenter(st.h);
       markerPos = new Vector3(c.x, top, c.z);
@@ -112,38 +103,22 @@ export function createKingofhillView(): MinigameView {
       if (ev.k === 'hill' && ev.h !== undefined) {
         st = { ...st, h: ev.h, o: -1, c: 0, n: -1 };
         if (!ev.first) ctx.audio.play('round', { gain: 0.8 });
-      } else if (ev.k === 'take' && ev.id !== undefined) {
-        if (ev.id === ctx.myId) ctx.audio.play('select', { gain: 0.7 });
       } else if (ev.k === 'punch' && ev.a !== undefined && ev.v) {
+        // sounds of the others; a local puncher's / victim's own feedback: its SeatView
         const at = { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 };
-        if (ev.a !== ctx.myId) ctx.audio.play('diceThrow', { at, gain: 0.5, pitch: 1.3 });
-        if (ev.a === ctx.myId && ev.v.length) ctx.audio.play('hitMarker', { gain: 0.8 });
+        if (!ctx.isLocal(ev.a)) ctx.audio.play('diceThrow', { at, gain: 0.5, pitch: 1.3 });
         for (const v of ev.v) {
-          if (v === ctx.myId) {
-            hitFlash = 1;
-            ctx.audio.play('damage', { gain: 0.9 });
-          } else {
+          if (!ctx.isLocal(v)) {
             ctx.figure(v)?.hit(1.3);
             const p = ctx.posOf(v);
             ctx.audio.play('land', { at: p ?? at, gain: 0.9, pitch: 1.4 });
-          }
+          } else if (ctx.locals().length > 1) ctx.figure(v)?.hit(1.3);
         }
       }
     },
 
-    action(ctx, a) {
-      if (a !== 'fire') return;
-      punchT = 0;
-      if (sincePunch < KOH.punchCooldown) return; // still cooling down: the server ignores it too
-      sincePunch = 0;
-      ctx.audio.play('diceThrow', { gain: 0.8, pitch: 1.5 });
-    },
-
     update(ctx, dt) {
       t += dt;
-      sincePunch += dt;
-      ctx.cooldown(Math.max(0, 1 - sincePunch / KOH.punchCooldown));
-      hitFlash = Math.max(0, hitFlash - dt * 2.5);
       if (!marker || !ringMat || !diskMat || !beamMat || !ring || !crown || !nextRing || !nextMat) return;
       // marker glides to the active hill
       const c = hillCenter(st.h);
@@ -175,36 +150,97 @@ export function createKingofhillView(): MinigameView {
         nextRing.position.set(n.x, HILL_TOP + 0.1, n.z);
         nextMat.alpha = 0.3 + 0.5 * (Math.sin(t * 10) > 0 ? 1 : 0);
       } else nextRing.setEnabled(false);
-      // fist jab
-      if (fist) {
-        punchT += dt;
-        const pt = punchT / 0.22;
-        if (pt < 1) {
-          const eye = ctx.eye();
-          const d = eye.dir;
-          const hl = Math.hypot(d.x, d.z) || 1;
-          const rx = d.z / hl, rz = -d.x / hl; // right vector
-          const reach = 0.35 + Math.sin(pt * Math.PI) * 0.45;
-          fist.setEnabled(true);
-          fist.position.set(eye.pos.x + d.x * reach + rx * 0.18, eye.pos.y + d.y * reach - 0.18, eye.pos.z + d.z * reach + rz * 0.18);
-          fist.rotation.y = Math.atan2(d.x, d.z);
-        } else fist.setEnabled(false);
-      }
-      // little coin blip while I'm scoring
-      const my = ctx.meta().scores[ctx.myId] ?? 0;
-      if (my > lastScore && my % 2 === 0) ctx.audio.play('coin', { gain: 0.18 });
-      lastScore = my;
     },
 
-    hud(ctx) {
-      if (ctx.playTime() < 0) return `👑 ${KOH.names[st.h]} ist zuerst dran`;
-      const left = Math.max(0, Math.ceil(st.s - ctx.playTime()));
-      const sw = st.s < kingofhill.info.duration - 0.5 ? ` · Wechsel in ${left} s` : '';
-      const hit = hitFlash > 0 ? '💥 ' : '';
-      if (st.o === ctx.myId) return `${hit}👑 Du hältst den Hügel!${sw}`;
-      if (st.c) return `${hit}⚔️ Umkämpft! Niemand punktet${sw}`;
-      if (st.o >= 0) return `${hit}👑 ${ctx.name(st.o)} hält den ${KOH.names[st.h]}${sw}`;
-      return `${hit}${KOH.names[st.h]} ist frei – los!${sw}`;
+    /** one local player: punch fist (only in its own view), cooldown ring, hit feedback, HUD line */
+    seat(): SeatView {
+      let fist: Mesh | null = null;
+      let fistMat: StandardMaterial | null = null;
+      let punchT = 1;
+      /** local punch clock (seconds since our last accepted punch), drives the cooldown ring */
+      let sincePunch = 9;
+      let hitFlash = 0;
+      let lastScore = 0;
+      return {
+        mount(sc) {
+          // first-person fist for punches
+          const m = new StandardMaterial('kohFist', sc.scene);
+          const c = Color3.FromHexString(sc.color(sc.myId) || '#ffcc99');
+          m.diffuseColor = c;
+          m.emissiveColor = c;
+          m.specularColor = Color3.Black();
+          fistMat = m;
+          fist = MeshBuilder.CreateBox('kohFist', { width: 0.16, height: 0.16, depth: 0.22 }, sc.scene);
+          fist.material = m;
+          fist.isPickable = false;
+          fist.setEnabled(false);
+          sc.onlyMe(fist);
+          lastScore = sc.meta().scores[sc.myId] ?? 0;
+        },
+
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; a?: number; v?: number[] };
+          if (ev.k === 'take' && ev.id === sc.myId) sc.audio.play('select', { gain: 0.7 });
+          else if (ev.k === 'punch' && ev.v) {
+            if (ev.a === sc.myId && ev.v.length) sc.audio.play('hitMarker', { gain: 0.8 });
+            if (ev.v.includes(sc.myId)) {
+              hitFlash = 1;
+              sc.audio.play('damage', { gain: 0.9 });
+            }
+          }
+        },
+
+        action(sc, a) {
+          if (a !== 'fire') return;
+          punchT = 0;
+          if (sincePunch < KOH.punchCooldown) return; // still cooling down: the server ignores it too
+          sincePunch = 0;
+          sc.audio.play('diceThrow', { gain: 0.8, pitch: 1.5 });
+        },
+
+        update(sc, dt) {
+          sincePunch += dt;
+          sc.cooldown(Math.max(0, 1 - sincePunch / KOH.punchCooldown));
+          hitFlash = Math.max(0, hitFlash - dt * 2.5);
+          // fist jab
+          if (fist) {
+            punchT += dt;
+            const pt = punchT / 0.22;
+            if (pt < 1) {
+              const eye = sc.eye();
+              const d = eye.dir;
+              const hl = Math.hypot(d.x, d.z) || 1;
+              const rx = d.z / hl, rz = -d.x / hl; // right vector
+              const reach = 0.35 + Math.sin(pt * Math.PI) * 0.45;
+              fist.setEnabled(true);
+              fist.position.set(eye.pos.x + d.x * reach + rx * 0.18, eye.pos.y + d.y * reach - 0.18, eye.pos.z + d.z * reach + rz * 0.18);
+              fist.rotation.y = Math.atan2(d.x, d.z);
+            } else fist.setEnabled(false);
+          }
+          // little coin blip while I'm scoring
+          const my = sc.meta().scores[sc.myId] ?? 0;
+          if (my > lastScore && my % 2 === 0) sc.audio.play('coin', { gain: 0.18 });
+          lastScore = my;
+        },
+
+        hud(sc) {
+          if (sc.playTime() < 0) return `👑 ${KOH.names[st.h]} ist zuerst dran`;
+          const left = Math.max(0, Math.ceil(st.s - sc.playTime()));
+          const sw = st.s < kingofhill.info.duration - 0.5 ? ` · Wechsel in ${left} s` : '';
+          const hit = hitFlash > 0 ? '💥 ' : '';
+          if (st.o === sc.myId) return `${hit}👑 Du hältst den Hügel!${sw}`;
+          if (st.c) return `${hit}⚔️ Umkämpft! Niemand punktet${sw}`;
+          if (st.o >= 0) return `${hit}👑 ${sc.name(st.o)} hält den ${KOH.names[st.h]}${sw}`;
+          return `${hit}${KOH.names[st.h]} ist frei – los!${sw}`;
+        },
+
+        dispose() {
+          fist?.dispose();
+          fistMat?.dispose();
+          fist = null;
+          fistMat = null;
+        },
+      };
     },
 
     dispose(ctx) {

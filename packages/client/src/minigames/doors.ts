@@ -1,7 +1,7 @@
 import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode } from '@babylonjs/core';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { DOORS, DOOR_COLORS } from '@party/shared/minigames/doors.ts';
-import type { MgViewContext, MinigameView } from './types.ts';
+import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 interface DState { p: 'pick' | 'reveal' | 'drop'; e: number; r: number; a: number[]; c: Record<string, number>; tr: number[] }
 
@@ -17,7 +17,11 @@ interface Door {
   signKey: string;
 }
 
-/** Türchen-Glück view: swinging door leaves, number signs, chase-light drumroll, red/green reveal, spiky pit. */
+/**
+ * Türchen-Glück view: swinging door leaves, number signs, chase-light drumroll, red/green reveal, spiky pit.
+ * Split-screen ready: doors, lamps, signs and ticking are shared; every local player (SeatView) has its own
+ * pick / win / lose sounds, confetti and HUD line.
+ */
 export function createDoorsView(): MinigameView {
   const own: Mesh[] = [];
   const nodes: TransformNode[] = [];
@@ -153,8 +157,7 @@ export function createDoorsView(): MinigameView {
       const ev = e as { k: string; id?: number; s?: number; tr?: number[]; safe?: number[] };
       const { x: ox, y: oy, z: oz } = ARENA_ORIGIN;
       if (ev.k === 'pick') {
-        const me = ev.id === ctx.myId;
-        ctx.audio.play(me ? 'select' : 'click', { gain: me ? 0.8 : 0.3, at: me ? undefined : ctx.posOf(ev.id!) });
+        if (ev.id !== undefined && !ctx.isLocal(ev.id)) ctx.audio.play('click', { gain: 0.3, at: ctx.posOf(ev.id) });
       } else if (ev.k === 'reveal') {
         ctx.audio.play('reveal', { gain: 0.7, pitch: 0.8 });
         lastTick = -1;
@@ -165,17 +168,6 @@ export function createDoorsView(): MinigameView {
           ctx.audio.play('trapHit', { at, gain: 0.9, pitch: 0.5 });
           ctx.audio.play('diceHit', { at, gain: 0.6, pitch: 0.5 });
         }
-        const mine = myChoice(ctx);
-        if (mine !== undefined && !ctx.meta().out.includes(ctx.myId)) {
-          if ((ev.tr ?? []).includes(mine)) ctx.audio.play('coinLoss', { gain: 0.8 });
-          else {
-            ctx.audio.play('coin', { gain: 0.9 });
-            const p = ctx.eye().pos;
-            ctx.effects.confetti({ x: p.x, y: p.y - 1.5, z: p.z - 1.5 });
-          }
-        }
-      } else if (ev.k === 'late' && ev.id === ctx.myId) {
-        ctx.audio.play('damage', { gain: 0.8 });
       } else if (ev.k === 'round') {
         ctx.audio.play('hop', { gain: 0.6, pitch: 1.2 });
       }
@@ -233,18 +225,42 @@ export function createDoorsView(): MinigameView {
       } else lastTick = -1;
     },
 
-    hud(ctx) {
-      if (ctx.meta().out.includes(ctx.myId)) return 'Ausgeschieden – schau zu!';
-      if (!st || ctx.playTime() < 0) return 'Gleich öffnen sich die Türen…';
-      const mine = myChoice(ctx);
-      if (st.p === 'pick') {
-        const rem = Math.max(0, Math.ceil(st.e - ctx.playTime()));
-        if (mine !== undefined) return `Tür ${st.a.indexOf(mine) + 1} gewählt · ${rem} s`;
-        return `Wähle eine Tür! ${rem} s`;
-      }
-      if (st.p === 'reveal') return 'Trommelwirbel…';
-      if (mine !== undefined && st.tr.includes(mine)) return 'Pech gehabt!';
-      return 'Glück gehabt!';
+    /** one local player: own pick / result sounds + confetti, HUD line */
+    seat(): SeatView {
+      return {
+        event(sc, e) {
+          const ev = e as { k: string; id?: number; tr?: number[] };
+          if (ev.k === 'pick' && ev.id === sc.myId) {
+            sc.audio.play('select', { gain: 0.8 });
+          } else if (ev.k === 'drop') {
+            const mine = myChoice(sc);
+            if (mine !== undefined && !sc.meta().out.includes(sc.myId)) {
+              if ((ev.tr ?? []).includes(mine)) sc.audio.play('coinLoss', { gain: 0.8 });
+              else {
+                sc.audio.play('coin', { gain: 0.9 });
+                const p = sc.eye().pos;
+                sc.effects.confetti({ x: p.x, y: p.y - 1.5, z: p.z - 1.5 });
+              }
+            }
+          } else if (ev.k === 'late' && ev.id === sc.myId) {
+            sc.audio.play('damage', { gain: 0.8 });
+          }
+        },
+
+        hud(sc) {
+          if (sc.meta().out.includes(sc.myId)) return 'Ausgeschieden – schau zu!';
+          if (!st || sc.playTime() < 0) return 'Gleich öffnen sich die Türen…';
+          const mine = myChoice(sc);
+          if (st.p === 'pick') {
+            const rem = Math.max(0, Math.ceil(st.e - sc.playTime()));
+            if (mine !== undefined) return `Tür ${st.a.indexOf(mine) + 1} gewählt · ${rem} s`;
+            return `Wähle eine Tür! ${rem} s`;
+          }
+          if (st.p === 'reveal') return 'Trommelwirbel…';
+          if (mine !== undefined && st.tr.includes(mine)) return 'Pech gehabt!';
+          return 'Glück gehabt!';
+        },
+      };
     },
 
     dispose(ctx) {
