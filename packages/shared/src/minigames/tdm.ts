@@ -1,4 +1,7 @@
 import { ARENA_ORIGIN, seeded, type ArenaDef, type ArenaObject, type MinigameDef } from './types.ts';
+import { GUN, GUN_CONTROLS, RIFLE, SHOTGUN, W_RIFLE, W_SHOTGUN, rampBox, type WeaponDef } from './guns.ts';
+
+export { W_RIFLE, W_SHOTGUN, type WeaponDef };
 
 /*
  * Teamkampf: team deathmatch, Rot (−X) gegen Blau (+X), in a compact point-symmetric arena
@@ -8,8 +11,8 @@ import { ARENA_ORIGIN, seeded, type ArenaDef, type ArenaObject, type MinigameDef
  * the kill rates even.
  *
  * Each round plays one special mode, chosen from the seed (encoded in objects[0].tag so server and
- * client agree without extra state): normal (rifle + shotgun, alt switches), snipers only (one-shot
- * headshots, scope on RMB hold) or shotguns only.
+ * client agree without extra state): normal (rifle + shotgun, 1/2 switches), snipers only (one-shot
+ * headshots) or shotguns only. RMB / LT aims in every mode (rifle scope, shotgun ADS).
  */
 
 export type TdmMode = 'normal' | 'sniper' | 'shotgun';
@@ -20,30 +23,14 @@ export const TDM_MODE_NAME: Record<TdmMode, string> = {
   shotgun: 'Nur Schrotflinten',
 };
 export const TDM_MODE_HINT: Record<TdmMode, string> = {
-  normal: 'Gewehr + Schrotflinte · Rechtsklick wechselt',
-  sniper: 'Kopfschuss = sofort weg · Rechtsklick halten = Zielfernrohr',
+  normal: 'Gewehr + Schrotflinte · 1/2 wechselt · Rechtsklick zielen',
+  sniper: 'Kopfschuss = sofort weg · Rechtsklick = Zielfernrohr',
   shotgun: 'Nur Schrotflinten · ran an den Gegner!',
 };
 
 export const TEAM_NAME = ['Rot', 'Blau'] as const;
 export const TEAM_COLOR = ['#ff4d5a', '#3d9bff'] as const;
 export const TEAM_COLOR_LIGHT = ['#ffb3b8', '#a9d3ff'] as const;
-
-/** weapon ids: 0 = rifle, 1 = shotgun */
-export const W_RIFLE = 0, W_SHOTGUN = 1;
-
-export interface WeaponDef {
-  /** seconds between shots */
-  cooldown: number;
-  range: number;
-  pellets: number;
-  spread: number;
-  body: number;
-  head: number;
-  /** shotgun: damage multiplier at max range (linear falloff from `falloffStart`) */
-  falloffStart: number;
-  falloffMin: number;
-}
 
 export const TDM = {
   floorY: ARENA_ORIGIN.y + 0.4,
@@ -53,8 +40,8 @@ export const TDM = {
   respawn: 2.0,
   protect: 1.6,
   /** time to switch weapons (normal mode) */
-  switchTime: 0.28,
-  headY: 0.2,
+  switchTime: GUN.switchTime,
+  headY: GUN.headY,
 } as const;
 
 /** weapon stats per mode (the sniper mode uses a harder-hitting, slower rifle) */
@@ -62,11 +49,11 @@ export function tdmWeapon(mode: TdmMode, w: number): WeaponDef {
   if (w === W_SHOTGUN) {
     return mode === 'shotgun'
       ? { cooldown: 0.72, range: 24, pellets: 9, spread: 0.075, body: 13, head: 17, falloffStart: 7, falloffMin: 0.35 }
-      : { cooldown: 0.85, range: 22, pellets: 8, spread: 0.085, body: 12, head: 16, falloffStart: 6, falloffMin: 0.3 };
+      : SHOTGUN;
   }
   return mode === 'sniper'
     ? { cooldown: 1.05, range: 160, pellets: 1, spread: 0, body: 55, head: 1000, falloffStart: 999, falloffMin: 1 }
-    : { cooldown: 0.42, range: 120, pellets: 1, spread: 0, body: 26, head: 45, falloffStart: 999, falloffMin: 1 };
+    : RIFLE;
 }
 
 /** weapons available in a mode (first = start weapon) */
@@ -121,7 +108,7 @@ export const tdm: MinigameDef = {
     name: 'Teamkampf',
     icon: '🔫',
     description: 'Rot gegen Blau! Erledige Gegner für dein Team – das erste Team mit genug Abschüssen gewinnt. Jede Runde mit Spezialmodus.',
-    controls: 'WASD laufen · Leertaste springen · Klick schießen · Rechtsklick Waffe/Zielen',
+    controls: GUN_CONTROLS,
     duration: 75,
   },
 
@@ -149,21 +136,7 @@ export const tdm: MinigameDef = {
       objects.push({ ...o, color: colors[0] });
       objects.push({ ...o, color: colors[1], x: 2 * ox - o.x, z: 2 * oz - o.z, yaw: (o.yaw ?? 0) + Math.PI });
     };
-    /** ramp from bottom (x0,z0 at height y0) to top (x1,z1 at height y1), top surface exact */
-    const ramp = (x0: number, z0: number, y0: number, x1: number, z1: number, y1: number, w: number, color: string): ArenaObject => {
-      const L = Math.hypot(x1 - x0, z1 - z0), h = y1 - y0, a = Math.atan2(h, L);
-      const t = 0.3, ext = 0.6;
-      const len = Math.hypot(L, h) + ext;
-      // horizontal unit from top to bottom
-      const ux = (x0 - x1) / L, uz = (z0 - z1) / L;
-      const mx = (x0 + x1) / 2, mz = (z0 + z1) / 2, my = (y0 + y1) / 2;
-      // shift center down the slope by ext/2 and below the surface by t/2
-      const sh = ext / 2;
-      const cx = mx + ux * (Math.cos(a) * sh - Math.sin(a) * t / 2);
-      const cz = mz + uz * (Math.cos(a) * sh - Math.sin(a) * t / 2);
-      const cy = my - Math.sin(a) * sh - Math.cos(a) * t / 2;
-      return { kind: 'box', x: cx, y: cy, z: cz, hx: w / 2, hy: t / 2, hz: len / 2, yaw: Math.atan2(ux, uz), pitch: a, color };
-    };
+    const ramp = rampBox;
 
     // --- perimeter walls (visible) + invisible caps so nobody jumps out ---
     const wallC = '#b9ae9a', wallH = 2.2;
