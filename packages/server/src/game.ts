@@ -1225,7 +1225,7 @@ export class Game {
       addArena: (a) => host.addArena(a),
       sendState: (st) => host.broadcast({ t: 'mg', s: st }),
       sendEvents: (e) => host.broadcast({ t: 'mgEv', e }),
-      sendEventsTo: (id, e) => host.sendTo?.(id, { t: 'mgEv', e }),
+      sendEventsTo: (id, e) => host.sendTo?.(id, { t: 'mgEv', e, p: true }),
     });
     this.runner = runner;
     let completed = false;

@@ -33,7 +33,8 @@ export type ServerMsg =
   | { t: 'events'; ev: GameEvent[] }
   /** minigame custom state (~10 Hz) and one-shot events, defined by each minigame */
   | { t: 'mg'; s: unknown }
-  | { t: 'mgEv'; e: unknown[] }
+  /** minigame events; p = private (only sent to this one player via ctx.emitTo) */
+  | { t: 'mgEv'; e: unknown[]; p?: boolean }
   | { t: 'error'; msg: string }
   | { t: 'kicked'; reason: 'session_taken' | 'room_full' | 'timeout' };
 
