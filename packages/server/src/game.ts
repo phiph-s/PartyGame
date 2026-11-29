@@ -1,7 +1,7 @@
 import { TICK_RATE } from '@party/shared/constants.ts';
 import { LEASH_RADIUS, shortestPath, usableNext, type BoardDef, type BoardNode } from '@party/shared/board.ts';
 import { DEFAULT_MAP, getMap, isMapId } from '@party/shared/maps/index.ts';
-import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
+import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type CoinDrop, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ServerMsg } from '@party/shared/protocol.ts';
 import type { InputFrame } from '@party/shared/input.ts';
@@ -106,7 +106,7 @@ export class Game {
       phase: 'lobby', hostId: -1, rounds, round: 0, order: [], activeId: -1, step: 'none', timeLeftMs: 0,
       dice: 0, movesLeft: 0, trophyTile: -1, choices: [], players: [], ranking: [],
       itemUsed: false, diceCount: 1, bonusMoves: 0, traps: [], shopOffers: [],
-      mg: null, vote: null, mgPick: '', mgOnly: false, mgVote: null, mgChooser: -1, aim: null,
+      mg: null, vote: null, mgPick: '', mgOnly: false, mgVote: null, mgChooser: -1, aim: null, drops: [],
       mapId: this.view?.mapId ?? DEFAULT_MAP, blocked: [],
     };
   }
@@ -282,6 +282,7 @@ export class Game {
   tick() {
     this.tickNo++;
     this.updateVote();
+    this.pickUpCoins();
     if (this.flow) {
       // Advance as long as waits are satisfied (several zero-length steps can chain in one tick).
       for (let guard = 0; guard < 32; guard++) {
@@ -400,6 +401,7 @@ export class Game {
     v.trophyTile = this.pickTrophyTile(-1);
     this.traps.clear();
     this.recentMinigames = [];
+    v.drops = [];
     v.mgChooser = -1;
     v.mgVote = null;
     this.flow = this.matchFlow();
@@ -576,7 +578,7 @@ export class Game {
     if (trapOwner !== undefined && trapOwner !== p.id) {
       this.traps.delete(p.tile);
       this.emit({ k: 'trapHit', tile: p.tile, id: p.id, owner: trapOwner });
-      this.damage(p, ITEM_RULES.trap.damage); // the shield absorbs it (and the owner gets nothing)
+      this.damage(p, ITEM_RULES.trap.damage, trapOwner); // the shield absorbs it (and the owner gets nothing)
       const owner = this.players.get(trapOwner);
       if (owner && !p.shield) this.addCoins(owner, ITEM_RULES.trap.ownerReward);
     }
@@ -786,7 +788,7 @@ export class Game {
     switch (this.nodes[p.tile].type) {
       case 'coins': coins(RULES.tileCoins); break;
       case 'bad': coins(-RULES.tileBadCoins); break;
-      case 'damage': hp(-RULES.trapDamage); break;
+      case 'damage': this.damage(p, RULES.trapDamage, -1); break;
       case 'heal': hp(RULES.heal); break;
       case 'item': this.giveItem(p, randomItem(Math.random), 'tile'); break;
       case 'start': case 'graveyard': case 'shop': break;
@@ -804,11 +806,60 @@ export class Game {
     if (p.coins !== before) this.emit({ k: 'coins', id: p.id, delta: p.coins - before });
   }
 
-  private damage(p: BoardPlayer, dmg: number) {
+  /** `by`: the player who caused it (their item / trap), -1 = the board itself */
+  private damage(p: BoardPlayer, dmg: number, by = -1) {
     if (dmg > 0 && p.shield) { this.emit({ k: 'blocked', id: p.id }); return; }
     const before = p.hp;
     p.hp = Math.max(0, p.hp - dmg);
     if (p.hp !== before) this.emit({ k: 'hp', id: p.id, delta: p.hp - before });
+    if (before > p.hp) this.dropCoins(p, Math.ceil((before - p.hp) / RULES.dropPerDamage), by);
+  }
+
+  // ---------------- dropped coins ----------------
+
+  private dropSeq = 0;
+
+  /**
+   * `n` coins fly out of `p` and land around them. Caused by a player: only that player may pick
+   * them up (for a while); otherwise everyone but `p`.
+   */
+  private dropCoins(p: BoardPlayer, n: number, by: number) {
+    n = Math.min(n, p.coins);
+    const c = this.host.char(p.id);
+    if (n <= 0 || !c) return;
+    p.coins -= n;
+    this.emit({ k: 'coins', id: p.id, delta: -n });
+    const owner = by >= 0 && by !== p.id && this.players.has(by) ? by : -1;
+    const ground = c.py - STAND_HEIGHT + 0.02;
+    const drops: CoinDrop[] = [];
+    const a0 = Math.random() * Math.PI * 2;
+    for (let k = 0; k < n; k++) {
+      const a = a0 + (k / n) * Math.PI * 2 + (Math.random() - 0.5) * 0.6, r = 0.7 + Math.random() * 0.8;
+      drops.push({ i: ++this.dropSeq, x: c.px + Math.sin(a) * r, y: ground, z: c.pz + Math.cos(a) * r, from: p.id, owner, free: this.view.round + RULES.dropLockRounds });
+    }
+    this.view.drops.push(...drops);
+    this.emit({ k: 'coinDrop', id: p.id, o: { x: c.px, y: c.py, z: c.pz }, drops });
+    this.dirty = true;
+  }
+
+  /** every tick on the board: walking (or hopping) over a coin you may take picks it up */
+  private pickUpCoins() {
+    const v = this.view;
+    if (!v.drops.length || v.phase !== 'board') return;
+    const keep: CoinDrop[] = [];
+    for (const d of v.drops) {
+      let taker: BoardPlayer | undefined;
+      for (const p of this.players.values()) {
+        if (p.id === d.from || (d.owner >= 0 && d.owner !== p.id && v.round < d.free)) continue;
+        const c = this.host.char(p.id);
+        if (!c || Math.hypot(c.px - d.x, c.pz - d.z) > 1.15 || Math.abs(c.py - STAND_HEIGHT - d.y) > 2) continue;
+        taker = p; break;
+      }
+      if (!taker) { keep.push(d); continue; }
+      this.addCoins(taker, 1);
+      this.emit({ k: 'coinPick', id: taker.id, i: d.i });
+    }
+    if (keep.length !== v.drops.length) { v.drops = keep; this.dirty = true; }
   }
 
   private giveItem(p: BoardPlayer, item: ItemId, from: 'tile' | 'shop' | 'minigame' | 'special') {
@@ -898,7 +949,7 @@ export class Game {
     this.sync();
     const killed = new Set<BoardPlayer>();
     const hurt = (t: BoardPlayer, dmg: number) => {
-      this.damage(t, dmg);
+      this.damage(t, dmg, p.id);
       if (t.hp <= 0) killed.add(t);
     };
     let pause = 1.2;
@@ -1090,19 +1141,13 @@ export class Game {
     return hs ? { d, len: best, hit, hs } : { d, len: best, hit };
   }
 
-  /** Death: coins lost go to the killer (if any), respawn on the graveyard with full HP. */
+  /** Death: drops coins (the killer may collect them), respawn on the graveyard with full HP. */
   private *die(p: BoardPlayer, killer = -1): Flow {
     this.emit({ k: 'death', id: p.id });
     if (killer >= 0 && killer !== p.id) this.emit({ k: 'kill', id: p.id, by: killer });
     this.sync();
     yield { ticks: sec(2) }; // death animation (collapse, ghost) before the graveyard
-    const lost = Math.min(p.coins, RULES.deathCoinLoss);
-    if (lost) {
-      p.coins -= lost;
-      this.emit({ k: 'coins', id: p.id, delta: -lost });
-      const k = this.players.get(killer);
-      if (k && k !== p) this.addCoins(k, lost);
-    }
+    this.dropCoins(p, RULES.deathCoinLoss, killer); // the killer can go and collect them
     p.hp = RULES.maxHp;
     p.tile = this.board.graveyard;
     this.anchorTo(p.id, p.tile, true);
@@ -1211,7 +1256,8 @@ export class Game {
       // rewards by place; tied players share the better place
       let place = 0;
       for (const group of ranking) {
-        const reward = RULES.minigameRewards[place] ?? 0;
+        const last = ranking.length > 1 && group === ranking[ranking.length - 1];
+        const reward = last ? 0 : RULES.minigameRewards[place] ?? 0;
         for (const id of group) {
           const p = this.players.get(id);
           if (p && reward) this.addCoins(p, reward);

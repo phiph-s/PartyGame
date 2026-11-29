@@ -2,6 +2,7 @@ import { Color3, Engine, Scene, Vector3, WebGPUEngine, type AbstractEngine } fro
 import RAPIER from '@dimforge/rapier3d-compat';
 import { grenadeDamage, itemRange, ITEMS, ITEM_RULES, magnetSteal, rayCapsule, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
 import { ItemFx } from './world/itemfx.ts';
+import { CoinDrops } from './world/coindrops.ts';
 import { TILE_RADIUS } from '@party/shared/board.ts';
 import { PLAYER_COLORS, TICK_DT } from '@party/shared/constants.ts';
 import { BTN_FIRE, quantizeInput } from '@party/shared/input.ts';
@@ -110,6 +111,8 @@ const renderPos = { x: 0, y: 0, z: 0 };
 let thirdPerson = false, camCrosshair = false;
 /** a minigame view showed its own gun this frame (hide the rig's right hand) */
 let mgGunInHand = false;
+/** running minigame (id:seed), to clean up arena decals when it changes */
+let lastArenaKey = '';
 /** Boostrakete flights: player id -> end time (ms), for the smoke/fire trail */
 const rockets = new Map<number, number>();
 function rocketTrails() {
@@ -157,6 +160,7 @@ const dice = new DiceRoller(scene, level, env.shadow, {
 });
 const effects = new Effects(scene, level.board, env.shadow);
 const itemFx = new ItemFx(scene, effects, () => level.board);
+const coinDrops = new CoinDrops(scene, env.shadow);
 // static-world raycast with surface normal (bullet holes, blood splats); characters excluded
 const fxRay = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
 effects.rayHit = (o, d, maxDist) => {
@@ -361,6 +365,17 @@ function eventSounds(evs: GameEvent[]) {
       case 'shield': audio.play(e.on ? 'shieldUp' : 'shieldDown', { at: e.id === myId ? undefined : posOf(e.id) }); break;
       case 'blocked': itemFx.shieldFlash(e.id, posOf(e.id)); audio.play('shieldHit', { at: e.id === myId ? undefined : posOf(e.id) }); break;
       case 'fizzle': if (e.id === myId) audio.play('fizzle'); break;
+      case 'coinDrop': {
+        coinDrops.dropped(e.o, e.drops);
+        audio.play('coinLoss', { at: e.o, gain: e.id === myId ? 1 : 0.8, pitch: 1.2 });
+        if (e.id === myId) ui.toastSelf(`💸 ${e.drops.length} 🪙 verloren – sie liegen jetzt am Boden`);
+        break;
+      }
+      case 'coinPick': {
+        const at = coinDrops.posOf(e.i), id = e.id;
+        if (at) effects.coinFlight(() => at, () => { const p = posOf(id); return p ?? at; }, 1, () => {});
+        break;
+      }
       case 'coins': audio.play(e.delta > 0 ? 'coin' : 'coinLoss', { at: posOf(e.id), gain: e.id === myId ? 1 : 0.7 }); break;
       case 'hp':
         audio.play(e.delta < 0 ? 'damage' : 'heal', { at: posOf(e.id) });
@@ -943,6 +958,15 @@ engine.runRenderLoop(() => {
   effects.update(dt);
   itemFx.setShields((g?.phase === 'board' ? g.players : []).filter((p) => p.shield).map((p) => ({ id: p.id, pos: posOf(p.id), own: p.id === myId })));
   itemFx.update(dt);
+  if (g?.phase === 'board') coinDrops.sync(g.drops ?? [], (id) => ui.color(id), g.round); else coinDrops.sync([], () => '#fff', 0);
+  coinDrops.update(dt);
+  // a minigame starts or ends: wipe blood and bullet holes in the sky arenas (the board keeps its marks)
+  const mgKey = g?.mg ? `${g.mg.id}:${g.mg.seed}` : '';
+  if (mgKey !== lastArenaKey) {
+    lastArenaKey = mgKey;
+    effects.clearDecals(ARENA_ORIGIN.y - 30);
+    for (const id of figures.keys()) effects.clearBody(id);
+  }
   minigames.update(dt);
   applyCooldown();
   rig.setRightHandHidden(mgGunInHand);

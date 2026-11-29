@@ -187,6 +187,9 @@ export class GameUI {
     }
   }
 
+  /** short toast in your own color */
+  toastSelf(text: string) { this.toast(text, this.color(this.myId)); }
+
   private toast(text: string, color: string) {
     const t = el('div', 'toast', text);
     t.style.setProperty('--c', color);
@@ -411,7 +414,7 @@ export class GameUI {
       const list = el('ol');
       let place = 0;
       for (const group of m.ranking) {
-        const reward = RULES.minigameRewards[place] ?? 0;
+        const reward = m.ranking.length > 1 && group === m.ranking[m.ranking.length - 1] ? 0 : RULES.minigameRewards[place] ?? 0;
         for (const id of group) {
           const li = el('li', id === this.myId ? 'me' : '');
           li.style.setProperty('--c', this.color(id));

@@ -17,10 +17,15 @@ export const RULES = {
   trapDamage: 10,
   heal: 10,
   deathCoinLoss: 5,
+  /** taking damage drops 1 coin per this much damage (rounded up) onto the ground */
+  dropPerDamage: 5,
+  /** coins dropped by a player's attack: only the attacker may pick them up for this many rounds */
+  dropLockRounds: 2,
   diceSides: 6,
   roundsOptions: [3, 5, 10, 15, 20],
   defaultRounds: 10,
-  minigameRewards: [10, 6, 3, 0],
+  /** coins by minigame place; the last place always gets nothing */
+  minigameRewards: [8, 4, 2, 0],
 } as const;
 
 /** Timeouts in seconds. Disconnected players act automatically after `afk`. */
@@ -55,6 +60,8 @@ export interface BoardPlayer {
   /** Schutzschild active (until this player's next turn) */
   shield: boolean;
 }
+
+export interface CoinDrop { i: number; x: number; y: number; z: number; from: number; owner: number; free: number }
 
 export interface GameView {
   phase: GamePhase;
@@ -102,6 +109,12 @@ export interface GameView {
   mapId: string;
   /** map gates closed right now (drawbridge raised, walkway collapsed, ...) */
   blocked: string[];
+  /**
+   * Coins lying on the board (dropped when someone took damage). One entry = one coin.
+   * `from` dropped them (can never pick them up); `owner` >= 0: only that player may pick them up
+   * until round `free`.
+   */
+  drops: CoinDrop[];
   /** what the active player holds / aims with right now (spectator first-person view) */
   aim: { item: ItemId | null; ads: boolean } | null;
 }
@@ -165,6 +178,10 @@ export type GameEvent =
   /** boomerang flies out along d for len meters and back; hits = everyone it passes */
   | { k: 'boomerang'; id: number; o: Vec3; d: Vec3; len: number; hits: number[] }
   | { k: 'warp'; id: number; from: number; to: number }
+  /** coins flew out of a player (o = where), landing as these drops */
+  | { k: 'coinDrop'; id: number; o: Vec3; drops: CoinDrop[] }
+  /** a dropped coin was picked up */
+  | { k: 'coinPick'; id: number; i: number }
   /** Boostrakete: flies along these tiles (path[0] = start) in `dur` seconds */
   | { k: 'rocket'; id: number; path: number[]; dur: number }
   /** two players swapped board positions (a now stands on ta, b on tb) */

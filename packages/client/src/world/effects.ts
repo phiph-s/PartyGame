@@ -196,6 +196,11 @@ export class Effects {
     this.bodyDecals.set(id, list);
   }
 
+  /** Remove marks (holes, blood) above height `minY` – e.g. everything in the sky arenas between minigames. */
+  clearDecals(minY = -Infinity) {
+    for (const d of this.decals) if (d.isEnabled() && d.getAbsolutePosition().y >= minY) d.setEnabled(false);
+  }
+
   clearBody(id: number) {
     for (const m of this.bodyDecals.get(id) ?? []) m.dispose();
     this.bodyDecals.delete(id);

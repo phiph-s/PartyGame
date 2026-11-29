@@ -202,6 +202,29 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
 { const t = setup(5); t.P(t.shooter).tile = t.g.view.trophyTile; t.give('rocket'); t.use(); t.run(30);
   check('rocket on the trophy tile fizzles', pick(t.events, 'fizzle').length === 1 && t.P(t.shooter).items.length === 1); }
 
+// ---------------- coin drops ----------------
+{ const t = setup(80); const T = t.P(t.target), S = t.P(t.shooter); T.coins = 20; const c0 = S.coins;
+  t.give('rifle'); t.use({ aim: t.aim }); t.run(120); // 10 damage -> 2 coins on the ground, locked to the shooter
+  const drops = t.g.view.drops;
+  check('damage drops coins', T.coins === 18 && drops.length === 2 && drops.every((d: any) => d.owner === t.shooter && d.from === t.target), `target coins ${T.coins}, drops ${JSON.stringify(drops.map((d: any) => [d.owner, d.from]))}`);
+  // the victim stands on them: nothing happens
+  t.place(t.target, drops[0].x, drops[0].y + 1, drops[0].z); t.run(2);
+  check('victim cannot pick up own coins', t.g.view.drops.length === 2 && T.coins === 18);
+  // a third party can't either while locked -> simulate by moving the victim away and the shooter onto them
+  t.place(t.target, 200, 3, 0);
+  t.place(t.shooter, drops[0].x, drops[0].y + 1, drops[0].z); t.run(2);
+  t.place(t.shooter, drops[1].x, drops[1].y + 1, drops[1].z); t.run(2);
+  check('attacker picks them up', t.g.view.drops.length === 0 && S.coins === c0 + 2, `shooter coins ${S.coins} (was ${c0})`); }
+{ const t = setup(5); const T = t.P(t.target); T.coins = 20;
+  t.g.damage(T, 10, -1); // the board did it (damage tile)
+  const d = t.g.view.drops;
+  check('board damage: drops for anyone', d.length === 2 && d.every((x: any) => x.owner === -1), JSON.stringify(d.map((x: any) => x.owner)));
+  t.place(t.target, 300, 3, 0); t.place(t.shooter, d[0].x, d[0].y + 1, d[0].z); t.run(2);
+  check('anyone else can take board drops', t.g.view.drops.length === 1); }
+{ const t = setup(5); const T = t.P(t.target); T.coins = 20; T.shield = true;
+  t.g.damage(T, 10, t.shooter);
+  check('shield: no drops', t.g.view.drops.length === 0 && T.coins === 20); }
+
 // ---------------- trophy placement ----------------
 { const { shortestPath } = await import('@party/shared/board.ts');
   const t = setup(5); let ok = true, info = '';

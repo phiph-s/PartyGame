@@ -34,7 +34,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   turbo: { id: 'turbo', name: 'Turbo-Schuhe', icon: '👟', price: 5, aim: 'none', desc: '+3 Felder auf diesen Wurf.' },
   medkit: { id: 'medkit', name: 'Medikit', icon: '🩹', price: 4, aim: 'none', desc: 'Heilt 15 Leben.' },
   tornado: { id: 'tornado', name: 'Tornado', icon: '🌪️', price: 6, aim: 'none', desc: 'Weht die Trophäe auf ein anderes Feld.' },
-  boomerang: { id: 'boomerang', name: 'Bumerang', icon: '🪃', price: 7, aim: 'ray', desc: 'Fliegt durch alle durch und zurück. Klaut je 2 🪙 hin und zurück.' },
+  boomerang: { id: 'boomerang', name: 'Bumerang', icon: '🪃', price: 7, aim: 'ray', desc: 'Fliegt durch alle durch und zurück. Klaut je 4 🪙 hin und zurück.' },
   mgChoice: { id: 'mgChoice', name: 'Spielwahl', icon: '🎮', price: 5, aim: 'none', desc: 'Du bestimmst das nächste Minigame (Wahl aus 3).' },
   rocket: { id: 'rocket', name: 'Boostrakete', icon: '🚀', price: 8, aim: 'none', desc: 'Schießt dich bis zu 6 Felder auf dem kürzesten Weg Richtung Trophäe.' },
   // ---- special items (one board tile each) ----
@@ -65,7 +65,7 @@ export const ITEM_RULES = {
   turbo: { bonus: 3 },
   medkit: { heal: 15 },
   /** pierces everyone along the line; steals `steal` coins from each on the way out and again on the way back */
-  boomerang: { range: 26, width: 0.55, steal: 2 },
+  boomerang: { range: 26, width: 0.55, steal: 4 },
   swapper: { range: 300 },
   thief: { range: 300 },
   meteor: { range: 90, centerDamage: 15, ringDamage: 10, fall: 1.3 },
