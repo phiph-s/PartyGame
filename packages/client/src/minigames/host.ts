@@ -84,9 +84,16 @@ export class MinigameHost {
   }
 
   /** local button press during the minigame (instant feedback only) */
-  action(a: 'fire' | 'alt' | 'jump') {
+  action(a: 'fire' | 'alt' | 'jump' | 'slot', slot?: number) {
     const ctx = this.ctx, view = this.view;
-    if (ctx && view?.action && this.meta?.stage === 'play') safe('action', () => view.action!(ctx, a));
+    if (ctx && view?.action && this.meta?.stage === 'play') safe('action', () => view.action!(ctx, a, slot));
+  }
+
+  /** the running view's look-yaw override (see MinigameView.aimYaw) */
+  aimYaw(me: CameraInput): number | undefined {
+    const ctx = this.ctx, view = this.view;
+    if (!ctx || !view?.aimYaw || this.meta?.stage !== 'play') return undefined;
+    return safe('aimYaw', () => view.aimYaw!(ctx, me));
   }
 
   onState(s: unknown) {

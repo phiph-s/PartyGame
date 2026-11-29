@@ -54,6 +54,7 @@ export class Room {
       char: (id) => this.players.get(id)?.state,
       syncChar: (id) => { const p = this.players.get(id); if (p) syncBody(p.body, p.state); },
       broadcast: (msg) => { for (const p of this.players.values()) if (p.socket) send(p.socket, msg); },
+      sendTo: (id, msg) => { const p = this.players.get(id); if (p?.socket) send(p.socket, msg); },
       blockedDistance: (o, d, max) => {
         // query group: member 1, filter 1 -> sees static world only, never characters (member 2)
         const hit = this.world.castRay(new RAPIER.Ray(o, d), max, true, undefined, (0x0001 << 16) | 0x0001);

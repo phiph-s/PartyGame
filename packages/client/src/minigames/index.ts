@@ -27,6 +27,8 @@ import { createTdmView } from './tdm.ts';
 import { createMazeView } from './maze.ts';
 import { createUphillView } from './uphill.ts';
 import { createTronView } from './tron.ts';
+import { createDmView } from './dm.ts';
+import { createTttView } from './ttt.ts';
 
 /** id -> client view factory (optional visuals/sounds/HUD on top of the arena) */
 export const MINIGAME_VIEWS: Record<string, MinigameViewFactory> = {
@@ -58,4 +60,6 @@ export const MINIGAME_VIEWS: Record<string, MinigameViewFactory> = {
   maze: createMazeView,
   uphill: createUphillView,
   tron: createTronView,
+  dm: createDmView,
+  ttt: createTttView,
 };

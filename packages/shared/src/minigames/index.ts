@@ -27,11 +27,13 @@ import { tdm } from './tdm.ts';
 import { maze } from './maze.ts';
 import { uphill } from './uphill.ts';
 import { tron } from './tron.ts';
+import { dm } from './dm.ts';
+import { ttt } from './ttt.ts';
 
 /** All minigames. Order = order in the lobby picker. */
 export const MINIGAMES: MinigameDef[] = [crumble, coinrain, hotpotato, sweeper, kingofhill, gallery, quickdraw, colorchaos, memory, parkour, sumo,
   lava, doors, stacker, simon, snowball, pairs, paint, boulders, soccer, trampoline,
-  timetrial, kart, tanks, tdm, maze, uphill, tron,
+  timetrial, kart, tanks, tdm, maze, uphill, tron, dm, ttt,
 ];
 
 export function getMinigame(id: string): MinigameDef | undefined {

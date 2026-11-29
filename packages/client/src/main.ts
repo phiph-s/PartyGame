@@ -179,6 +179,7 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   cooldown: (r: number) => { cooldownNow = r; cooldownSet = true; },
   aiming: () => input.aimHeld(),
   gunInHand: () => { mgGunInHand = true; },
+  send: (d: unknown) => net.sendGame({ a: 'mgMsg', d }),
 }, () => remotes.serverTick());
 minigames.onEnter = (y) => { yaw = y; pitch = 0.12; };
 minigames.onOut = () => { setDeadOverlay(true, '❌ Ausgeschieden', 'Du schaust jetzt zu'); deadUntil = performance.now() + 1800; };
@@ -751,6 +752,7 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
   if (g.phase === 'minigame') {
     if (e.action) minigames.action('fire');
     if (e.back) minigames.action('alt');
+    if (e.slot >= 0 && !g.mgVote) minigames.action('slot', e.slot);
   }
   if (e.vote && (g.phase === 'board' || g.phase === 'minigame') && !g.vote?.yes.includes(myId)) {
     net.sendGame({ a: 'vote' });
@@ -841,8 +843,10 @@ engine.runRenderLoop(() => {
   if (me?.initialized) {
     acc += dt;
     let n = 0;
+    // a minigame may aim for us (top-down cursor): override the yaw that goes into the input
+    const aimYaw = minigames.aimYaw({ pos: renderPos, state: me.state, yaw, pitch, dt, dYaw: look.yaw, dPitch: look.pitch });
     while (acc >= TICK_DT && n++ < 8) {
-      const f = quantizeInput({ seq: ++seq, ...input.sampleTick(), yaw, pitch });
+      const f = quantizeInput({ seq: ++seq, ...input.sampleTick(), yaw: aimYaw ?? yaw, pitch });
       // diagnostics (F3): clicks that actually went out in an input frame
       if (f.buttons & BTN_FIRE && !(lastSentButtons & BTN_FIRE)) clicksSent++;
       lastSentButtons = f.buttons;
@@ -869,7 +873,7 @@ engine.runRenderLoop(() => {
     } else ownWasGrounded = true;
     rig.update(dt, renderPos, me.state, yaw, pitch, look);
     // minigame / vehicle camera instead of first person
-    const camIn: CameraInput = { pos: renderPos, state: me.state, yaw, pitch, dt };
+    const camIn: CameraInput = { pos: renderPos, state: me.state, yaw, pitch, dt, dYaw: look.yaw, dPitch: look.pitch };
     let pose = minigames.camera(camIn);
     if (pose === undefined) pose = vehicleCamera(camIn);
     thirdPerson = !!pose && !ceremony.active && !menu.visible;

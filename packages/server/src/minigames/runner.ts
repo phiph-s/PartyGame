@@ -15,6 +15,8 @@ export interface RunnerHost {
   /** custom view state / events for clients */
   sendState(s: unknown): void;
   sendEvents(e: unknown[]): void;
+  /** events for one player only */
+  sendEventsTo(id: number, e: unknown[]): void;
 }
 
 /**
@@ -109,6 +111,7 @@ export class MinigameRunner {
       blockedDistance: (o, d, maxDist) => host.blockedDistance(o, d, maxDist),
       setState: (s) => { this.state = s; this.stateDirty = true; },
       emit: (e) => { this.events.push(e); },
+      emitTo: (id, e) => { this.host.sendEventsTo(id, [e]); },
     };
     this.applyAnimation(0);
   }
@@ -189,6 +192,12 @@ export class MinigameRunner {
     if (this.meta.stage !== 'play' || this.meta.out.includes(id)) { this.prev.set(id, f); return; }
     this.srv.input?.(this.ctx, id, f, this.prev.get(id));
     this.prev.set(id, f);
+  }
+
+  /** a custom message from a player's view (ctx.send on the client) */
+  message(id: number, d: unknown) {
+    if (this.meta.stage !== 'play' || !this.meta.participants.includes(id)) return;
+    this.srv.message?.(this.ctx, id, d);
   }
 
   /** A participant fell into the void. Returns true if handled (always, for participants). */

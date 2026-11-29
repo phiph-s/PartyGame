@@ -27,6 +27,8 @@ import { createTdm } from './tdm.ts';
 import { createMaze } from './maze.ts';
 import { createUphill } from './uphill.ts';
 import { createTron } from './tron.ts';
+import { createDm } from './dm.ts';
+import { createTtt } from './ttt.ts';
 
 /** id -> factory for the server-side rules */
 export const MINIGAME_SERVERS: Record<string, MinigameServerFactory> = {
@@ -58,4 +60,6 @@ export const MINIGAME_SERVERS: Record<string, MinigameServerFactory> = {
   maze: createMaze,
   uphill: createUphill,
   tron: createTron,
+  dm: createDm,
+  ttt: createTtt,
 };

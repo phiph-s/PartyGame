@@ -190,5 +190,7 @@ export type GameAction =
   | { a: 'mgPick'; id: string }
   | { a: 'mgOnly'; on: boolean }
   | { a: 'mgVote'; choice: number }
+  /** minigame view -> its server logic (MinigameServer.message) */
+  | { a: 'mgMsg'; d: unknown }
   | { a: 'aim'; item: ItemId | null; ads: boolean }
   | { a: 'map'; id: string };

@@ -22,6 +22,8 @@ export interface GameHost {
   /** call after teleporting a character so its collider follows */
   syncChar(id: number): void;
   broadcast(msg: ServerMsg): void;
+  /** to one player only (if connected) */
+  sendTo?(id: number, msg: ServerMsg): void;
   /** distance along a ray until static world geometry blocks it (maxDist if nothing) */
   blockedDistance(o: Vec3, d: Vec3, maxDist: number): number;
   /** add minigame arena colliders to the room's physics world */
@@ -174,6 +176,9 @@ export class Game {
       }
       case 'vote':
         this.vote(id);
+        break;
+      case 'mgMsg':
+        if (v.phase === 'minigame' && this.runner) this.runner.message(id, act.d);
         break;
       case 'mgVote': {
         const mv = v.mgVote;
@@ -1175,6 +1180,7 @@ export class Game {
       addArena: (a) => host.addArena(a),
       sendState: (st) => host.broadcast({ t: 'mg', s: st }),
       sendEvents: (e) => host.broadcast({ t: 'mgEv', e }),
+      sendEventsTo: (id, e) => host.sendTo?.(id, { t: 'mgEv', e }),
     });
     this.runner = runner;
     let completed = false;

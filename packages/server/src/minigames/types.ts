@@ -54,6 +54,8 @@ export interface MinigameContext {
   setState(state: unknown): void;
   /** one-shot event for the client view (any JSON), delivered as soon as possible */
   emit(event: unknown): void;
+  /** a one-shot event for one player only (secret info: roles, private hints); arrives in the view's event() */
+  emitTo(id: number, e: unknown): void;
 }
 
 export type RankingMode = 'score' | 'survival' | 'custom';
@@ -72,6 +74,11 @@ export interface MinigameServer {
   tick(ctx: MinigameContext, dt: number): void;
   /** each processed player input (60 Hz per player); `prev` = the input before, for edges */
   input?(ctx: MinigameContext, id: number, f: InputFrame, prev: InputFrame | undefined): void;
+  /**
+   * a custom message from a player's view (`ctx.send(d)` on the client), e.g. weapon switch on 1/2.
+   * Untrusted input: validate everything.
+   */
+  message?(ctx: MinigameContext, id: number, d: unknown): void;
   /** a player fell below the arena's killY. Default: eliminate. Return a point to respawn there instead. */
   fell?(ctx: MinigameContext, id: number): Vec3 | null;
   /** end early (default: time limit, or for 'survival' when <= 1 player is left) */

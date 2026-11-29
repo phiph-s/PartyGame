@@ -40,6 +40,8 @@ export interface MgViewContext {
   aiming(): boolean;
   /** call every frame while your view shows its own gun in first person: hides the rig's right hand */
   gunInHand(): void;
+  /** send a custom message to the minigame's server logic (MinigameServer.message), e.g. a weapon switch */
+  send(d: unknown): void;
 }
 
 /** A camera a minigame wants instead of first person (top-down, chase cam, ...). */
@@ -56,6 +58,8 @@ export interface CameraPose {
 export interface CameraInput {
   /** your capsule center */
   pos: Vec3;
+  /** mouse / right stick movement this frame (radians, unclamped; already scaled by sensitivity) */
+  dYaw: number; dPitch: number;
   state: CharState;
   /** mouse look */
   yaw: number; pitch: number;
@@ -75,14 +79,20 @@ export interface MinigameView {
   /**
    * Local button press (edge), for instant feedback like a shot sound or tracer.
    * The server gets the same press through the input stream (BTN_FIRE / BTN_ALT / BTN_JUMP).
+   * 'slot': keys 1-4 / D-pad (index in `slot`) - not in the input stream: tell the server via ctx.send.
    */
-  action?(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump'): void;
+  action?(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump' | 'slot', slot?: number): void;
   /**
    * Camera override, every frame. Return a pose to film from there (your own figure and vehicle
    * are then drawn, the hands are hidden), `null` for plain first person, `undefined` for the
    * default: first person on foot, a chase cam behind karts/cycles, top-down above tanks.
    */
   camera?(ctx: MgViewContext, me: CameraInput): CameraPose | null | undefined;
+  /**
+   * Override the look yaw sent to the server this frame (e.g. a top-down game aiming at a virtual
+   * mouse cursor on the ground). `undefined` = the normal mouse look. Called before input is sampled.
+   */
+  aimYaw?(ctx: MgViewContext, me: CameraInput): number | undefined;
   /** extra HUD line (e.g. "Du hast die Bombe!"), '' for none */
   hud?(ctx: MgViewContext): string;
   /** remove everything created in mount */
