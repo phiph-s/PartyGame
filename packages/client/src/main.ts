@@ -184,6 +184,7 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   aiming: () => input.aimHeld(),
   gunInHand: () => { mgGunInHand = true; },
   send: (d: unknown) => net.sendGame({ a: 'mgMsg', d }),
+  hotbar: (slots, active = -1) => { ui.mgHotbar = slots ? { slots, active } : null; },
 }, () => remotes.serverTick());
 minigames.onEnter = (y) => { yaw = y; pitch = 0.12; };
 minigames.onOut = () => { setDeadOverlay(true, '❌ Ausgeschieden', 'Du schaust jetzt zu'); deadUntil = performance.now() + 1800; };
@@ -768,6 +769,8 @@ function handleActions(e: ReturnType<typeof input.consumeEdges>) {
     if (e.action) minigames.action('fire');
     if (e.back) minigames.action('alt');
     if (e.slot >= 0 && !g.mgVote) minigames.action('slot', e.slot);
+    if (e.wheel) minigames.action('cycle', e.wheel);
+    if (e.cancel) minigames.action('cycle', 1);
   }
   if (e.vote && (g.phase === 'board' || g.phase === 'minigame') && !g.vote?.yes.includes(myId)) {
     net.sendGame({ a: 'vote' });
@@ -964,6 +967,7 @@ engine.runRenderLoop(() => {
   const mgKey = g?.mg ? `${g.mg.id}:${g.mg.seed}` : '';
   if (mgKey !== lastArenaKey) {
     lastArenaKey = mgKey;
+    ui.mgHotbar = null;
     effects.clearDecals(ARENA_ORIGIN.y - 30);
     for (const id of figures.keys()) effects.clearBody(id);
   }

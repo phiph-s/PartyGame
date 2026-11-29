@@ -50,6 +50,8 @@ export class GameUI {
   armed = -1;
   shopSel = 0;
   aimInfo = '';
+  /** the running minigame's hotbar (weapons), shown in the item slots */
+  mgHotbar: { slots: { icon: string; name: string }[]; active: number } | null = null;
   /** extra line from the running minigame's view */
   mgHud = '';
   /** moves from my tile to the trophy (0 = unknown / there) */
@@ -307,9 +309,20 @@ export class GameUI {
   }
 
   private updateInventory(v: GameView, items: ItemId[], usable: boolean) {
-    const key = JSON.stringify([items, usable, this.armed, v.phase]);
+    const hb = v.phase === 'minigame' && v.mg?.stage === 'play' ? this.mgHotbar : null;
+    const key = JSON.stringify([items, usable, this.armed, v.phase, hb]);
     if (key === this.lastInvKey) return;
     this.lastInvKey = key;
+    if (hb) {
+      // minigame weapons in the same slots as the board's items (keys 1-4, active one raised)
+      this.inventory.hidden = false;
+      this.inventory.replaceChildren(...hb.slots.map((s, i) => {
+        const slot = el('div', 'slot usable' + (hb.active === i ? ' armed' : ''));
+        slot.append(el('span', 'key', `${i + 1}`), el('span', 'icon', s.icon), el('span', 'label', s.name));
+        return slot;
+      }));
+      return;
+    }
     this.inventory.hidden = v.phase !== 'board';
     this.inventory.replaceChildren(...Array.from({ length: ITEM_RULES.maxItems }, (_, i) => {
       const it = items[i];

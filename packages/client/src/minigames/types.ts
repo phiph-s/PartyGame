@@ -42,6 +42,11 @@ export interface MgViewContext {
   gunInHand(): void;
   /** send a custom message to the minigame's server logic (MinigameServer.message), e.g. a weapon switch */
   send(d: unknown): void;
+  /**
+   * Show these entries in the normal hotbar (bottom left, keys 1-4 like the board's item slots),
+   * `active` highlighted; null = hide it. Cheap to call every frame (only redraws on change).
+   */
+  hotbar(slots: { icon: string; name: string }[] | null, active?: number): void;
 }
 
 /** A camera a minigame wants instead of first person (top-down, chase cam, ...). */
@@ -79,9 +84,10 @@ export interface MinigameView {
   /**
    * Local button press (edge), for instant feedback like a shot sound or tracer.
    * The server gets the same press through the input stream (BTN_FIRE / BTN_ALT / BTN_JUMP).
-   * 'slot': keys 1-4 / D-pad (index in `slot`) - not in the input stream: tell the server via ctx.send.
+   * 'slot': keys 1-4 / D-pad (index in `slot`); 'cycle': mouse wheel / Q / pad B (`slot` = +1 or -1).
+   * Neither is in the input stream: tell the server via ctx.send.
    */
-  action?(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump' | 'slot', slot?: number): void;
+  action?(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump' | 'slot' | 'cycle', slot?: number): void;
   /**
    * Camera override, every frame. Return a pose to film from there (your own figure and vehicle
    * are then drawn, the hands are hidden), `null` for plain first person, `undefined` for the

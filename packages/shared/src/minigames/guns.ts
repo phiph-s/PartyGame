@@ -44,7 +44,7 @@ export function falloff(wd: WeaponDef, dist: number): number {
 export const WEAPON_LABEL = ['🎯 Gewehr', '💥 Schrotflinte'] as const;
 
 /** controls hint for all gun games */
-export const GUN_CONTROLS = 'WASD laufen · Leertaste springen · Klick schießen · Rechtsklick zielen · 1/2 Waffe wechseln';
+export const GUN_CONTROLS = 'WASD laufen · Leertaste springen · Klick schießen · Rechtsklick zielen · 1/2 oder Mausrad Waffe wechseln';
 
 /**
  * Ramp box from bottom (x0,z0 at height y0) to top (x1,z1 at height y1); the top surface lies exactly

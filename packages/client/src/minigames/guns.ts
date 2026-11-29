@@ -9,7 +9,8 @@ import type { CameraInput, CameraPose, MgViewContext } from './types.ts';
  * Shared client side of the gun games (Teamkampf, Deathmatch, Verräter), matching server/guns.ts:
  * - viewmodel rifle/shotgun parented to the first-person camera, recoil + switch pop
  * - aim on RMB / LT: rifle = scope (20° FOV + overlay), shotgun = mild ADS (76°, gun centered)
- * - weapon switch on keys 1/2 / D-pad (instant locally, server via ctx.send({ w: slot }))
+ * - weapon switch on keys 1/2 / D-pad, mouse wheel / Q / pad B cycles (instant locally, server via ctx.send({ w: slot }));
+ *   weapons are shown in the normal hotbar (ctx.hotbar)
  * - instant local shots (sound, tracers, impacts); hits, kills, respawns come from the server
  * - markers on other players (floor ring + floating diamond, color from the game, may be none),
  *   held gun on every figure, shield bubble during spawn protection, death anim via Figure.die()
@@ -88,14 +89,12 @@ export class GunView {
   private hpEl: HTMLDivElement | null = null;
   private hpFill: HTMLDivElement | null = null;
   private hpText: HTMLSpanElement | null = null;
-  private weaponEl: HTMLDivElement | null = null;
   private feedEl: HTMLDivElement | null = null;
   private deadEl: HTMLDivElement | null = null;
   private flashEl: HTMLDivElement | null = null;
   private scopeEl: HTMLDivElement | null = null;
   private feed: Feed[] = [];
   private lastHp = '';
-  private lastWeaponHtml = '';
   private lastDead = '';
 
   readonly o: GunViewOpts;
@@ -265,10 +264,9 @@ export class GunView {
     this.hpText = document.createElement('span');
     this.hpText.style.cssText = 'position:absolute;inset:0;text-align:center;font:800 14px/22px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;';
     this.hpEl.append(this.hpFill, this.hpText);
-    this.weaponEl = div('position:absolute;bottom:56px;left:50%;transform:translateX(-50%);font:700 14px system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px #000;display:flex;gap:8px;white-space:nowrap;');
     this.feedEl = div('position:absolute;top:110px;right:16px;display:flex;flex-direction:column;align-items:flex-end;');
     this.deadEl = div('position:absolute;top:30%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;font:800 26px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.7);display:none;');
-    root.append(this.flashEl, this.scopeEl, this.hpEl, this.weaponEl, this.feedEl, this.deadEl);
+    root.append(this.flashEl, this.scopeEl, this.hpEl, this.feedEl, this.deadEl);
     document.body.appendChild(root);
     this.root = root;
   }
@@ -355,9 +353,17 @@ export class GunView {
     if (vp) this.popup(head ? 'KOPF!' : '+1', head ? '#ff4a3a' : this.o.color(ctx, ctx.myId), vp.x, vp.y + 1.4, vp.z, true);
   }
 
-  action(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump' | 'slot', slot?: number) {
+  action(ctx: MgViewContext, a: 'fire' | 'alt' | 'jump' | 'slot' | 'cycle', slot?: number) {
     const t = this.now(ctx);
     if (t < 0 || this.isDead(ctx, ctx.myId)) return;
+    if (a === 'cycle') {
+      // mouse wheel / Q / pad B: next (or previous) weapon
+      const lo = this.o.loadout;
+      if (lo.length < 2) return;
+      const i = Math.max(0, lo.indexOf(this.weapon(ctx)));
+      this.action(ctx, 'slot', (i + (slot && slot < 0 ? lo.length - 1 : 1)) % lo.length);
+      return;
+    }
     if (a === 'slot') {
       const lo = this.o.loadout;
       if (slot === undefined || slot < 0 || slot >= lo.length) return;
@@ -486,8 +492,11 @@ export class GunView {
     if (this.hpEl) this.hpEl.style.display = showBars ? '' : 'none';
     const label = this.o.weaponLabel ?? ((x: number) => WEAPON_LABEL[x] ?? '');
     const lo = this.o.loadout;
-    const wHtml = !showBars ? '' : lo.map((x, i) => `<span style="padding:2px 10px;border-radius:8px;background:${x === w ? 'rgba(255,255,255,0.9);color:#14182a' : 'rgba(14,20,36,0.6)'}">${lo.length > 1 ? `<b style="opacity:0.6">${i + 1}</b> ` : ''}${label(x)}</span>`).join('');
-    if (wHtml !== this.lastWeaponHtml && this.weaponEl) { this.weaponEl.innerHTML = wHtml; this.lastWeaponHtml = wHtml; }
+    // weapons live in the normal hotbar (same slots/keys as the board's items)
+    ctx.hotbar(showBars ? lo.map((x) => {
+      const l = label(x), sp = l.indexOf(' ');
+      return sp > 0 ? { icon: l.slice(0, sp), name: l.slice(sp + 1) } : { icon: '', name: l };
+    }) : null, lo.indexOf(w));
     // death overlay (respawn games)
     let deadText = '';
     if (playing && this.o.respawn !== null && this.isDead(ctx, ctx.myId) && !iAmOut) {

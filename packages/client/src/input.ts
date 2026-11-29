@@ -79,6 +79,7 @@ export class Input {
   /** Debug (?free): accept keyboard without pointer lock, e.g. for automated tests. */
   free = false;
   private canvas: HTMLCanvasElement;
+  private wheelSteps = 0;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -113,6 +114,11 @@ export class Input {
       if (b === 2) this.alt.pending = Math.min(3, this.alt.pending + 1);
     });
     document.addEventListener('mouseup', (e) => { this.mouseButtons &= ~bit(e.button); });
+    // mouse wheel: one step per notch (weapon cycling in minigames, item slots on the board)
+    document.addEventListener('wheel', (e) => {
+      if (!active() || Math.abs(e.deltaY) < 1) return;
+      this.wheelSteps += e.deltaY > 0 ? 1 : -1;
+    }, { passive: true });
     document.addEventListener('mousemove', (e) => {
       if (!active()) return;
       // Safety net against garbage deltas: no real mouse moves this far in one event.
@@ -198,7 +204,10 @@ export class Input {
       mgOnly: k.has('KeyN'),
       /** lobby (host): next map */
       mapNext: k.has('KeyB'),
+      /** mouse wheel: +1 down / -1 up (summed since the last frame, clamped) */
+      wheel: Math.max(-1, Math.min(1, this.wheelSteps)),
     };
+    this.wheelSteps = 0;
     k.clear();
     this.mouseEdges = 0;
     return e;

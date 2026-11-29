@@ -84,7 +84,7 @@ export class MinigameHost {
   }
 
   /** local button press during the minigame (instant feedback only) */
-  action(a: 'fire' | 'alt' | 'jump' | 'slot', slot?: number) {
+  action(a: 'fire' | 'alt' | 'jump' | 'slot' | 'cycle', slot?: number) {
     const ctx = this.ctx, view = this.view;
     if (ctx && view?.action && this.meta?.stage === 'play') safe('action', () => view.action!(ctx, a, slot));
   }
