@@ -396,3 +396,10 @@ body.padmode .ctl .gp, .padmode .ctl .gp { display: inline-flex; }
 body .seat.kbmode .ctl .kb { display: inline-block; }
 body .seat.kbmode .ctl .gp { display: none; }
 #decision .key:has(.ctl) { padding: 1px 4px; background: transparent; }
+
+/* controller: the minigame vote is a cursor (D-pad left/right + A), no number keys */
+.padmode #mgvote .opt .key { display: none; }
+.padmode #mgvote .opt.cur { box-shadow: inset 0 0 0 3px #fff, 0 0 0 3px rgba(255,255,255,.35); transform: translateY(-3px); }
+.padmode #mgvote .opt.cur.mine { box-shadow: inset 0 0 0 3px #ffd34d, 0 0 0 3px #fff; }
+body .seat.kbmode #mgvote .opt .key { display: block; }
+body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: inset 0 0 0 2px rgba(255,255,255,.1); transform: none; }

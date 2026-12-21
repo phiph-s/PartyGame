@@ -1,6 +1,6 @@
 import {
   TDM, TDM_MODE_HINT, TDM_MODE_NAME, TEAM_COLOR, TEAM_NAME, tdmLoadout, tdmMaxHp, tdmModeOf, tdmTarget, tdmTeamOf, tdmWeapon,
-  W_RIFLE, type TdmMode,
+  W_MG, W_RIFLE, type TdmMode,
 } from '@party/shared/minigames/tdm.ts';
 import { GunView, type GunEvent, type GunState } from './guns.ts';
 import type { MgViewContext, MinigameView, SeatView } from './types.ts';
@@ -35,7 +35,7 @@ export function createTdmView(): MinigameView {
         canHit: (c, id) => teamOf(c, id) !== teamOf(c, c.myId),
         maxHp: (c) => tdmMaxHp(c.meta().participants, teamOf(c, c.myId)),
         hpColor: (c) => TEAM_COLOR[teamOf(c, c.myId)],
-        weaponLabel: (w) => (w === W_RIFLE ? (mode === 'sniper' ? '🎯 Scharfschützengewehr' : '🎯 Gewehr') : '💥 Schrotflinte'),
+        weaponLabel: (w) => (w === W_RIFLE ? (mode === 'sniper' ? '🎯 Scharfschützengewehr' : '🎯 Gewehr') : w === W_MG ? '🔥 MG' : '💥 Schrotflinte'),
         heavyRifle: mode === 'sniper',
       });
       guns.mount(ctx);

@@ -43,6 +43,8 @@ export interface MgViewContext {
   cooldown(remaining: number): void;
   /** aim button held right now: right mouse button or gamepad LT (for scopes / ADS) */
   aiming(): boolean;
+  /** fire button held right now: left mouse button or gamepad RT / RB (full-auto weapons) */
+  fireHeld(): boolean;
   /** call every frame while your view shows its own gun in first person: hides the rig's right hand */
   gunInHand(): void;
   /** send a custom message to the minigame's server logic (MinigameServer.message), e.g. a weapon switch */

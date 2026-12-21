@@ -1,6 +1,6 @@
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { DM, dm, dmSpawns, dmTarget } from '@party/shared/minigames/dm.ts';
-import { stdWeapon, W_RIFLE, W_SHOTGUN } from '@party/shared/minigames/guns.ts';
+import { STD_LOADOUT, stdWeapon } from '@party/shared/minigames/guns.ts';
 import { farthestSpawn, groupBy, Guns } from './guns.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
 
@@ -35,7 +35,7 @@ export function createDm(): MinigameServer {
       target = dmTarget(ctx.players.length);
       const g: Guns = new Guns({
         weapon: stdWeapon,
-        loadout: [W_RIFLE, W_SHOTGUN],
+        loadout: STD_LOADOUT,
         respawn: DM.respawn,
         protect: DM.protect,
         duration: dm.info.duration,

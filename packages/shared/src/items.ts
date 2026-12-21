@@ -7,7 +7,7 @@ import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS } from './movement.ts';
  */
 
 export type NormalItemId = 'shotgun' | 'rifle' | 'magnet' | 'doubleDice' | 'trap'
-  | 'grenade' | 'turbo' | 'medkit' | 'tornado' | 'boomerang' | 'mgChoice' | 'rocket';
+  | 'grenade' | 'turbo' | 'medkit' | 'tornado' | 'boomerang' | 'mgChoice' | 'rocket' | 'roam';
 export type SpecialItemId = 'trophyWarp' | 'swapper' | 'thief' | 'meteor' | 'tripleDice' | 'shield';
 export type ItemId = NormalItemId | SpecialItemId;
 export type AimKind = 'none' | 'ray' | 'tile';
@@ -36,6 +36,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   tornado: { id: 'tornado', name: 'Tornado', icon: '🌪️', price: 6, aim: 'none', desc: 'Weht die Trophäe auf ein anderes Feld.' },
   boomerang: { id: 'boomerang', name: 'Bumerang', icon: '🪃', price: 7, aim: 'ray', desc: 'Fliegt durch alle durch und zurück. Klaut je 4 🪙 hin und zurück.' },
   mgChoice: { id: 'mgChoice', name: 'Spielwahl', icon: '🎮', price: 5, aim: 'none', desc: 'Du bestimmst das nächste Minigame (Wahl aus 3).' },
+  roam: { id: 'roam', name: 'Streifzug', icon: '🧭', price: 6, aim: 'none', desc: 'Lauf 20 s frei über die Insel und setz von dort noch ein Item ein. Danach zurück aufs Feld.' },
   rocket: { id: 'rocket', name: 'Boostrakete', icon: '🚀', price: 8, aim: 'none', desc: 'Schießt dich bis zu 6 Felder auf dem kürzesten Weg Richtung Trophäe.' },
   // ---- special items (one board tile each) ----
   trophyWarp: { id: 'trophyWarp', name: 'Trophäen-Portal', icon: '🌀', price: 0, aim: 'none', special: true, desc: 'Teleport direkt vor die Trophäe.' },
@@ -72,10 +73,12 @@ export const ITEM_RULES = {
   /** relative chance on item tiles */
   tileWeights: {
     shotgun: 2, rifle: 3, magnet: 3, doubleDice: 3, trap: 3,
-    grenade: 2, turbo: 3, medkit: 3, tornado: 1, boomerang: 2, mgChoice: 2, rocket: 2,
+    grenade: 2, turbo: 3, medkit: 3, tornado: 1, boomerang: 2, mgChoice: 2, rocket: 2, roam: 2,
   } as Record<NormalItemId, number>,
   /** Boostrakete: tiles flown along the shortest path to the trophy (stops in front of it) */
   rocket: { tiles: 6 },
+  /** Streifzug: free walking time; using one more item (or Q / B, or the time) ends it back on the tile */
+  roam: { seconds: 20 },
   shopOffers: 3,
 } as const;
 

@@ -1,7 +1,7 @@
 import { ARENA_ORIGIN, seeded, type ArenaDef, type ArenaObject, type MinigameDef } from './types.ts';
-import { GUN, GUN_CONTROLS, RIFLE, SHOTGUN, W_RIFLE, W_SHOTGUN, rampBox, type WeaponDef } from './guns.ts';
+import { GUN, GUN_CONTROLS, MG, RIFLE, SHOTGUN, W_MG, W_RIFLE, W_SHOTGUN, rampBox, type WeaponDef } from './guns.ts';
 
-export { W_RIFLE, W_SHOTGUN, type WeaponDef };
+export { W_MG, W_RIFLE, W_SHOTGUN, type WeaponDef };
 
 /*
  * Teamkampf: team deathmatch, Rot (−X) gegen Blau (+X), in a compact point-symmetric arena
@@ -46,6 +46,7 @@ export const TDM = {
 
 /** weapon stats per mode (the sniper mode uses a harder-hitting, slower rifle) */
 export function tdmWeapon(mode: TdmMode, w: number): WeaponDef {
+  if (w === W_MG) return MG;
   if (w === W_SHOTGUN) {
     return mode === 'shotgun'
       ? { cooldown: 0.72, range: 24, pellets: 9, spread: 0.075, body: 13, head: 17, falloffStart: 7, falloffMin: 0.35 }
@@ -58,7 +59,7 @@ export function tdmWeapon(mode: TdmMode, w: number): WeaponDef {
 
 /** weapons available in a mode (first = start weapon) */
 export function tdmLoadout(mode: TdmMode): number[] {
-  return mode === 'normal' ? [W_RIFLE, W_SHOTGUN] : mode === 'sniper' ? [W_RIFLE] : [W_SHOTGUN];
+  return mode === 'normal' ? [W_RIFLE, W_SHOTGUN, W_MG] : mode === 'sniper' ? [W_RIFLE] : [W_SHOTGUN];
 }
 
 export function tdmModeOf(arena: ArenaDef): TdmMode {

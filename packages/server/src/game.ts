@@ -82,7 +82,7 @@ export class Game {
   private events: GameEvent[] = [];
   private dirty = false;
   private pending: {
-    roll?: boolean; thr?: DiceThrow[]; choose?: number; shop?: boolean;
+    roll?: boolean; thr?: DiceThrow[]; choose?: number; shop?: boolean; roamEnd?: boolean;
     use?: UseRequest; shopAnswered?: boolean; shopBuy?: ItemId | null;
   } = {};
   private traps = new Map<number, number>(); // tile -> owner
@@ -105,7 +105,7 @@ export class Game {
     return {
       phase: 'lobby', hostId: -1, rounds, round: 0, order: [], activeId: -1, step: 'none', timeLeftMs: 0,
       dice: 0, movesLeft: 0, trophyTile: -1, choices: [], players: [], ranking: [],
-      itemUsed: false, diceCount: 1, bonusMoves: 0, traps: [], shopOffers: [],
+      itemUsed: false, roaming: false, diceCount: 1, bonusMoves: 0, traps: [], shopOffers: [],
       mg: null, vote: null, mgPick: '', mgOnly: false, mgVote: null, mgChooser: -1, aim: null, drops: [],
       mapId: this.view?.mapId ?? DEFAULT_MAP, blocked: [],
     };
@@ -188,6 +188,9 @@ export class Game {
         this.sync();
         break;
       }
+      case 'roamEnd':
+        if (v.roaming && id === v.activeId) this.pending.roamEnd = true;
+        break;
       case 'roll':
         if (v.step === 'roll' && id === v.activeId) {
           this.pending.roll = true;
@@ -518,6 +521,7 @@ export class Game {
     v.movesLeft = 0;
     v.step = 'roll';
     v.itemUsed = false;
+    v.roaming = false;
     v.diceCount = 1;
     v.bonusMoves = 0;
     this.pending = {};
@@ -525,12 +529,44 @@ export class Game {
     if (p.shield) { p.shield = false; this.emit({ k: 'shield', id, on: false }); } // lasts until your next turn
     this.sync();
     // Before rolling, the player may use one item (aiming happens client-side, resolution here).
+    // Streifzug: walk freely until roamEnd (tick); one more item may be used from wherever you are
+    let roamEnd = -1;
+    const endRoam = () => {
+      roamEnd = -1;
+      v.roaming = false;
+      this.pending.roamEnd = false;
+      this.anchorTo(id, p.tile, true);
+      this.emit({ k: 'roam', id, on: false });
+      this.sync();
+    };
     for (;;) {
-      yield this.waitFor(() => this.pending.roll === true || this.pending.use !== undefined, TIMEOUTS.roll, id);
+      const roaming = roamEnd >= 0;
+      const secs = roaming ? Math.max(0, (roamEnd - this.tickNo) / TICK_RATE) : TIMEOUTS.roll;
+      yield this.waitFor(() => this.pending.roll === true || this.pending.use !== undefined || this.pending.roamEnd === true, secs, id);
+      if (roaming) {
+        // time up, Q / B, or a roll request: back to the tile first (a pending item still goes off from out there)
+        const over = this.tickNo >= roamEnd || this.pending.roamEnd || this.pending.roll || !this.pending.use;
+        if (over) {
+          this.pending.use = undefined;
+          this.pending.roll = false;
+          endRoam();
+          continue; // fresh roll timer on the tile
+        }
+      }
       const use = this.pending.use;
       if (!use || this.pending.roll) break;
       this.pending.use = undefined;
+      const isRoam = p.items[use.slot] === 'roam';
       yield* this.useItem(p, use);
+      if (isRoam && v.itemUsed) {
+        // started: free movement, and the item doesn't count as this turn's one item
+        roamEnd = this.tickNo + sec(ITEM_RULES.roam.seconds);
+        v.roaming = true;
+        v.itemUsed = false;
+        const c = this.host.char(id);
+        if (c) c.mode = MODE_FREE;
+        this.emit({ k: 'roam', id, on: true });
+      } else if (roaming && v.itemUsed) endRoam(); // the one item went off: back to the tile
       if (p.hp <= 0) break; // can't happen to self today, but keep the turn sane
       v.step = 'roll';
       this.sync();
@@ -923,6 +959,7 @@ export class Game {
     let target: BoardPlayer | undefined;
     let warpTo = -1;
     if (item === 'medkit' && p.hp >= RULES.maxHp) return fizzle();
+    if (item === 'roam' && v.roaming) return fizzle();
     if (item === 'tornado' && this.board.trophyCandidates.filter((t) => t !== v.trophyTile).length === 0) return fizzle();
     if (item === 'shield' && p.shield) return fizzle();
     if (item === 'mgChoice' && v.mgChooser >= 0) return fizzle(); // someone already picks the next one
@@ -958,6 +995,7 @@ export class Game {
       case 'doubleDice': v.diceCount = Math.max(v.diceCount, 2); pause = 0.6; break;
       case 'tripleDice': v.diceCount = 3; pause = 0.6; break;
       case 'turbo': v.bonusMoves += ITEM_RULES.turbo.bonus; pause = 0.6; break;
+      case 'roam': pause = 0.2; break; // the turn loop switches to free movement
       case 'mgChoice': v.mgChooser = p.id; pause = 0.6; break;
       case 'rocket': yield* this.rocketFlight(p, rocketPath); pause = 0.5; break;
       case 'medkit': {

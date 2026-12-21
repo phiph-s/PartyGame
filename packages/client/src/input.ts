@@ -1,4 +1,4 @@
-import { BTN_ALT, BTN_FIRE, BTN_JUMP } from '@party/shared/input.ts';
+import { BTN_ALT, BTN_FIRE, BTN_HOLD, BTN_JUMP } from '@party/shared/input.ts';
 
 /*
  * Input abstraction: physical devices -> gameplay actions.
@@ -59,7 +59,11 @@ export interface Edges {
   start: boolean;
   option: boolean;
   slot: number;
+  /** `slot` came from the D-pad (menus with a cursor ignore it and use `nav` instead) */
+  slotPad: boolean;
   nav: number;
+  /** pad A: confirms a cursor selection (shop, minigame vote); A also stays jump */
+  confirm: boolean;
   /** toggle the spectator picture-in-picture: V / pad Back */
   view: boolean;
   /** temporary: vote to abort the current turn/minigame */
@@ -85,12 +89,14 @@ export interface InputSource {
   sampleTick(): TickInput;
   /** Aim down sights: right mouse button or left trigger held. */
   aimHeld(): boolean;
+  /** fire held down right now: left mouse button or pad RT / RB (full-auto weapons) */
+  fireHeld(): boolean;
   /** controller vibration for this player (see rumblePad); no-op on keyboard + mouse */
   rumble(strong: number, weak: number, ms: number): void;
 }
 
 export function noEdges(): Edges {
-  return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, nav: 0, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
+  return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, slotPad: false, nav: 0, confirm: false, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
 }
 
 const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump'> = {
@@ -139,6 +145,8 @@ function padEdgesInto(e: Edges, p: number) {
   if (p & bit(B_UP)) e.slot = 1;
   if (p & bit(B_RIGHT)) e.slot = 2;
   if (p & bit(B_DOWN)) e.slot = 3;
+  if (e.slot >= 0) e.slotPad = true;
+  if (p & bit(B_A)) e.confirm = true;
   if (p & bit(B_RIGHT)) e.nav = 1;
   if (p & bit(B_LEFT)) e.nav = e.nav === 1 ? 0 : -1;
   if (p & (bit(B_X) | bit(B_RB) | bit(B_RT))) e.action = true;
@@ -177,6 +185,7 @@ class PadCore {
   }
 
   aim(p: Gamepad | null): boolean { return !!p && (p.buttons[B_LT]?.value ?? 0) > 0.3; }
+  fireHeld(p: Gamepad | null): boolean { return !!p && ((p.buttons[B_RT]?.value ?? 0) > 0.3 || !!p.buttons[B_RB]?.pressed); }
 
   move(p: Gamepad, t: TickInput) {
     const [lx, ly] = radial(p.axes[0] ?? 0, p.axes[1] ?? 0, 1.0);
@@ -354,13 +363,18 @@ export class Input implements InputSource {
       // keyboard wins for slot/nav when both happen in the same frame (as before: pad bits are OR-ed in)
       const keySlot = e.slot, keyNav = e.nav;
       padEdgesInto(e, this.core.edges);
-      if (keySlot >= 0) e.slot = keySlot;
+      if (keySlot >= 0) { e.slot = keySlot; e.slotPad = false; }
       if (keyNav) e.nav = keyNav;
     }
     this.wheelSteps = 0;
     k.clear();
     this.mouseEdges = 0;
     return e;
+  }
+
+  fireHeld(): boolean {
+    if (!this.enabled) return false;
+    return !!(this.mouseButtons & 1) || this.core.fireHeld(this.pad());
   }
 
   aimHeld(): boolean {
@@ -392,7 +406,7 @@ export class Input implements InputSource {
     const t: TickInput = {
       moveX: h('right') - h('left'),
       moveY: h('fwd') - h('back'),
-      buttons: (h('jump') || c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0),
+      buttons: (h('jump') || c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0),
     };
     if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
@@ -443,6 +457,7 @@ export class PadInput implements InputSource {
   }
 
   aimHeld(): boolean { return this.core.aim(this.pad()); }
+  fireHeld(): boolean { return this.core.fireHeld(this.pad()); }
 
   rumble(strong: number, weak: number, ms: number) { rumblePad(this.pad(), strong, weak, ms); }
 
@@ -456,7 +471,7 @@ export class PadInput implements InputSource {
 
   sampleTick(): TickInput {
     const c = this.core;
-    const t: TickInput = { moveX: 0, moveY: 0, buttons: (c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) };
+    const t: TickInput = { moveX: 0, moveY: 0, buttons: (c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0) };
     if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
     if (p) c.move(p, t);
@@ -472,7 +487,7 @@ type EdgeName = Exclude<keyof Edges, 'slot' | 'nav' | 'wheel'>;
  */
 export class VirtualInput implements InputSource {
   private edges = noEdges();
-  private axes = { moveX: 0, moveY: 0, jump: 0, aim: 0, lookX: 0, lookY: 0 };
+  private axes = { moveX: 0, moveY: 0, jump: 0, aim: 0, fire: 0, lookX: 0, lookY: 0 };
   private jumpTicks = 0;
   private fire: Pulse = { pending: 0, on: 0, last: false };
   private alt: Pulse = { pending: 0, on: 0, last: false };
@@ -498,11 +513,12 @@ export class VirtualInput implements InputSource {
   beginFrame() {}
   consumeEdges(): Edges { const e = this.edges; this.edges = noEdges(); return e; }
   aimHeld() { return this.axes.aim > 0; }
+  fireHeld() { return this.axes.fire > 0; }
   consumeLook(dt: number) { return { yaw: this.axes.lookX * dt, pitch: this.axes.lookY * dt }; }
   sampleTick(): TickInput {
     const t = {
       moveX: this.axes.moveX, moveY: this.axes.moveY,
-      buttons: (this.axes.jump || this.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(this.fire) ? BTN_FIRE : 0) | (pulse(this.alt) ? BTN_ALT : 0),
+      buttons: (this.axes.jump || this.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(this.fire) ? BTN_FIRE : 0) | (pulse(this.alt) ? BTN_ALT : 0) | (this.axes.fire > 0 ? BTN_HOLD : 0),
     };
     if (this.jumpTicks > 0) this.jumpTicks--;
     return t;
@@ -534,5 +550,6 @@ export class MergedInput implements InputSource {
     return { moveX: x.moveX || y.moveX, moveY: x.moveY || y.moveY, buttons: x.buttons | y.buttons };
   }
   aimHeld() { return this.a.aimHeld() || this.b.aimHeld(); }
+  fireHeld() { return this.a.fireHeld() || this.b.fireHeld(); }
   rumble(strong: number, weak: number, ms: number) { this.a.rumble(strong, weak, ms); this.b.rumble(strong, weak, ms); }
 }

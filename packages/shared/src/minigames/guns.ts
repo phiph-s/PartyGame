@@ -6,8 +6,8 @@ import type { ArenaObject } from './types.ts';
  * Server rules: server/src/minigames/guns.ts · client visuals: client/src/minigames/guns.ts
  */
 
-/** weapon ids: 0 = rifle, 1 = shotgun (also the slot index: key 1 / key 2) */
-export const W_RIFLE = 0, W_SHOTGUN = 1;
+/** weapon ids: 0 = rifle, 1 = shotgun, 2 = machine gun (also the slot index: keys 1 / 2 / 3) */
+export const W_RIFLE = 0, W_SHOTGUN = 1, W_MG = 2;
 
 export interface WeaponDef {
   /** seconds between shots */
@@ -20,6 +20,8 @@ export interface WeaponDef {
   /** shotgun: damage multiplier at max range (linear falloff from `falloffStart`) */
   falloffStart: number;
   falloffMin: number;
+  /** full auto: keeps firing while the button is held (BTN_HOLD) */
+  auto?: boolean;
 }
 
 export const GUN = {
@@ -32,8 +34,12 @@ export const GUN = {
 export const RIFLE: WeaponDef = { cooldown: 0.42, range: 120, pellets: 1, spread: 0, body: 26, head: 45, falloffStart: 999, falloffMin: 1 };
 export const SHOTGUN: WeaponDef = { cooldown: 0.85, range: 22, pellets: 8, spread: 0.085, body: 12, head: 16, falloffStart: 6, falloffMin: 0.3 };
 
-/** standard loadout: rifle + shotgun */
-export const stdWeapon = (w: number): WeaponDef => (w === W_SHOTGUN ? SHOTGUN : RIFLE);
+/** full-auto machine gun: 10 shots/s (every 6 ticks), light damage, a bit of spread, falls off at range */
+export const MG: WeaponDef = { cooldown: 0.1, range: 70, pellets: 1, spread: 0.028, body: 9, head: 14, falloffStart: 22, falloffMin: 0.5, auto: true };
+
+/** standard loadout: rifle + shotgun + machine gun */
+export const stdWeapon = (w: number): WeaponDef => (w === W_SHOTGUN ? SHOTGUN : w === W_MG ? MG : RIFLE);
+export const STD_LOADOUT = [W_RIFLE, W_SHOTGUN, W_MG] as const;
 
 /** damage multiplier at distance `dist` */
 export function falloff(wd: WeaponDef, dist: number): number {
@@ -41,10 +47,10 @@ export function falloff(wd: WeaponDef, dist: number): number {
   return Math.max(wd.falloffMin, 1 - (1 - wd.falloffMin) * (dist - wd.falloffStart) / Math.max(1, wd.range - wd.falloffStart));
 }
 
-export const WEAPON_LABEL = ['🎯 Gewehr', '💥 Schrotflinte'] as const;
+export const WEAPON_LABEL = ['🎯 Gewehr', '💥 Schrotflinte', '🔥 MG'] as const;
 
 /** controls hint for all gun games */
-export const GUN_CONTROLS = 'WASD laufen · Leertaste springen · Klick schießen · Rechtsklick zielen · 1/2 oder Mausrad Waffe wechseln';
+export const GUN_CONTROLS = 'WASD laufen · Leertaste springen · Klick schießen · Rechtsklick zielen · 1/2/3 oder Mausrad Waffe wechseln (MG: Klick halten)';
 
 /**
  * Ramp box from bottom (x0,z0 at height y0) to top (x1,z1 at height y1); the top surface lies exactly

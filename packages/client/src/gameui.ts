@@ -3,7 +3,7 @@ import { ITEMS, ITEM_RULES, type ItemId } from '@party/shared/items.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
 import { getMap } from '@party/shared/maps/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
-import { hintEl } from './glyphs.ts';
+import { hintEl, padOnly } from './glyphs.ts';
 
 const SLOT_PAD = ['DLeft', 'DUp', 'DRight', 'DDown'];
 const slotKey = (i: number) => hintEl('span', 'key', `{${i + 1}|${SLOT_PAD[i] ?? 'DPad'}}`);
@@ -22,12 +22,12 @@ const el = (tag: string, cls = '', text = '') => {
 
 const USE_VERB: Partial<Record<ItemId, string>> = {
   trap: 'Falle legen', grenade: 'Werfen', meteor: 'Meteore rufen', boomerang: 'Werfen', swapper: 'Tauschen', thief: 'Klauen',
-  medkit: 'Heilen', turbo: 'Anziehen', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
+  medkit: 'Heilen', turbo: 'Anziehen', roam: 'Losziehen', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
 };
 /** why an item did nothing (it stays in the inventory) */
 const FIZZLE: Partial<Record<ItemId, string>> = {
   medkit: 'Du hast schon volles Leben', swapper: 'Kein Ziel (oder gleiches Feld) – Item behalten', thief: 'Nichts zu klauen – Item behalten',
-  trophyWarp: 'Du stehst schon vor der Trophäe', mgChoice: 'Das nächste Minigame wird schon gewählt', rocket: 'Du stehst schon auf der Trophäe', shield: 'Schild ist schon aktiv', tornado: 'Kein anderes Trophäenfeld',
+  trophyWarp: 'Du stehst schon vor der Trophäe', roam: 'Du bist schon unterwegs', mgChoice: 'Das nächste Minigame wird schon gewählt', rocket: 'Du stehst schon auf der Trophäe', shield: 'Schild ist schon aktiv', tornado: 'Kein anderes Trophäenfeld',
 };
 
 export class GameUI {
@@ -52,6 +52,8 @@ export class GameUI {
   /** client-side UI state from main: armed item slot, shop cursor, aim feedback */
   armed = -1;
   shopSel = 0;
+  /** controller cursor in the minigame vote (shown only in controller mode) */
+  voteSel = 0;
   aimInfo = '';
   /** the running minigame's hotbar (weapons), shown in the item slots */
   mgHotbar: { slots: { icon: string; name: string }[]; active: number } | null = null;
@@ -285,7 +287,7 @@ export class GameUI {
     let decisionKey = active && v.phase === 'board' && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop') ? v.step : '';
     if (decisionKey === 'roll') {
       const armedItem = myItems[this.armed];
-      decisionKey = armedItem ? `aim:${armedItem}` : `roll:${myItems.length > 0 && !v.itemUsed}`;
+      decisionKey = armedItem ? `aim:${armedItem}:${v.roaming}` : v.roaming ? `roam:${myItems.length > 0}` : `roll:${myItems.length > 0 && !v.itemUsed}`;
     }
     if (decisionKey === 'itemShop') decisionKey = `itemShop:${v.shopOffers.join(',')}:${this.shopSel}`;
     this.updateInventory(v, myItems, active && v.step === 'roll' && !v.itemUsed);
@@ -296,7 +298,7 @@ export class GameUI {
     const info = this.decision.querySelector('.aiminfo');
     if (info && info.textContent !== this.aimInfo) info.textContent = this.aimInfo;
     if (this.decisionBar && v.timeLeftMs) {
-      const total = TIMEOUTS[v.step as 'roll' | 'choosePath' | 'shop' | 'itemShop'] * 1000;
+      const total = (v.step === 'roll' && v.roaming ? ITEM_RULES.roam.seconds : TIMEOUTS[v.step as 'roll' | 'choosePath' | 'shop' | 'itemShop']) * 1000;
       const left = Math.max(0, v.timeLeftMs - (performance.now() - this.receivedAt));
       this.decisionBar.style.transform = `scaleX(${Math.min(1, left / total)})`;
       this.decisionBar.classList.toggle('urgent', left < 4000);
@@ -373,6 +375,10 @@ export class GameUI {
       d.append(el('div', 'icon', '🎲'), el('div', 'title', 'Würfeln!'), el('div', 'sub', 'Wirf den Würfel in Blickrichtung'));
       opts.append(opt('{Klick / E|RT}', 'Werfen', 'primary'));
       if (arg === 'true') opts.append(opt('{1 – 4|DPad}', 'Item benutzen'));
+    } else if (step === 'roam') {
+      d.append(el('div', 'icon', '🧭'), el('div', 'title', 'Streifzug!'), el('div', 'sub', 'Lauf frei herum und setz von dort noch ein Item ein'));
+      if (arg === 'true') opts.append(opt('{1 – 4|DPad}', 'Item wählen', 'primary'));
+      opts.append(opt('{Q|B}', 'Zurück aufs Feld'));
     } else if (step === 'aim') {
       const def = ITEMS[arg as ItemId];
       const verb = USE_VERB[def.id] ?? (def.aim === 'ray' ? 'Schießen' : 'Benutzen');
@@ -383,6 +389,7 @@ export class GameUI {
       if (def.aim === 'ray') opts.append(opt('{Rechtsklick halten|LT}', arg === 'rifle' ? 'Zielfernrohr' : 'Zielen'));
       if (def.aim === 'tile') d.append(el('div', 'sub', 'Schau auf ein Feld'));
       opts.append(opt('{Q|B}', 'Weglegen'));
+      if (v.roaming) d.append(el('div', 'sub', '🧭 Streifzug läuft'));
     } else if (step === 'choosePath') {
       d.append(el('div', 'icon', '🔀'), el('div', 'title', 'Abzweigung'), el('div', 'sub', 'Schau auf einen Pfeil'));
       opts.append(opt('{Klick / E|RT}', 'Diesen Weg', 'primary'));
@@ -401,7 +408,7 @@ export class GameUI {
         offers.append(o);
       });
       d.append(offers);
-      opts.append(opt('{A / D|DLR}', 'Auswahl'), opt('{Klick / E|RT}', 'Kaufen', 'primary'), opt('{Rechtsklick / Q|B}', 'Nichts'));
+      opts.append(opt('{A / D|DLR}', 'Auswahl'), opt('{Klick / E|A}', 'Kaufen', 'primary'), opt('{Rechtsklick / Q|B}', 'Nichts'));
     }
     d.append(opts);
     const bar = el('div', 'bar');
@@ -471,7 +478,7 @@ export class GameUI {
       if (!this.mgVoteEl.hidden) { this.mgVoteEl.hidden = true; this.lastMgVoteKey = ''; this.mgVoteWon = -1; }
       return;
     }
-    const key = JSON.stringify([mv, this.mgVoteWon]);
+    const key = JSON.stringify([mv, this.mgVoteWon, this.voteSel]);
     if (key !== this.lastMgVoteKey) {
       const fresh = this.lastMgVoteKey === '';
       this.lastMgVoteKey = key;
@@ -481,7 +488,7 @@ export class GameUI {
       const opts = el('div', 'opts');
       mv.options.forEach((id, i) => {
         const info = getMinigame(id)?.info;
-        const o = el('div', 'opt' + (mine === i ? ' mine' : '') + (this.mgVoteWon === i ? ' won' : ''));
+        const o = el('div', 'opt' + (mine === i ? ' mine' : '') + (this.mgVoteWon === i ? ' won' : '') + (canPick && this.voteSel === i ? ' cur' : ''));
         const dots = el('div', 'dots');
         for (const [pid, c] of Object.entries(mv.votes)) {
           if (c !== i) continue;
@@ -490,7 +497,7 @@ export class GameUI {
           d.title = this.name(Number(pid));
           dots.append(d);
         }
-        o.append(...(canPick ? [hintEl('div', 'key', `{${i + 1}|${SLOT_PAD[i] ?? 'DPad'}}`)] : []), el('div', 'icon', info?.icon ?? '🎮'), el('div', 'name', info?.name ?? id),
+        o.append(...(canPick ? [el('div', 'key', String(i + 1))] : []), el('div', 'icon', info?.icon ?? '🎮'), el('div', 'name', info?.name ?? id),
           el('div', 'desc', info?.description ?? ''), dots);
         opts.append(o);
       });
@@ -499,12 +506,14 @@ export class GameUI {
       const title = decided ? `${getMinigame(mv.options[this.mgVoteWon])?.info.name ?? ''}!`
         : solo ? (mv.chooser === this.myId ? 'Du wählst das nächste Minigame' : `${this.name(mv.chooser)} wählt das Minigame`) : 'Welches Minigame?';
       const foot = decided ? 'Gleich geht\'s los …'
-        : canPick ? (mine === undefined ? `{Taste ${mv.options.map((_, i) => i + 1).join(' / ')}|DPad} zum Wählen` : 'Du kannst noch umentscheiden')
+        : canPick ? (mine === undefined ? `{Taste ${mv.options.map((_, i) => i + 1).join(' / ')}|DLR} wählen` : 'Du kannst noch umentscheiden')
           : solo ? '🎮 Spielwahl eingesetzt' : 'Zuschauer stimmen nicht ab';
+      const footEl = hintEl('div', 'foot', foot);
+      if (canPick && !decided && mine === undefined) footEl.append(padOnly(' · {A} bestätigen'));
       const bar = el('div', 'bar');
       this.mgVoteBar = el('div', 'fill');
       bar.append(this.mgVoteBar);
-      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, hintEl('div', 'foot', foot), ...(decided ? [] : [bar]));
+      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, footEl, ...(decided ? [] : [bar]));
       if (fresh || this.mgVoteTotal < v.timeLeftMs) this.mgVoteTotal = Math.max(1, v.timeLeftMs);
     }
     this.mgVoteEl.hidden = false;

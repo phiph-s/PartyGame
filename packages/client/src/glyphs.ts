@@ -94,7 +94,7 @@ const GLYPHS = new Set<string>(['A', 'B', 'X', 'Y', 'LB', 'RB', 'LT', 'RT', 'Sta
 const AUTO: [RegExp, string][] = ([
   ['Linksklick', 'RT'], ['Rechtsklick', 'LT'], ['Klicken', 'RT'], ['Klick', 'RT'],
   ['Leertaste', 'A'], ['WASD', 'LS'], ['W/S', 'LSY'], ['A/D', 'LSX'],
-  ['Mausrad', 'B'], ['Maus', 'RS'], ['1/2', 'DLeft/DUp'], ['1 – 4', 'DPad'], ['Enter', 'Start'],
+  ['Mausrad', 'B'], ['Maus', 'RS'], ['1/2/3', 'DPad'], ['1/2', 'DLeft/DUp'], ['1 – 4', 'DPad'], ['Enter', 'Start'],
 ] as [string, string][]).map(([k, g]) => [new RegExp(`(?<![\\wäöüÄÖÜ])${k.replace(/[/]/g, '\\/')}(?![\\wäöüÄÖÜ])`), g]);
 
 function glyphGroup(spec: string): HTMLElement {
@@ -194,4 +194,15 @@ export function fillControlsTable(root: HTMLElement | null) {
     if (kb === '–') k.style.opacity = '.4';
     root.append(cell('', what), k, glyphGroup(gp));
   }
+}
+
+/** a hint part shown only in controller mode (e.g. " · {A} bestätigen") */
+export function padOnly(text: string): HTMLElement {
+  const w = document.createElement('span');
+  w.className = 'ctl';
+  const g = document.createElement('span');
+  g.className = 'gp';
+  g.append(renderHint(text));
+  w.append(g);
+  return w;
 }

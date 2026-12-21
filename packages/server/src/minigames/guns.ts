@@ -1,4 +1,4 @@
-import { BTN_FIRE, type InputFrame } from '@party/shared/input.ts';
+import { BTN_FIRE, BTN_HOLD, type InputFrame } from '@party/shared/input.ts';
 import { coneDir, rayCapsule, type Vec3 } from '@party/shared/items.ts';
 import { EYE_OFFSET, MODE_FREE, MODE_SCRIPTED } from '@party/shared/movement.ts';
 import { GUN, falloff, type WeaponDef } from '@party/shared/minigames/guns.ts';
@@ -148,10 +148,14 @@ export class Guns {
     const s = this.ps.get(id);
     if (!s || this.isDead(ctx, id)) return;
     const pb = prev?.buttons ?? 0;
-    if (!(f.buttons & BTN_FIRE) || pb & BTN_FIRE) return;
+    const wd = this.rules.weapon(s.weapon);
+    // semi-auto: rising edge of the fire pulse; full auto: also every cooldown while held
+    const press = !!(f.buttons & BTN_FIRE) && !(pb & BTN_FIRE);
+    if (!press && !(wd.auto && f.buttons & (BTN_FIRE | BTN_HOLD))) return;
     const t = ctx.time;
     if (t < s.switchUntil - 0.05) return;
-    if (t - s.lastShot < this.rules.weapon(s.weapon).cooldown - 0.06) return;
+    // the press tolerance covers client/server clock jitter; held auto fire keeps the exact rate
+    if (t - s.lastShot < wd.cooldown - (press && !wd.auto ? 0.06 : 0.005)) return;
     if (this.rules.canFire && !this.rules.canFire(ctx, id)) return;
     this.fire(ctx, id, s, f.yaw, f.pitch);
   }
@@ -229,7 +233,7 @@ export class Guns {
     const dmg = new Map<number, { d: number; head: boolean; x: number; y: number; z: number }>();
     const rays: number[][] = [];
     for (let i = 0; i < wd.pellets; i++) {
-      const d = wd.pellets > 1 ? coneDir(fwd, wd.spread, ctx.rnd) : fwd;
+      const d = wd.pellets > 1 || wd.spread > 0 ? coneDir(fwd, wd.spread, ctx.rnd) : fwd;
       let best = ctx.blockedDistance(o, d, wd.range), hit = -1;
       for (const vid of this.ps.keys()) {
         if (vid === id || this.isDead(ctx, vid) || (this.rules.canHit && !this.rules.canHit(id, vid))) continue;

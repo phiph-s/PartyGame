@@ -32,7 +32,7 @@ export function seatCameraMask(seat: number) {
 }
 
 /** Model of a held item (gun/gadget) for other views, e.g. the spectator first-person PiP. */
-export function createHeldItemModel(scene: Scene, item: ItemId): Mesh | null {
+export function createHeldItemModel(scene: Scene, item: ItemId | 'mg'): Mesh | null {
   const parts = GUNS[item];
   return parts ? buildGun(scene, parts) : null;
 }
@@ -59,7 +59,13 @@ function buildGun(scene: Scene, parts: [number, number, number, number, number, 
 }
 
 const METAL = '#3b414c', METAL_L = '#7d8694', WOOD = '#8c5a32', RED = '#e0383e';
-const GUNS: Partial<Record<ItemId, [number, number, number, number, number, number, string][]>> = {
+const GUNS: Partial<Record<ItemId | 'mg', [number, number, number, number, number, number, string][]>> = {
+  // machine gun (gun minigames): thick shrouded barrel, drum magazine, carry handle
+  mg: [
+    [0.05, 0.05, 0.5, 0, 0.03, 0.3, METAL], [0.075, 0.075, 0.22, 0, 0.03, 0.22, METAL_L], [0.09, 0.1, 0.3, 0, 0, -0.02, METAL],
+    [0.12, 0.12, 0.08, 0, -0.09, 0.04, '#5a3a22'], [0.03, 0.05, 0.16, 0, 0.09, 0.0, METAL_L], [0.07, 0.1, 0.2, 0, -0.03, -0.24, METAL],
+    [0.04, 0.11, 0.04, 0, -0.09, -0.1, METAL], [0.02, 0.02, 0.06, 0, 0.03, 0.57, '#ff9f40'],
+  ],
   shotgun: [
     [0.045, 0.045, 0.42, -0.026, 0.03, 0.2, METAL], [0.045, 0.045, 0.42, 0.026, 0.03, 0.2, METAL],
     [0.1, 0.07, 0.2, 0, 0.0, 0.0, METAL_L], [0.085, 0.1, 0.22, 0, -0.03, -0.18, WOOD], [0.07, 0.05, 0.12, 0, -0.02, 0.16, WOOD],

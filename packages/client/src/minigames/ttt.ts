@@ -1,5 +1,5 @@
 import { Color3, DirectionalLight, DynamicTexture, HemisphericLight, Mesh, MeshBuilder, PointLight, StandardMaterial, TransformNode, Vector3, type Light } from '@babylonjs/core';
-import { stdWeapon, W_RIFLE, W_SHOTGUN } from '@party/shared/minigames/guns.ts';
+import { STD_LOADOUT, stdWeapon } from '@party/shared/minigames/guns.ts';
 import { ROLE_COLOR, ROLE_NAME, TTT, tttTraitors, type TttRole } from '@party/shared/minigames/ttt.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { esc, GunView, type GunState } from './guns.ts';
@@ -120,7 +120,7 @@ export function createTttView(): MinigameView {
       // opts get the asking seat's context: `c.myId` is that player (and its role)
       guns = new GunView({
         weapon: stdWeapon,
-        loadout: [W_RIFLE, W_SHOTGUN],
+        loadout: STD_LOADOUT,
         respawn: null,
         killFeed: false,
         color: (c, id) => c.color(id),

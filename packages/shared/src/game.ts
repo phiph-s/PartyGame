@@ -84,6 +84,8 @@ export interface GameView {
   ranking: number[];
   /** active player already used an item this turn */
   itemUsed: boolean;
+  /** Streifzug: the active player walks freely (timeLeftMs = roam time left); one more item may be used */
+  roaming: boolean;
   /** number of dice the active player throws this turn */
   diceCount: number;
   /** extra moves added to this turn's roll (Turbo-Schuhe) */
@@ -192,13 +194,17 @@ export type GameEvent =
   /** the shield absorbed something */
   | { k: 'blocked'; id: number }
   /** an item had no effect (no target, nothing to steal, ...) */
-  | { k: 'fizzle'; id: number; item: ItemId };
+  | { k: 'fizzle'; id: number; item: ItemId }
+  /** Streifzug started / ended (back on the tile) */
+  | { k: 'roam'; id: number; on: boolean };
 
 export type GameAction =
   | { a: 'start' }
   | { a: 'rounds'; rounds: number }
   | { a: 'roll'; thr?: DiceThrow[] }
   | { a: 'useItem'; slot: number; aim?: { o: Vec3; d: Vec3 }; tile?: number }
+  /** Streifzug: back to the tile now */
+  | { a: 'roamEnd' }
   | { a: 'shopBuy'; item: ItemId | null }
   | { a: 'choose'; tile: number }
   | { a: 'shop'; buy: boolean }

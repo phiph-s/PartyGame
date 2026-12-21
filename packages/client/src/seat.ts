@@ -102,6 +102,9 @@ export class Seat {
   // board turn (client side: choosing + aiming; the server resolves)
   armed = -1;
   shopSel = 0;
+  /** cursor in the minigame vote (controller: D-pad left/right moves it, A / X / RT confirms) */
+  voteSel = 0;
+  private voteKey = '';
   aimTarget = -1;
   aimTile = -1;
   localThrow = false;
@@ -154,6 +157,7 @@ export class Seat {
       rumble: (strong, weak, ms) => seat.rumble(strong, weak, ms),
       cooldown: (r) => seat.setCooldown(r),
       aiming: () => seat.input.aimHeld(),
+      fireHeld: () => seat.input.fireHeld(),
       gunInHand: () => { seat.mgGunInHand = true; },
       send: (d) => seat.net.sendGame({ a: 'mgMsg', d }),
       hotbar: (slots, active = -1) => { seat.ui.mgHotbar = slots ? { slots, active } : null; },
@@ -409,15 +413,23 @@ export class Seat {
       }
     }
     // minigame vote / Spielwahl: 1-3 (D-pad) picks an option
-    if (g.mgVote && e.slot >= 0 && e.slot < g.mgVote.options.length
-      && (g.mgVote.chooser >= 0 ? g.mgVote.chooser === myId : g.players.some((p) => p.id === myId))) {
-      if (g.mgVote.votes[myId] !== e.slot) { net.sendGame({ a: 'mgVote', choice: e.slot }); audio.play('select'); }
-    }
+    const mv = g.mgVote;
+    let voteUsed = false;
+    if (mv && (mv.chooser >= 0 ? mv.chooser === myId : g.players.some((p) => p.id === myId))) {
+      const n = mv.options.length, key = mv.options.join(',');
+      if (key !== this.voteKey) { this.voteKey = key; this.voteSel = mv.votes[myId] ?? 0; }
+      const vote = (i: number) => { if (mv.votes[myId] !== i) { net.sendGame({ a: 'mgVote', choice: i }); audio.play('select'); } };
+      // keys 1-3 vote directly; the D-pad only moves the cursor, A confirms it
+      if (e.slot >= 0 && e.slot < n && !e.slotPad) { this.voteSel = e.slot; vote(e.slot); voteUsed = true; }
+      if (e.nav && e.slotPad && n) { this.voteSel = (this.voteSel + e.nav + n) % n; audio.play('click'); voteUsed = true; }
+      else if (e.slotPad) voteUsed = true; // D-pad up/down: no direct pick
+      if (e.confirm) { vote(this.voteSel); voteUsed = true; }
+    } else if (!mv) this.voteKey = '';
     // minigame view hooks (instant feedback; the server gets the buttons through the input stream).
     // The host routes them to this seat's SeatView (or, for views that aren't split-screen ready, seat 0 only)
     if (g.phase === 'minigame') {
       const mg = this.w.minigames, i = this.index;
-      if (e.action) mg.action(i, 'fire');
+      if (e.action && !voteUsed) mg.action(i, 'fire');
       if (e.back) mg.action(i, 'alt');
       if (e.slot >= 0 && !g.mgVote) mg.action(i, 'slot', e.slot);
       if (e.wheel) mg.action(i, 'cycle', e.wheel);
@@ -428,7 +440,13 @@ export class Seat {
       audio.play('select');
     }
     if (g.phase === 'board' && g.activeId === myId) {
+      if (voteUsed) return;
       if (g.step === 'roll' && !this.localThrow && this.handleItemInput(g, e)) return;
+      if (g.step === 'roll' && g.roaming) {
+        // Streifzug: no rolling out here; Q / B (or right click) walks back to the tile
+        if (e.cancel || e.back) { net.sendGame({ a: 'roamEnd' }); audio.play('click'); }
+        return;
+      }
       if (g.step === 'roll' && e.action && !this.localThrow) {
         // Throw immediately for zero-latency feel; the server's values relabel the dice when they arrive.
         const c = this.rig.camera.position;
@@ -447,10 +465,10 @@ export class Seat {
       if (g.step === 'itemShop') {
         const n = g.shopOffers.length;
         if (e.nav && n) { this.shopSel = (this.shopSel + e.nav + n) % n; audio.play('click'); }
-        if (e.slot >= 0 && e.slot < n) { this.shopSel = e.slot; audio.play('click'); }
+        if (e.slot >= 0 && e.slot < n && !e.slotPad) { this.shopSel = e.slot; audio.play('click'); }
         const item = g.shopOffers[this.shopSel];
         const coins = g.players.find((p) => p.id === myId)?.coins ?? 0;
-        if (e.action && item) {
+        if ((e.action || e.confirm) && item) {
           if (coins >= ITEMS[item].price) { net.sendGame({ a: 'shopBuy', item }); audio.play('buy'); }
           else audio.play('coinLoss', { gain: 0.5 });
         } else if (e.cancel || e.back) { net.sendGame({ a: 'shopBuy', item: null }); audio.play('click'); }
@@ -597,7 +615,7 @@ export class Seat {
     const myRoll = !!g && g.phase === 'board' && g.step === 'roll' && g.activeId === this.myId;
     if (!myRoll || g?.itemUsed) this.armed = -1;
     const armedItem = this.armedItem;
-    rig.holdDie(myRoll && !this.localThrow && !armedItem);
+    rig.holdDie(myRoll && !this.localThrow && !armedItem && !g?.roaming);
     rig.setWeapon(armedItem ?? null);
     rig.setAds(!!armedItem && ITEMS[armedItem].aim === 'ray' && this.input.aimHeld());
     this.scopeEl.style.opacity = String(rig.scopeAmount);
@@ -607,6 +625,7 @@ export class Seat {
     ui.aimInfo = aim.info;
     ui.armed = this.armed;
     ui.shopSel = this.shopSel;
+    ui.voteSel = this.voteSel;
     const stepKey = g ? `${g.phase}/${g.step}/${g.activeId}` : '';
     if (stepKey !== this.lastStep) {
       if (g?.step === 'itemShop') this.shopSel = 0;

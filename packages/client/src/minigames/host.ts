@@ -22,6 +22,7 @@ export interface SeatLink {
   rumble: MgViewContext['rumble'];
   cooldown: MgViewContext['cooldown'];
   aiming: MgViewContext['aiming'];
+  fireHeld: MgViewContext['fireHeld'];
   gunInHand: MgViewContext['gunInHand'];
   send: MgViewContext['send'];
   hotbar: MgViewContext['hotbar'];
@@ -232,7 +233,7 @@ export class MinigameHost {
       hudRoot: l.hudRoot,
       camera: l.camera,
       eye: l.eye, name: l.name, color: l.color,
-      hitmarker: l.hitmarker, rumble: l.rumble, cooldown: l.cooldown, aiming: l.aiming, gunInHand: l.gunInHand, send: l.send, hotbar: l.hotbar,
+      hitmarker: l.hitmarker, rumble: l.rumble, cooldown: l.cooldown, aiming: l.aiming, fireHeld: l.fireHeld, gunInHand: l.gunInHand, send: l.send, hotbar: l.hotbar,
       view: l.view,
       attachViewmodel: (n) => {
         n.parent = l.camera;

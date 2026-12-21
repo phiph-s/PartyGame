@@ -1,5 +1,5 @@
 import type { Vec3 } from '@party/shared/items.ts';
-import { stdWeapon, W_RIFLE, W_SHOTGUN } from '@party/shared/minigames/guns.ts';
+import { STD_LOADOUT, stdWeapon } from '@party/shared/minigames/guns.ts';
 import { TTT, ttt, tttTraitors, type TttRole } from '@party/shared/minigames/ttt.ts';
 import { Guns } from './guns.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
@@ -120,7 +120,7 @@ export function createTtt(): MinigameServer {
       rolesOut = false; over = false; win = ''; det = -1; nT = nN = 0; dirty = true; lastStatus = '';
       guns = new Guns({
         weapon: stdWeapon,
-        loadout: [W_RIFLE, W_SHOTGUN],
+        loadout: STD_LOADOUT,
         respawn: null,
         protect: 0,
         duration: ttt.info.duration,

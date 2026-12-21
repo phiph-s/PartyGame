@@ -1,5 +1,5 @@
 import { DM, dmTarget } from '@party/shared/minigames/dm.ts';
-import { stdWeapon, W_RIFLE, W_SHOTGUN } from '@party/shared/minigames/guns.ts';
+import { STD_LOADOUT, stdWeapon } from '@party/shared/minigames/guns.ts';
 import { esc, GunView, type GunState } from './guns.ts';
 import type { MinigameView, SeatView } from './types.ts';
 
@@ -21,7 +21,7 @@ export function createDmView(): MinigameView {
     mount(ctx) {
       guns = new GunView({
         weapon: stdWeapon,
-        loadout: [W_RIFLE, W_SHOTGUN],
+        loadout: STD_LOADOUT,
         respawn: DM.respawn,
         color: (c, id) => c.color(id),
         maxHp: () => DM.hp,

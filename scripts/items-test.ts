@@ -262,5 +262,24 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   for (let k = 0; k < 40; k++) { const f = t.g.itemShop(t.P(t.shooter)); f.next(); offered.push(...t.g.view.shopOffers); f.return(); }
   check('shop offers only normal items', offered.length > 0 && offered.every((i) => !ITEMS[i as ItemId].special), `${new Set(offered).size} different offered (shop tile ${shopTile.id})`); }
 
+// ---------------- Streifzug (free roam + one more item from out there) ----------------
+{ const t = setup(60); t.give('roam'); t.give('shotgun'); t.use(); t.run(30);
+  const c = t.chars.get(t.shooter)!;
+  check('roam: free movement, item not counted', t.g.view.roaming && c.mode === 0 && !t.g.view.itemUsed, `mode ${c.mode} roaming ${t.g.view.roaming}`);
+  // walk up to the far target (shotgun range is 22 m) and fire from there
+  t.place(t.shooter, 57, 3, 0);
+  t.g.handle(t.shooter, { a: 'useItem', slot: 0, aim: { o: { x: 57, y: 3 + EYE_OFFSET, z: 0 }, d: { x: 1, y: -0.0, z: 0 } } });
+  t.run(300);
+  check('roam: shotgun from afar hits', pick(t.events, 'kill').length === 1 || t.P(t.target).hp < 30, `target hp ${t.P(t.target).hp}`);
+  check('roam: back on the tile after the item', !t.g.view.roaming && c.mode !== 0 && Math.hypot(c.px - board.nodes[t.P(t.shooter).tile].x, c.pz - board.nodes[t.P(t.shooter).tile].z) < 3,
+    `mode ${c.mode} at ${c.px.toFixed(1)},${c.pz.toFixed(1)}`); }
+{ const t = setup(5); t.give('roam'); t.use(); t.run(30);
+  t.g.handle(t.shooter, { a: 'roamEnd' }); t.run(5);
+  check('roam: Q ends it, still before the roll', !t.g.view.roaming && t.g.view.step === 'roll' && pick(t.events, 'roam').length === 2); }
+{ const t = setup(5); t.give('roam'); t.use(); t.run(30 + 60 * ITEM_RULES.roam.seconds + 5);
+  check('roam: time runs out -> back, roll timer again', !t.g.view.roaming && t.g.view.step === 'roll' && t.g.currentView().timeLeftMs > 10000, `left ${t.g.currentView().timeLeftMs}`); }
+{ const t = setup(5); t.give('roam'); t.give('roam'); t.use(); t.run(30); t.use(); t.run(30);
+  check('roam: no second roam while out', pick(t.events, 'fizzle').length === 1 && t.g.view.roaming); }
+
 console.log(failures ? `\n${failures} FAILED` : '\nall item checks passed');
 process.exit(failures ? 1 : 0);

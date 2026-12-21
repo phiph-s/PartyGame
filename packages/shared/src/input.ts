@@ -2,6 +2,8 @@
 export const BTN_JUMP = 1 << 0;
 export const BTN_FIRE = 1 << 1;
 export const BTN_ALT = 1 << 2;
+/** fire button held down (level, not a press pulse): full-auto weapons */
+export const BTN_HOLD = 1 << 3;
 
 /**
  * One tick of player intent. The client simulates exactly what it sends, so

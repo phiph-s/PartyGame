@@ -164,6 +164,7 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   rumble: (strong: number, weak?: number, ms?: number) => { for (const s of seats) s.rumble(strong, weak, ms); },
   cooldown: (r: number) => primary().setCooldown(r),
   aiming: () => primary().input.aimHeld(),
+  fireHeld: () => primary().input.fireHeld(),
   gunInHand: () => { primary().mgGunInHand = true; },
   send: (d: unknown) => primary().net.sendGame({ a: 'mgMsg', d }),
   hotbar: (slots, active = -1) => { primary().ui.mgHotbar = slots ? { slots, active } : null; },
@@ -467,6 +468,7 @@ function eventSounds(evs: GameEvent[]) {
       case 'shield': audio.play(e.on ? 'shieldUp' : 'shieldDown', { at: atOf(e.id) }); break;
       case 'blocked': itemFx.shieldFlash(e.id, posOf(e.id)); audio.play('shieldHit', { at: atOf(e.id) }); break;
       case 'fizzle': if (isLocal(e.id)) audio.play('fizzle'); break;
+      case 'roam': audio.play(e.on ? 'equip' : 'warp', { at: atOf(e.id) }); if (isLocal(e.id) && !e.on) seatOf(e.id)?.rumble(0.3, 0.2, 120); break;
       case 'coinDrop': {
         coinDrops.dropped(e.o, e.drops);
         audio.play('coinLoss', { at: e.o, gain: isLocal(e.id) ? 1 : 0.8, pitch: 1.2 });
@@ -773,9 +775,11 @@ engine.runRenderLoop(() => {
   // Local players drawn as figures (third person, or seen by another seat) follow their predicted
   // state, not the delayed server one. Board hops stay on the server path.
   const split = seats.length > 1;
+  // the spectator PiP looks out of someone else's eyes: the local player must be visible in it
+  const pipOn = pip.shown && !split;
   for (const s of seats) {
     const st = s.me?.state;
-    if (!st || !views.has(s.myId) || !(s.thirdPerson || (split && st.mode !== MODE_SCRIPTED))) continue;
+    if (!st || !views.has(s.myId) || !(s.thirdPerson || ((split || pipOn) && st.mode !== MODE_SCRIPTED))) continue;
     const rp = s.renderPos;
     views.set(s.myId, {
       x: rp.x, y: rp.y, z: rp.z, vx: st.vx, vy: st.vy, vz: st.vz, yaw: st.yaw, pitch: st.pitch,
@@ -783,7 +787,7 @@ engine.runRenderLoop(() => {
     });
   }
   /** is this player's figure drawn at all (a local first-person player alone on screen: no) */
-  const drawn = (id: number) => { const s = seatOf(id); return !s || ceremony.active || s.thirdPerson || split; };
+  const drawn = (id: number) => { const s = seatOf(id); return !s || ceremony.active || s.thirdPerson || split || pipOn; };
   for (const [id, v] of views) {
     if (!drawn(id)) continue;
     if (v.mode === MODE_SPECTATE) continue; // spectators are invisible

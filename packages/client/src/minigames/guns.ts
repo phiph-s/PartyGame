@@ -1,7 +1,7 @@
 import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, Vector3, type Scene } from '@babylonjs/core';
 import { coneDir, rayCapsule, type Vec3 } from '@party/shared/items.ts';
 import { Spring } from '@party/shared/spring.ts';
-import { GUN, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@party/shared/minigames/guns.ts';
+import { GUN, W_MG, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@party/shared/minigames/guns.ts';
 import type { Figure } from '../figure.ts';
 import { createHeldItemModel } from '../rig.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } from './types.ts';
@@ -119,7 +119,7 @@ export class GunView {
 
   private heldGuns(): (Mesh | null)[] {
     const s = this.scene!;
-    const guns = [createHeldItemModel(s, 'rifle'), createHeldItemModel(s, 'shotgun')];
+    const guns = [createHeldItemModel(s, 'rifle'), createHeldItemModel(s, 'shotgun'), createHeldItemModel(s, 'mg')];
     for (const g of guns) if (g) { g.isPickable = false; g.scaling.setAll(1.6); g.setEnabled(false); this.gunMeshes.push(g); }
     return guns;
   }
@@ -153,8 +153,8 @@ export class GunView {
       if (ctx.isLocal(ev.id)) return true; // predicted by that seat (its tracers are world effects: every view sees them)
       const col = Color3.FromHexString(this.o.color(ctx, ev.id));
       const o = { x: ev.o[0], y: ev.o[1] - 0.18, z: ev.o[2] };
-      for (const r of ev.r) ctx.effects.tracer(o, { x: r[0], y: r[1], z: r[2] }, r[3], col, ev.w === W_SHOTGUN ? 0.12 : 0.22);
-      ctx.audio.play(ev.w === W_SHOTGUN ? 'shotgun' : 'rifle', { at: o, gain: 0.55 });
+      for (const r of ev.r) ctx.effects.tracer(o, { x: r[0], y: r[1], z: r[2] }, r[3], col, ev.w === W_SHOTGUN ? 0.12 : ev.w === W_MG ? 0.12 : 0.22);
+      ctx.audio.play(ev.w === W_SHOTGUN ? 'shotgun' : 'rifle', { at: o, gain: ev.w === W_MG ? 0.32 : 0.55, pitch: ev.w === W_MG ? 1.3 + Math.random() * 0.1 : 1 });
       return true;
     }
     if (ev.k === 'h' && ev.v !== undefined && (ev.d ?? 0) > 0 && (!ctx.isLocal(ev.v) || split)) {
@@ -220,7 +220,7 @@ export class GunSeat {
   private popups: Popup[] = [];
   private mats: StandardMaterial[] = [];
   private owned: Mesh[] = [];
-  private vm: (Mesh | null)[] = [null, null];
+  private vm: (Mesh | null)[] = [null, null, null];
   private recoil = new Spring(6, 0.45, 0);
   private pop = new Spring(7, 0.55, 1);
   private localWeapon: number;
@@ -298,7 +298,7 @@ export class GunSeat {
     const g = this.vm[w];
     if (!g || !g.isEnabled()) return null;
     g.computeWorldMatrix(true);
-    const p = Vector3.TransformCoordinates(new Vector3(0, 0.03, w === W_RIFLE ? 0.63 : 0.42), g.getWorldMatrix());
+    const p = Vector3.TransformCoordinates(new Vector3(0, 0.03, w === W_RIFLE ? 0.63 : w === W_MG ? 0.6 : 0.42), g.getWorldMatrix());
     return { x: p.x, y: p.y, z: p.z };
   }
 
@@ -335,9 +335,9 @@ export class GunSeat {
 
   mount(ctx: SeatContext) {
     const s = ctx.scene;
-    for (const w of [W_RIFLE, W_SHOTGUN]) {
+    for (const w of [W_RIFLE, W_SHOTGUN, W_MG]) {
       if (!this.o.loadout.includes(w)) continue;
-      const g = createHeldItemModel(s, w === W_RIFLE ? 'rifle' : 'shotgun');
+      const g = createHeldItemModel(s, w === W_RIFLE ? 'rifle' : w === W_MG ? 'mg' : 'shotgun');
       if (!g) continue;
       ctx.attachViewmodel(g);
       g.setEnabled(false);
@@ -412,7 +412,7 @@ export class GunSeat {
     }
     if (ev.k === 'k' && ev.v !== undefined) {
       if (ev.by !== undefined && this.o.killFeed !== false) {
-        const icon = ev.hd ? '🎯' : ev.w === W_SHOTGUN ? '💥' : '🔫';
+        const icon = ev.hd ? '🎯' : ev.w === W_SHOTGUN ? '💥' : ev.w === W_MG ? '🔥' : '🔫';
         this.addFeed(`${this.nameHtml(ctx, ev.by)} ${icon} ${this.nameHtml(ctx, ev.v)}`);
       }
       if (ev.v === me) {
@@ -481,18 +481,20 @@ export class GunSeat {
     const m = this.muzzle(w) ?? { x: o.x, y: o.y - 0.15, z: o.z };
     const col = Color3.FromHexString(this.o.color(ctx, ctx.myId)).scale(1.2);
     for (let i = 0; i < wd.pellets; i++) {
-      const d = wd.pellets > 1 ? coneDir(dir, wd.spread, Math.random) : dir;
+      const d = wd.pellets > 1 || wd.spread > 0 ? coneDir(dir, wd.spread * (this.aimK > 0.5 ? 0.6 : 1), Math.random) : dir;
       const r = this.localRay(ctx, o, d, wd.range);
       // tracer from the muzzle to where the eye ray ends
       const ex = o.x + d.x * r.len, ey = o.y + d.y * r.len, ez = o.z + d.z * r.len;
       const tx = ex - m.x, ty = ey - m.y, tz = ez - m.z, tl = Math.hypot(tx, ty, tz) || 1;
       ctx.effects.tracer(m, { x: tx / tl, y: ty / tl, z: tz / tl }, tl, col, w === W_SHOTGUN ? 0.1 : 0.2);
-      if (r.world && (w === W_RIFLE || i % 2 === 0)) ctx.effects.impactWorld(o, d, r.len);
+      if (r.world && (w !== W_SHOTGUN || i % 2 === 0)) ctx.effects.impactWorld(o, d, r.len);
     }
     const heavy = this.o.heavyRifle && w === W_RIFLE;
-    ctx.audio.play(w === W_SHOTGUN ? 'shotgun' : 'rifle', { gain: 0.9, pitch: heavy ? 0.85 : 1 });
-    this.recoil.impulse((w === W_SHOTGUN ? 22 : heavy ? 20 : 12) * (this.aimK > 0.5 ? 0.6 : 1));
-    if (w === W_SHOTGUN) ctx.rumble(0.55, 0.5, 130);
+    if (w === W_MG) ctx.audio.play('rifle', { gain: 0.55, pitch: 1.28 + Math.random() * 0.1 });
+    else ctx.audio.play(w === W_SHOTGUN ? 'shotgun' : 'rifle', { gain: 0.9, pitch: heavy ? 0.85 : 1 });
+    this.recoil.impulse((w === W_SHOTGUN ? 22 : heavy ? 20 : w === W_MG ? 5 : 12) * (this.aimK > 0.5 ? 0.6 : 1));
+    if (w === W_MG) ctx.rumble(0.16, 0.3, 70);
+    else if (w === W_SHOTGUN) ctx.rumble(0.55, 0.5, 130);
     else if (heavy) ctx.rumble(0.45, 0.35, 120);
     else ctx.rumble(0.06, 0.3, 45);
   }
@@ -506,12 +508,14 @@ export class GunSeat {
     const dead = this.isDead(ctx, ctx.myId);
     // ---- viewmodel + aiming ----
     const w = this.weapon(ctx);
+    // full auto: keep firing while the button is held (the press itself comes through action())
+    if (playing && !dead && this.o.weapon(w).auto && ctx.fireHeld()) this.action(ctx, 'fire');
     const aimWanted = ctx.aiming() && playing && !dead && t >= this.switchUntil;
     this.aimK = Math.max(0, Math.min(1, this.aimK + (aimWanted ? dt : -dt) / 0.12));
-    const scope = w === W_RIFLE ? this.aimK : 0, ads = w === W_SHOTGUN ? this.aimK : 0;
+    const scope = w === W_RIFLE ? this.aimK : 0, ads = w !== W_RIFLE ? this.aimK : 0;
     const r = this.recoil.update(dt), pp = Math.max(0.01, this.pop.update(dt));
     const view = ctx.view();
-    for (const ww of [W_RIFLE, W_SHOTGUN]) {
+    for (const ww of [W_RIFLE, W_SHOTGUN, W_MG]) {
       const g = this.vm[ww];
       if (!g) continue;
       const show = ww === w && !dead && meta.stage !== 'results' && scope < 0.85;
@@ -519,7 +523,7 @@ export class GunSeat {
       if (!show) continue;
       ctx.gunInHand();
       const k = ww === W_RIFLE ? scope : ads;
-      const adsY = ww === W_RIFLE ? -0.118 : -0.165;
+      const adsY = ww === W_RIFLE ? -0.118 : ww === W_MG ? -0.15 : -0.165;
       g.position.set(0.2 * (1 - k) * view.vmX, -0.19 * (1 - k) * view.vmY + adsY * k - (1 - pp) * 0.25 + r * 0.004, 0.38 - k * 0.06 - r * 0.02);
       g.rotation.set(-r * 0.05, -0.06 * (1 - k), 0);
     }
@@ -620,7 +624,7 @@ export class GunSeat {
     for (const p of this.popups) p.tex.dispose();
     this.owned.length = 0; this.mats.length = 0; this.popups.length = 0;
     this.marks.clear(); this.feed.length = 0;
-    this.vm[0] = this.vm[1] = null;
+    this.vm[0] = this.vm[1] = this.vm[2] = null;
     this.root?.remove();
     this.root = null;
     ctx?.hotbar(null);
