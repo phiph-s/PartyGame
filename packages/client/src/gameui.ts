@@ -75,6 +75,9 @@ export class GameUI {
   /** minigame vote: option index that won (shown until the vote card closes) */
   private mgVoteWon = -1;
   private lastMgKey = '';
+  /** countdown elements stay alive so their animations don't restart every second */
+  private mgTimer = el('div', 'timer');
+  private mgCount = el('div', 'count');
   private lastStage = '';
   private lastVoteKey = '';
   /** end phase: show the results panel only after the ceremony reveal */
@@ -128,7 +131,7 @@ export class GameUI {
   setRoster(players: PlayerInfo[], myId: number) {
     this.roster = new Map(players.map((p) => [p.id, p]));
     this.myId = myId;
-    this.lastCardsKey = this.lastPanelKey = '';
+    this.lastCardsKey = this.lastPanelKey = this.lastMgKey = '';
   }
 
   setView(v: GameView) {
@@ -426,7 +429,15 @@ export class GameUI {
     if (!m) { this.lastMgKey = ''; return; }
     const info = getMinigame(m.id)?.info;
     const secs = Math.ceil(this.mgLeft() / 1000);
-    const key = JSON.stringify([m.stage, m.scores, m.out, m.status, m.ranking, secs, this.mgHud]);
+    if (m.stage === 'play') {
+      const text = `${info?.icon ?? ''} ${secs}s`;
+      if (this.mgTimer.textContent !== text) this.mgTimer.textContent = text;
+      this.mgTimer.classList.toggle('urgent', secs <= 5);
+    } else if (m.stage === 'intro') {
+      const text = secs > 0 ? `Los in ${secs}` : 'Los!';
+      if (this.mgCount.textContent !== text) this.mgCount.textContent = text;
+    }
+    const key = JSON.stringify(m.stage === 'play' ? [m.id, m.stage, m.scores, m.out, m.status, this.mgHud] : [m.id, m.stage, m.ranking]);
     if (key === this.lastMgKey) return;
     this.lastMgKey = key;
     if (m.stage === 'play') {
@@ -439,8 +450,9 @@ export class GameUI {
         row.append(el('span', 'n', this.name(id)), el('span', 's', out ? '✖' : `${m.scores[id] ?? 0}`));
         board.append(row);
       }
-      this.mgTop.replaceChildren(
-        el('div', 'timer' + (secs <= 5 ? ' urgent' : ''), `${info?.icon ?? ''} ${secs}s`),
+      while (this.mgTop.lastChild && this.mgTop.lastChild !== this.mgTimer) this.mgTop.lastChild.remove();
+      if (!this.mgTimer.parentNode) this.mgTop.append(this.mgTimer);
+      this.mgTop.append(
         ...(m.status ? [hintEl('div', 'status', m.status)] : []),
         ...(this.mgHud ? [hintEl('div', 'hudline', this.mgHud)] : []),
         board,
@@ -452,7 +464,7 @@ export class GameUI {
         el('div', 'title', info?.name ?? m.id),
         el('div', 'desc', info?.description ?? ''),
         hintEl('div', 'controls', info?.controls ?? ''),
-        el('div', 'count', secs > 0 ? `Los in ${secs}` : 'Los!'),
+        this.mgCount,
       );
     } else {
       const list = el('ol');
