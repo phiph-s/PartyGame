@@ -35,7 +35,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   medkit: { id: 'medkit', name: 'Medikit', icon: '🩹', price: 4, aim: 'none', desc: 'Heilt 15 Leben.' },
   tornado: { id: 'tornado', name: 'Tornado', icon: '🌪️', price: 6, aim: 'none', desc: 'Weht die Trophäe auf ein anderes Feld.' },
   boomerang: { id: 'boomerang', name: 'Bumerang', icon: '🪃', price: 7, aim: 'ray', desc: 'Fliegt durch alle durch und zurück. Klaut je 4 🪙 hin und zurück.' },
-  mgChoice: { id: 'mgChoice', name: 'Spielwahl', icon: '🎮', price: 5, aim: 'none', desc: 'Du bestimmst das nächste Minigame (Wahl aus 3).' },
+  mgChoice: { id: 'mgChoice', name: 'Spielwahl', icon: '🎮', price: 5, aim: 'none', desc: 'Du bestimmst das nächste Minigame (Wahl aus 4).' },
   roam: { id: 'roam', name: 'Streifzug', icon: '🧭', price: 6, aim: 'none', desc: 'Lauf 20 s frei über die Insel und setz von dort noch ein Item ein. Danach zurück aufs Feld.' },
   rocket: { id: 'rocket', name: 'Boostrakete', icon: '🚀', price: 8, aim: 'none', desc: 'Schießt dich bis zu 6 Felder auf dem kürzesten Weg Richtung Trophäe.' },
   radio: { id: 'radio', name: 'Kofferradio', icon: '📻', price: 3, aim: 'none', desc: 'Dreh am Senderrad: Die ganze Insel hört deinen Sender.' },
@@ -80,7 +80,7 @@ export const ITEM_RULES = {
   rocket: { tiles: 6 },
   /** Streifzug: free walking time; using one more item (or Q / B, or the time) ends it back on the tile */
   roam: { seconds: 20 },
-  shopOffers: 3,
+  shopOffers: 4,
 } as const;
 
 /** Aim range of an item in meters (0 = no aiming). */

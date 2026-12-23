@@ -531,7 +531,7 @@ export class GameUI {
     }
   }
 
-  /** Minigame vote (everyone, 2 options) or Spielwahl (one chooser, 3 options). Keys 1-3 / D-pad. */
+  /** Minigame vote (everyone, 3 options) or Spielwahl (one chooser, 4 options). Keys 1-4 / D-pad. */
   private updateMgVote(v: GameView) {
     const mv = v.mgVote;
     if (!mv) {

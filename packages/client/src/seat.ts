@@ -416,14 +416,14 @@ export class Seat {
         audio.play('click');
       }
     }
-    // minigame vote / Spielwahl: 1-3 (D-pad) picks an option
+    // minigame vote / Spielwahl: keys 1-4 or D-pad pick an option
     const mv = g.mgVote;
     let voteUsed = false;
     if (mv && (mv.chooser >= 0 ? mv.chooser === myId : g.players.some((p) => p.id === myId))) {
       const n = mv.options.length, key = mv.options.join(',');
       if (key !== this.voteKey) { this.voteKey = key; this.voteSel = mv.votes[myId] ?? 0; }
       const vote = (i: number) => { if (mv.votes[myId] !== i) { net.sendGame({ a: 'mgVote', choice: i }); audio.play('select'); } };
-      // keys 1-3 vote directly; the D-pad only moves the cursor, A confirms it
+      // keys 1-4 vote directly; the D-pad only moves the cursor, A confirms it
       if (e.slot >= 0 && e.slot < n && !e.slotPad) { this.voteSel = e.slot; vote(e.slot); voteUsed = true; }
       if (e.nav && e.slotPad && n) { this.voteSel = (this.voteSel + e.nav + n) % n; audio.play('click'); voteUsed = true; }
       else if (e.slotPad) voteUsed = true; // D-pad up/down: no direct pick

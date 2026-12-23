@@ -1256,7 +1256,7 @@ export class Game {
     const chooser = v.mgChooser >= 0 && this.host.isConnected(v.mgChooser) && this.players.has(v.mgChooser) ? v.mgChooser : -1;
     v.mgChooser = -1;
     const voters = () => [...this.players.keys()].filter((id) => this.host.isConnected(id));
-    const options = this.minigameOptions(chooser >= 0 ? 3 : 2);
+    const options = this.minigameOptions(chooser >= 0 ? 4 : 3);
     let pick = options[0];
     if (options.length > 1 && voters().length > 0) {
       const mv = { options, votes: {} as Record<number, number>, chooser };

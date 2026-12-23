@@ -182,7 +182,7 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   t.g.handle(t.target, { a: 'mgVote', choice: 0 });
   t.g.handle(t.shooter, { a: 'mgVote', choice: 2 });
   for (let i = 0; i < 400; i++) { const r = f.next(); if (r.done) break; }
-  check('Spielwahl: chooser picks 1 of 3', mv?.options.length === 3 && mv.chooser === t.shooter && t.g.chosenMinigame === mv.options[2] && mv.votes[t.target] === undefined,
+  check('Spielwahl: chooser picks 1 of 4', mv?.options.length === 4 && mv.chooser === t.shooter && t.g.chosenMinigame === mv.options[2] && mv.votes[t.target] === undefined,
     `options ${mv?.options} chosen ${t.g.chosenMinigame}`);
   check('chooser consumed', t.g.view.mgChooser === -1 && t.g.view.mgVote === null); }
 { const t = setup(5);
@@ -192,7 +192,7 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   t.g.handle(t.target, { a: 'mgVote', choice: 7 }); // invalid: ignored
   let steps = 0; for (; steps < 2000; steps++) { const r = f.next(); if (r.done) break; }
   t.run(1); // flush queued events
-  check('vote between 2, majority wins', mv?.options.length === 2 && mv.chooser === -1 && t.g.chosenMinigame === mv.options[1] && pick(t.events, 'mgChosen')[0]?.index === 1,
+  check('vote between 3, majority wins', mv?.options.length === 3 && mv.chooser === -1 && t.g.chosenMinigame === mv.options[1] && pick(t.events, 'mgChosen')[0]?.index === 1,
     `options ${mv?.options} chosen ${t.g.chosenMinigame}`); }
 { const t = setup(5); const v = t.g.view;
   const start = t.P(t.shooter).tile;
