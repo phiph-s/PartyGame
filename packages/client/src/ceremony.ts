@@ -4,6 +4,7 @@ import {
 } from '@babylonjs/core';
 import { PODIUM_HEIGHTS, podiumBlockX, STAGE } from '@party/shared/ceremony.ts';
 import { damp } from '@party/shared/spring.ts';
+import { faceTint } from './world/environment.ts';
 
 /*
  * Award ceremony: a floating stage with a podium (the server puts the players on it),
@@ -17,8 +18,9 @@ function colorMesh(m: Mesh, hex: string, vary = 0.06) {
   m.convertToFlatShadedMesh();
   const c = Color3.FromHexString(hex);
   const n = m.getTotalVertices(), col = new Float32Array(n * 4);
+  const nrm = m.getVerticesData(VertexBuffer.NormalKind)!;
   for (let i = 0; i < n; i++) {
-    const k = 1 + ((((Math.floor(i / 3) * 2654435761) >>> 0) / 4294967296) - 0.5) * vary;
+    const k = 1 + (faceTint(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) - 0.5) * vary;
     col.set([c.r * k, c.g * k, c.b * k, 1], i * 4);
   }
   m.setVerticesData(VertexBuffer.ColorKind, col);

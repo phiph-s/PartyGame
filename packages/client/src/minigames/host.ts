@@ -6,6 +6,8 @@ import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigame
 import { SEAT_LAYERS, SEAT_VIEWMODEL_LAYERS } from '../rig.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, MinigameView, SeatContext, SeatView } from './types.ts';
 import { MINIGAME_VIEWS } from './index.ts';
+import { faceTint } from '../world/environment.ts';
+import { fancy } from '../gfx/quality.ts';
 
 type CtxBase = Omit<MgViewContext, 'def' | 'arena' | 'meshes' | 'meta' | 'playTime' | 'locals' | 'isLocal' | 'hideFor'>;
 
@@ -85,6 +87,8 @@ export class MinigameHost {
     this.mat = new StandardMaterial('arenaMat', scene);
     this.mat.diffuseColor = Color3.White();
     this.mat.specularColor = new Color3(0.08, 0.08, 0.08);
+    // fancy levels have darker shadows: lift the sides facing away from the sun
+    if (fancy) this.mat.ambientColor = new Color3(0.5, 0.5, 0.5);
   }
 
   /** a local player got eliminated in the running minigame */
@@ -312,9 +316,10 @@ export class MinigameHost {
       m.convertToFlatShadedMesh();
       const c = Color3.FromHexString(o.color);
       const n = m.getTotalVertices(), col = new Float32Array(n * 4);
+      const nrm = m.getVerticesData(VertexBuffer.NormalKind)!;
       for (let v = 0; v < n; v++) {
-        // faces facing up a bit brighter, sides darker: reads well from above
-        const k = 0.92 + ((Math.floor(v / 3) * 2654435761) >>> 0) / 4294967296 * 0.12;
+        // each face a slightly different shade: reads well from above
+        const k = 0.92 + faceTint(nrm[v * 3], nrm[v * 3 + 1], nrm[v * 3 + 2]) * 0.12;
         col.set([c.r * k, c.g * k, c.b * k, 1], v * 4);
       }
       m.setVerticesData(VertexBuffer.ColorKind, col);

@@ -1,6 +1,7 @@
 import { Color3, MeshBuilder, StandardMaterial, VertexBuffer, type Mesh } from '@babylonjs/core';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { CC_COLORS, CC_NAMES } from '@party/shared/minigames/colorchaos.ts';
+import { faceTint } from '../world/environment.ts';
 import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 interface CcState { c: number[]; a: number; e: number; d: number; r: number; p: 'cd' | 'drop' | 'pause' }
@@ -61,7 +62,8 @@ export function createColorchaosView(): MinigameView {
         const nrm = m?.getVerticesData(VertexBuffer.NormalKind);
         for (let v = 0; v < n; v++) {
           const ny = nrm ? nrm[v * 3 + 1] : 1;
-          s[v] = (ny > 0.5 ? 1 : 0.72) * (0.95 + (((Math.floor(v / 3) + k * 7) * 2654435761) >>> 0) / 4294967296 * 0.08);
+          const tint = nrm ? faceTint(nrm[v * 3], ny, nrm[v * 3 + 2]) : 0;
+          s[v] = (ny > 0.5 ? 1 : 0.72) * (0.95 + ((tint + k * 0.618) % 1) * 0.08);
         }
         shade.push(s);
         const b = new Float32Array(n * 4);

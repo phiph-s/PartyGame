@@ -12,7 +12,7 @@ import { createGrass } from '../gfx/grass.ts';
 import { createFoliage, type Foliage } from '../gfx/foliage.ts';
 import { createSky } from '../gfx/sky.ts';
 import { fancy, ultra } from '../gfx/quality.ts';
-import { createUltraPost } from '../gfx/post.ts';
+import { createAmbientOcclusion } from '../gfx/post.ts';
 import { BoardView } from './board.ts';
 import { createMapView, type MapView } from './maps/index.ts';
 
@@ -50,12 +50,18 @@ const KIND_COLORS: Record<string, string> = {
  * brightness, so neither face shading nor shadows show.
  */
 const LIGHT = fancy
-  ? { ambient: 0.75, hemi: 0.95, sun: 0.58, exposure: 1.1 }
+  ? { ambient: 0.85, hemi: 1.25, sun: 0.52, exposure: 1.08 }
   : { ambient: 1, hemi: 1, sun: 1, exposure: 1 };
 
 function hash(n: number) {
   const s = Math.sin(n * 127.1) * 43758.5453;
   return s - Math.floor(s);
+}
+
+/** 0..1 from a face normal: both triangles of a flat face get the same tint (no diagonal seam) */
+export function faceTint(nx: number, ny: number, nz: number) {
+  const k = Math.imul(Math.round(nx * 16) + 37, 73856093) ^ Math.imul(Math.round(ny * 16) + 41, 19349663) ^ Math.imul(Math.round(nz * 16) + 43, 83492791);
+  return (Math.imul(k ^ (k >>> 13), 1274126177) >>> 0) / 4294967296;
 }
 
 /** Flat-shade a mesh and paint per-face color with slight variation. */
@@ -68,7 +74,7 @@ export function paint(mesh: Mesh, color: Color3 | ((faceY: number, faceNy: numbe
   for (let f = 0; f < n / 3; f++) {
     const i = f * 3;
     const c = typeof color === 'function' ? color((pos[i * 3 + 1] + pos[i * 3 + 4] + pos[i * 3 + 7]) / 3, nrm[i * 3 + 1], f) : color;
-    const k = 1 + (hash(f + n) - 0.5) * 2 * vary;
+    const k = 1 + (faceTint(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) - 0.5) * 2 * vary;
     for (let v = 0; v < 3; v++) {
       colors.set([c.r * k, c.g * k, c.b * k, 1], (i + v) * 4);
     }
@@ -293,14 +299,15 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
   });
   const water = createWater(scene, waterOpts(initial, getMap(initial.mapId).env));
 
-  // ultra: ambient occlusion + sun shafts run first, the pipeline tonemaps their output
-  const ultraPost = ultra ? createUltraPost(scene, cameras) : null;
+  // ultra: ambient occlusion runs first, the pipeline tonemaps its output
+  const ao = ultra ? createAmbientOcclusion(scene, cameras) : null;
   // Post: MSAA, ACES, a touch of bloom and contrast, soft vignette.
   const pp = new DefaultRenderingPipeline('pp', true, scene, cameras);
   pp.samples = 4;
   pp.fxaaEnabled = false;
   pp.bloomEnabled = true;
-  pp.bloomThreshold = 0.82;
+  // fancy: only the sun and glows bloom (a threshold inside the sky gradient would draw an edge in it)
+  pp.bloomThreshold = fancy ? 1.15 : 0.82;
   pp.bloomKernel = 48;
   pp.bloomScale = 0.5;
   pp.imageProcessingEnabled = true;
@@ -338,7 +345,7 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     gfxEnv.skyTop.copyFrom(hex(env.skyTop));
     gfxEnv.skyHorizon.copyFrom(hex(env.skyHorizon));
     gfxEnv.ground.copyFrom(hex(env.hemiGround));
-    if (gfxSky) gfxSky.apply(fog, env.clouds);
+    if (gfxSky) gfxSky.apply(fog);
     else {
       skyMat.unfreeze();
       skyMat.emissiveTexture?.dispose();
@@ -423,7 +430,7 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     get level() { return level; },
     setLevel,
     /** split-screen: post-processing for a camera created later (seat / overview camera) */
-    addCamera(cam: Camera) { ultraPost?.attach(cam); pp.addCamera(cam); },
+    addCamera(cam: Camera) { ao?.attach(cam); pp.addCamera(cam); },
     /**
      * Post-process targets of `cam` sized to its viewport instead of the whole canvas, so a
      * split-screen view only shades its own pixels. Cheap; call every frame (the pipeline may rebuild).
@@ -443,7 +450,6 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
       sunShadow.update();
       grass?.update(scene.activeCameras?.length ? scene.activeCameras : [scene.activeCamera!]);
       water.update(dt);
-      gfxSky?.update();
       cloudPivot.rotation.y += dt * 0.004;
       view?.update(dt, t);
     },

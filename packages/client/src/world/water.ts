@@ -40,42 +40,6 @@ void main() {
   gl_Position = viewProjection * vec4(p, 1.0);
 }`;
 
-/*
- * High/ultra: fine ripples (gradient of two drifting noise layers) bend the facet normal, the sky
- * is mirrored along the reflected ray and the sun glitters on the ripple crests.
- */
-const RIPPLE_GLSL = `
-float rHash(vec2 p) {
-  vec3 q = fract(vec3(p.xyx) * 0.1031);
-  q += dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-/** value noise gradient */
-vec2 rGrad(vec2 x) {
-  vec2 i = floor(x), f = fract(x);
-  vec2 u = f * f * (3.0 - 2.0 * f), du = 6.0 * f * (1.0 - f);
-  float a = rHash(i), b = rHash(i + vec2(1.0, 0.0)), c = rHash(i + vec2(0.0, 1.0)), d = rHash(i + vec2(1.0, 1.0));
-  return du * (vec2(b - a, c - a) + (a - b - c + d) * u.yx);
-}`;
-
-const RIPPLE_WGSL = `
-fn rHash(p: vec2f) -> f32 {
-  var q = fract(vec3f(p.xyx) * 0.1031);
-  q = q + dot(q, q.yzx + 33.33);
-  return fract((q.x + q.y) * q.z);
-}
-fn rGrad(x: vec2f) -> vec2f {
-  let i = floor(x);
-  let f = fract(x);
-  let u = f * f * (3.0 - 2.0 * f);
-  let du = 6.0 * f * (1.0 - f);
-  let a = rHash(i);
-  let b = rHash(i + vec2f(1.0, 0.0));
-  let c = rHash(i + vec2f(0.0, 1.0));
-  let d = rHash(i + vec2f(1.0, 1.0));
-  return du * (vec2f(b - a, c - a) + (a - b - c + d) * u.yx);
-}`;
-
 const GLSL_FRAG = `
 precision highp float;
 varying vec3 vWorld;
@@ -88,7 +52,7 @@ uniform vec3 deepColor;
 uniform vec3 skyColor;
 uniform vec3 fogColor;
 uniform vec2 fogRange;
-${fancy ? RIPPLE_GLSL + 'uniform vec3 skyTopColor;\nuniform vec3 sunColor;' : ''}
+${fancy ? '// high/ultra: the sky mirrored along the reflected ray, sun glints on the facets\nuniform vec3 skyTopColor;\nuniform vec3 sunColor;' : ''}
 void main() {
   vec3 n = normalize(cross(dFdx(vWorld), dFdy(vWorld)));
   if (n.y < 0.0) n = -n;
@@ -98,15 +62,14 @@ void main() {
   col *= 0.72 + 0.38 * max(dot(n, sunDir), 0.0);
   float fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
 ${fancy ? `
-  float far = clamp(1.0 - length(cameraPosition - vWorld) / 120.0, 0.12, 1.0);
-  vec2 g = rGrad(vWorld.xz * 1.15 + vec2(time * 0.55, time * 0.3)) + rGrad(vWorld.xz * 2.7 - vec2(time * 0.45, -time * 0.7)) * 0.6;
-  n = normalize(n + vec3(-g.x, 0.0, -g.y) * 0.16 * far);
+  // far away the facets are smaller than pixels and alias into stripes: calm them
+  n = normalize(mix(n, vec3(0.0, 1.0, 0.0), smoothstep(25.0, 110.0, length(cameraPosition - vWorld))));
   vec3 r = reflect(-v, n);
   vec3 mirrored = mix(skyColor, skyTopColor, smoothstep(0.0, 0.3, r.y));
   fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
   col = mix(col, mirrored, clamp(0.05 + fres * 0.62, 0.0, 0.62));
   float rs = max(dot(r, sunDir), 0.0);
-  col += sunColor * (pow(rs, 700.0) * 9.0 + pow(rs, 60.0) * 0.22);` : `
+  col += sunColor * (pow(rs, 500.0) * 5.0 + pow(rs, 60.0) * 0.2);` : `
   col = mix(col, skyColor, fres * 0.45);
   vec3 hv = normalize(sunDir + v);
   col += vec3(1.0, 0.95, 0.85) * pow(max(dot(n, hv), 0.0), 120.0) * 1.6;`}
@@ -152,7 +115,7 @@ uniform deepColor : vec3<f32>;
 uniform skyColor : vec3<f32>;
 uniform fogColor : vec3<f32>;
 uniform fogRange : vec2<f32>;
-${fancy ? RIPPLE_WGSL + '\nuniform skyTopColor : vec3<f32>;\nuniform sunColor : vec3<f32>;' : ''}
+${fancy ? 'uniform skyTopColor : vec3<f32>;\nuniform sunColor : vec3<f32>;' : ''}
 @fragment
 fn main(input : FragmentInputs) -> FragmentOutputs {
   let w = fragmentInputs.vWorld;
@@ -165,14 +128,12 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
   col = col * (0.72 + 0.38 * max(dot(n, uniforms.sunDir), 0.0));
   let fres = pow(1.0 - max(dot(n, v), 0.0), 4.0);
 ${fancy ? `
-  let far = clamp(1.0 - length(cam - w) / 120.0, 0.12, 1.0);
-  let g = rGrad(w.xz * 1.15 + vec2f(uniforms.time * 0.55, uniforms.time * 0.3)) + rGrad(w.xz * 2.7 - vec2f(uniforms.time * 0.45, -uniforms.time * 0.7)) * 0.6;
-  n = normalize(n + vec3<f32>(-g.x, 0.0, -g.y) * 0.16 * far);
+  n = normalize(mix(n, vec3<f32>(0.0, 1.0, 0.0), smoothstep(25.0, 110.0, length(cam - w))));
   let r = reflect(-v, n);
   let mirrored = mix(uniforms.skyColor, uniforms.skyTopColor, smoothstep(0.0, 0.3, r.y));
   col = mix(col, mirrored, clamp(0.05 + pow(1.0 - max(dot(n, v), 0.0), 4.0) * 0.62, 0.0, 0.62));
   let rs = max(dot(r, uniforms.sunDir), 0.0);
-  col = col + uniforms.sunColor * (pow(rs, 700.0) * 9.0 + pow(rs, 60.0) * 0.22);` : `
+  col = col + uniforms.sunColor * (pow(rs, 500.0) * 5.0 + pow(rs, 60.0) * 0.2);` : `
   col = mix(col, uniforms.skyColor, fres * 0.45);
   let hv = normalize(uniforms.sunDir + v);
   col = col + vec3<f32>(1.0, 0.95, 0.85) * pow(max(dot(n, hv), 0.0), 120.0) * 1.6;`}

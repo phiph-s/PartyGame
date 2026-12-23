@@ -5,6 +5,7 @@ import { shortestPath, STALL, stallPose, TILE_RADIUS, tileOutward, type BoardDef
 import { levelSurface, type Level } from '@party/shared/level.ts';
 import { damp, Spring } from '@party/shared/spring.ts';
 import { createDieMesh } from './dice.ts';
+import { faceTint } from './environment.ts';
 
 const hex = (h: string) => Color3.FromHexString(h);
 export const TILE_COLORS: Record<TileType, Color3> = {
@@ -59,10 +60,10 @@ const STONE_DARK = hex('#8e877b');
 
 function paintFlat(mesh: Mesh, c: Color3, vary = 0.06) {
   mesh.convertToFlatShadedMesh();
-  const n = mesh.getTotalVertices();
+  const n = mesh.getTotalVertices(), nrm = mesh.getVerticesData(VertexBuffer.NormalKind)!;
   const colors = new Float32Array(n * 4);
   for (let i = 0; i < n; i++) {
-    const k = 1 + (((Math.floor(i / 3) * 2654435761) >>> 0) / 4294967296 - 0.5) * 2 * vary;
+    const k = 1 + (faceTint(nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2]) - 0.5) * 2 * vary;
     colors.set([c.r * k, c.g * k, c.b * k, 1], i * 4);
   }
   mesh.setVerticesData(VertexBuffer.ColorKind, colors);

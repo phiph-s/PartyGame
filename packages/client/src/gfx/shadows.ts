@@ -22,15 +22,9 @@ const HALF = 48;
 
 export function createSunShadow(scene: Scene, sun: DirectionalLight) {
   const shadow = new ShadowGenerator(quality === 'low' ? 2048 : 4096, sun);
-  if (quality === 'ultra') {
-    // contact hardening: sharp where things touch, softer with distance
-    shadow.useContactHardeningShadow = true;
-    shadow.contactHardeningLightSizeUVRatio = 0.012;
-    shadow.filteringQuality = ShadowGenerator.QUALITY_HIGH;
-  } else {
-    shadow.usePercentageCloserFiltering = true;
-    shadow.filteringQuality = quality === 'high' ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_MEDIUM;
-  }
+  // plain PCF: smooth edges without the grain of jittered soft-shadow sampling
+  shadow.usePercentageCloserFiltering = true;
+  shadow.filteringQuality = quality === 'low' ? ShadowGenerator.QUALITY_MEDIUM : ShadowGenerator.QUALITY_HIGH;
   shadow.forceBackFacesOnly = true;
   shadow.normalBias = 0;
   shadow.frustumEdgeFalloff = 0.08;

@@ -1,4 +1,4 @@
-import { Camera, Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, UniversalCamera, Vector3, VertexBuffer, type Scene } from '@babylonjs/core';
+import { Camera, Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, UniversalCamera, Vector3, VertexBuffer, VertexData, type Scene } from '@babylonjs/core';
 import type { ItemId } from '@party/shared/items.ts';
 import { EYE_OFFSET, MOVE, SNEAK_EYE_DROP, type CharState } from '@party/shared/movement.ts';
 import { damp, Spring } from '@party/shared/spring.ts';
@@ -39,14 +39,59 @@ export function createHeldItemModel(scene: Scene, item: ItemId | 'mg'): Mesh | n
   return parts ? buildGun(scene, parts, item) : null;
 }
 
+/** Flat-shaded box with beveled edges: the narrow edge facets catch highlights. */
+function chamferBox(scene: Scene, w: number, h: number, d: number): Mesh {
+  const b = Math.min(0.007, Math.min(w, h, d) * 0.22);
+  const half = [w / 2, h / 2, d / 2];
+  /** the corner `s` (signs), on the face across axis `axis` */
+  const at = (s: number[], axis: number) => half.map((e, i) => s[i] * (i === axis ? e : e - b));
+  const tris: number[][][] = [];
+  const quad = (a: number[], p: number[], c: number[], e: number[]) => tris.push([a, p, c], [a, c, e]);
+  const signs = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
+  for (let axis = 0; axis < 3; axis++) {
+    const u = (axis + 1) % 3, v = (axis + 2) % 3;
+    const corner = (sa: number, su: number, sv: number) => { const s = [0, 0, 0]; s[axis] = sa; s[u] = su; s[v] = sv; return s; };
+    for (const side of [-1, 1]) {
+      const [p, q, r, t] = signs.map(([su, sv]) => at(corner(side, su, sv), axis));
+      quad(p, q, r, t);
+    }
+    // the four edges running along this axis
+    for (const [su, sv] of signs) {
+      const lo = corner(-1, su, sv), hi = corner(1, su, sv);
+      quad(at(lo, u), at(hi, u), at(hi, v), at(lo, v));
+    }
+  }
+  for (let i = 0; i < 8; i++) {
+    const s = [i & 1 ? 1 : -1, i & 2 ? 1 : -1, i & 4 ? 1 : -1];
+    tris.push([at(s, 0), at(s, 1), at(s, 2)]);
+  }
+  const positions: number[] = [], normals: number[] = [];
+  for (const [a, p, c] of tris) {
+    let q = p, r = c;
+    const ux = q[0] - a[0], uy = q[1] - a[1], uz = q[2] - a[2], vx = r[0] - a[0], vy = r[1] - a[1], vz = r[2] - a[2];
+    let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    // front faces: cross(b-a, c-a) points into the (convex) box
+    if (nx * (a[0] + q[0] + r[0]) + ny * (a[1] + q[1] + r[1]) + nz * (a[2] + q[2] + r[2]) > 0) [q, r] = [r, q];
+    else { nx = -nx; ny = -ny; nz = -nz; }
+    const l = Math.hypot(nx, ny, nz) || 1;
+    positions.push(...a, ...q, ...r);
+    for (let k = 0; k < 3; k++) normals.push(nx / l, ny / l, nz / l);
+  }
+  const vd = new VertexData();
+  Object.assign(vd, { positions, normals, indices: positions.map((_, i) => i).slice(0, positions.length / 3) });
+  const m = new Mesh('gunPart', scene);
+  vd.applyToMesh(m);
+  return m;
+}
+
 /** Low-poly gun from colored boxes, merged (one draw call). Forward is +Z. */
 function buildGun(scene: Scene, parts: [number, number, number, number, number, number, string][], item: HeldKind): Mesh {
   const all: (FxPart | [number, number, number, number, number, number, string])[] = fancy ? [...parts, ...fxParts(item)] : parts;
   const meshes = all.map(([w, h, d, x, y, z, color, fx = 1]) => {
-    const m = MeshBuilder.CreateBox('gunPart', { width: w, height: h, depth: d }, scene);
+    const m = fancy ? chamferBox(scene, w, h, d) : MeshBuilder.CreateBox('gunPart', { width: w, height: h, depth: d }, scene);
     m.position.set(x, y, z);
     m.bakeCurrentTransformIntoVertices();
-    m.convertToFlatShadedMesh();
+    if (!fancy) m.convertToFlatShadedMesh();
     const c = Color3.FromHexString(color);
     const n = m.getTotalVertices(), col = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b, fx], i * 4); // alpha: effect tag (gfx/held.ts)

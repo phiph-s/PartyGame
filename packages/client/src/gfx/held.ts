@@ -7,12 +7,13 @@ import { gfxEnv } from './env.ts';
 import { ultra } from './quality.ts';
 
 /*
- * High/ultra shader effects on whatever is in your hand (and on the same models held by others):
- * guns glow hot after firing and have a light sweeping over the metal, the magnet crackles, the
- * swap wand swirls plasma, the meteor staff burns, the die shimmers, ...
+ * High/ultra effects on whatever is in your hand (and on the same models held by others): barrels
+ * glow hot after firing, the magnet crackles, the swap wand pulses, the meteor staff burns, the die
+ * shimmers at grazing angles. No surface patterns: parts stay flat colored, the effects are light
+ * (glow, fresnel) and small extra polygons (sparks, shards, embers).
  *
- * Some effects need extra geometry (sparks, shards, embers). Those are extra boxes merged into the
- * model and animated in the vertex shader; the vertex color's alpha says what a vertex is.
+ * Those extra polygons are boxes merged into the model and animated in the vertex shader; the
+ * vertex color's alpha says what a vertex is.
  */
 
 /** vertex alpha: a part that glows / orbits the effect center / rises from it / crackles */
@@ -69,13 +70,14 @@ const WGSL_FRAG = `
   let kind : i32 = i32(uniforms.gfxHeld.x);
   let heat : f32 = uniforms.gfxHeld.y;
   let t : f32 = uniforms.gfxHeld.z;
-  let p : vec3f = fragmentInputs.vGfxPos;
+  let p : vec3f = fragmentInputs.vHeldPos;
   let tag : f32 = fragmentInputs.vColor.a;
   let part : vec3f = fragmentInputs.vColor.rgb;
   let fres : f32 = pow(1.0 - clamp(dot(normalW, viewDirectionW), 0.0, 1.0), 3.0);
   let hi : f32 = max(part.r, max(part.g, part.b));
   let sat : f32 = (hi - min(part.r, min(part.g, part.b))) / max(hi, 0.001);
   let metal : f32 = 1.0 - smoothstep(0.18, 0.45, sat);
+  let beat : f32 = 0.5 + 0.5 * sin(t * 3.0);
   var add : vec3f = vec3f(0.0);
   if (tag > 1.2) {
     // glowing bits (sparks, shards, embers, lights)
@@ -83,41 +85,32 @@ const WGSL_FRAG = `
     if (kind == 6) { pulse = 0.15 + 1.6 * step(0.55, fract(t * 1.4)); }
     color = vec4f(part * 2.1 * pulse, color.a);
   } else if (kind == 1) {
+    // barrel glowing towards the muzzle
     let h : f32 = heat * smoothstep(0.08, 0.5, p.z) * metal;
     add = vec3f(1.0, 0.24, 0.03) * h * h * 1.9 + vec3f(1.0, 0.75, 0.35) * pow(h, 5.0) * 1.3;
-    add += vec3f(0.55, 0.7, 0.9) * (1.0 - smoothstep(0.0, 0.035, abs(fract(t * 0.16) * 2.6 - 0.8 - p.z - p.y * 0.8))) * 0.22 * metal;
-    // brushed steel: fine streaks along the gun + a soft reflection line on the sides
-    let streak : f32 = gfxNoise(vec3f(p.x * 230.0, p.y * 230.0, p.z * 16.0)) - 0.5;
-    color = vec4f(color.rgb * (1.0 + streak * 0.22 * metal), color.a);
-    add += vec3f(0.6, 0.72, 0.9) * exp(-abs(fract(p.y * 9.0 + 0.35 + p.z * 0.35) - 0.5) * 26.0) * (0.05 + 0.05 * fres) * metal;
     // scope lens: coated glass
-    if (part.b > 0.85 && part.r < 0.75) { add += (0.5 + 0.5 * cos(vec3f(0.0, 2.1, 4.2) + fres * 7.0 + t * 0.6)) * (0.25 + fres); }
+    if (part.b > 0.85 && part.r < 0.75) { add += (0.5 + 0.5 * cos(vec3f(0.0, 2.1, 4.2) + vec3f(fres * 7.0 + t * 0.6))) * (0.25 + fres); }
   } else if (kind == 2) {
-    let flick : f32 = 0.5 + 0.5 * gfxNoise(vec3f(t * 14.0, p.x * 40.0, p.z * 30.0));
-    if (part.r > part.b * 1.8) { add = vec3f(0.25, 0.8, 1.0) * pow(max(sin(p.z * 70.0 - t * 11.0), 0.0), 10.0) * 0.9; }
-    else if (p.z > 0.33) { add = vec3f(0.2, 0.75, 1.0) * flick * 0.9; }
+    let flick : f32 = 0.7 + 0.3 * sin(t * 31.0) * sin(t * 17.0);
+    if (part.r > part.b * 1.8) { add = vec3f(0.25, 0.8, 1.0) * fres * 0.6 * flick; }
+    else if (p.z > 0.33) { add = vec3f(0.2, 0.75, 1.0) * flick * 0.8; }
   } else if (kind == 3) {
-    let n : f32 = gfxNoise(p * 30.0 + vec3f(sin(t + p.z * 9.0), cos(t * 1.3), t * 1.6));
-    if (part.b > 0.8 && sat > 0.4) { color = vec4f(mix(vec3f(0.45, 0.12, 0.95), vec3f(0.25, 0.95, 1.0), smoothstep(0.3, 0.75, n)) * (1.1 + n), color.a); }
-    else { add = vec3f(0.62, 0.3, 1.0) * (1.0 - smoothstep(0.0, 0.045, abs(n - 0.5))) * 0.85 + vec3f(0.4, 0.8, 1.0) * fres * 0.45; }
+    if (part.b > 0.8 && sat > 0.4) { color = vec4f(mix(vec3f(0.55, 0.15, 1.0), vec3f(0.3, 0.95, 1.0), vec3f(beat)) * 1.1, color.a); }
+    else { add = vec3f(0.6, 0.35, 1.0) * fres * (0.45 + 0.45 * beat); }
   } else if (kind == 4) {
-    let wave : f32 = pow(max(sin(p.z * 26.0 - t * 4.5 + p.y * 34.0), 0.0), 8.0);
-    add = vec3f(0.65, 0.3, 1.0) * (wave * 0.7 + fres * 0.55);
+    add = vec3f(0.65, 0.3, 1.0) * fres * (0.35 + 0.5 * beat);
   } else if (kind == 5) {
     if (part.r > 0.85) {
-      let n : f32 = gfxNoise(vec3f(p.x * 46.0, p.y * 46.0 - t * 5.5, p.z * 46.0));
-      color = vec4f(mix(vec3f(0.85, 0.1, 0.0), vec3f(1.0, 0.9, 0.3), smoothstep(0.25, 0.8, n)) * (1.1 + n * 1.3), color.a);
+      // flat flames, flickering part by part
+      let flick : f32 = 1.5 + 0.35 * sin(t * 13.0 + part.g * 19.0) + 0.25 * sin(t * 23.0 + part.g * 7.0);
+      color = vec4f(part * flick, color.a);
     } else {
-      let crack : f32 = 1.0 - smoothstep(0.0, 0.05, abs(gfxNoise(p * 34.0) - 0.5));
-      add = vec3f(1.0, 0.35, 0.05) * crack * smoothstep(0.05, 0.3, p.z) * (0.7 + 0.3 * sin(t * 5.0 - p.z * 30.0));
+      add = vec3f(1.0, 0.4, 0.06) * smoothstep(0.1, 0.34, p.z) * (0.22 + 0.06 * sin(t * 9.0));
     }
-  } else if (kind == 6 || kind == 7) {
-    let sweep : f32 = 1.0 - smoothstep(0.0, 0.05, abs(fract(t * 0.22) * 2.4 - 0.9 - p.z * 1.6 - p.x));
-    add = vec3f(1.0, 0.9, 0.55) * (sweep * 0.3 + fres * 0.3);
   } else if (kind == 8) {
-    let iris : vec3f = 0.5 + 0.5 * cos(vec3f(0.0, 2.1, 4.2) + fres * 5.0 + p.y * 9.0 + p.x * 7.0 + t * 1.4);
-    color = vec4f(color.rgb * mix(vec3f(1.0), iris * 1.5, 0.13 + fres * 0.3), color.a);
-    add = iris * (0.02 + fres * 0.4);
+    let iris : vec3f = 0.5 + 0.5 * cos(vec3f(0.0, 2.1, 4.2) + vec3f(fres * 5.0 + t * 0.9));
+    color = vec4f(color.rgb * mix(vec3f(1.0), iris * 1.5, vec3f(0.14 + fres * 0.4)), color.a);
+    add = iris * (0.03 + fres * 0.45);
   }
   color = vec4f(color.rgb + add, color.a);
 }
@@ -226,13 +219,18 @@ class HeldPlugin extends MaterialPluginBase {
 
   getCustomCode(type: string, language: ShaderLanguage = ShaderLanguage.GLSL): Record<string, string> {
     const wgsl = language === ShaderLanguage.WGSL;
+    const varying = wgsl ? 'varying vHeldPos : vec3f;' : 'varying vec3 vHeldPos;';
     return type === 'vertex'
-      ? { CUSTOM_VERTEX_UPDATE_POSITION: wgsl ? WGSL_VERT : GLSL_VERT }
-      : { CUSTOM_FRAGMENT_BEFORE_FOG: wgsl ? WGSL_FRAG : GLSL_FRAG };
+      ? {
+          CUSTOM_VERTEX_DEFINITIONS: varying,
+          CUSTOM_VERTEX_UPDATE_POSITION: wgsl ? WGSL_VERT : GLSL_VERT,
+          CUSTOM_VERTEX_MAIN_END: wgsl ? 'vertexOutputs.vHeldPos = positionUpdated;' : 'vHeldPos = positionUpdated;',
+        }
+      : { CUSTOM_FRAGMENT_DEFINITIONS: varying, CUSTOM_FRAGMENT_BEFORE_FOG: wgsl ? WGSL_FRAG : GLSL_FRAG };
   }
 }
 
-/** give a held item's material its effects (needs the surface shading plugin of fancy levels) */
+/** give a held item's material its effects (fancy levels) */
 export function applyHeldEffects(material: Material, kind: HeldKind) {
   const k = KINDS[kind];
   if (k) new HeldPlugin(material, k);
