@@ -113,6 +113,7 @@ export class Figure {
   /** Collapse, turn grey, a little ghost rises. Ends on its own or when the player is teleported. */
   die() {
     this.deadT = 0;
+    this.tag.setEnabled(false);
     this.baseColor.copyFrom(this.mat.diffuseColor);
     if (!this.ghost) {
       const scene = this.root.getScene();
@@ -137,6 +138,7 @@ export class Figure {
 
   private revive() {
     this.deadT = -1;
+    this.tag.setEnabled(true);
     this.ghost?.setEnabled(false);
     this.mat.diffuseColor.copyFrom(this.baseColor);
     this.pivot.rotation.z = 0;

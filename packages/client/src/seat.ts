@@ -431,7 +431,9 @@ export class Seat {
     // The host routes them to this seat's SeatView (or, for views that aren't split-screen ready, seat 0 only)
     if (g.phase === 'minigame') {
       const mg = this.w.minigames, i = this.index;
-      if (e.action && !voteUsed) mg.action(i, 'fire');
+      const guns = mg.reloads;
+      if (e.reload && guns) mg.action(i, 'reload');
+      if (e.action && !voteUsed && !(guns && e.padXOnly)) mg.action(i, 'fire');
       if (e.back) mg.action(i, 'alt');
       if (e.slot >= 0 && !g.mgVote) mg.action(i, 'slot', e.slot);
       if (e.wheel) mg.action(i, 'cycle', e.wheel);

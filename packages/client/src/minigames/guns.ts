@@ -5,26 +5,27 @@ import { GUN, W_MG, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@pa
 import type { Figure } from '../figure.ts';
 import { createHeldItemModel } from '../rig.ts';
 import { warmHeld } from '../gfx/held.ts';
+import { GunHud, headIcon, weaponIcon } from './gunhud.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } from './types.ts';
 
 /*
  * Shared client side of the gun games (Teamkampf, Deathmatch, Verräter), matching server/guns.ts:
  * - viewmodel rifle/shotgun parented to the first-person camera, recoil + switch pop
  * - aim on RMB / LT: rifle = scope (20° FOV + overlay), shotgun = mild ADS (76°, gun centered)
- * - weapon switch on keys 1/2 / D-pad, mouse wheel / Q / pad B cycles (instant locally, server via ctx.send({ w: slot }));
- *   weapons are shown in the normal hotbar (ctx.hotbar)
+ * - weapon switch on keys 1/2 / D-pad, mouse wheel / Q / pad B cycles (instant locally, server via ctx.send({ w: slot }))
  * - instant local shot feedback; MG tracers follow the authoritative server rays, hits/kills/respawns
  *   always come from the server
  * - markers on other players (floor ring + floating diamond, color from the game, may be none),
  *   held gun on every figure, shield bubble during spawn protection, death anim via Figure.die()
- * - damage numbers, hitmarkers, hurt flash, HP bar, weapon bar, kill feed, death/respawn overlay,
- *   death cam while waiting for the respawn
+ * - magazines + reload (R / pad X, automatic when empty), predicted here and reconciled with the server
+ * - damage numbers, hitmarkers, death cam while waiting for the respawn; the whole 2D HUD (health,
+ *   weapon, crosshair, damage direction, blood, kill feed, match bar) is ./gunhud.ts
  * Split-screen ready: GunView is the SHARED part (one per client: held guns on figures, spawn bubbles,
  * other players' tracers, hit/death effects on figures); GunSeat (from gunView.seat()) is ONE LOCAL
  * PLAYER's part (viewmodel, scope, weapon switch, own shots, HUD, markers + damage numbers only in that
  * player's view, death cam). The game view forwards its shared hooks (mount/state/event/update/dispose)
- * to GunView and its SeatView hooks (mount/event/action/update/camera/dispose) to a GunSeat, and adds
- * its own per-player HUD into `gunSeat.root`.
+ * to GunView and its SeatView hooks (mount/event/action/update/camera/dispose) to a GunSeat, fills the
+ * match bar / scoreboard via `gunSeat.hud` and adds its own banners into `gunSeat.root`.
  */
 
 export interface GunState {
@@ -32,6 +33,8 @@ export interface GunState {
   w?: Record<string, number>;
   d?: Record<string, number>;
   p?: Record<string, number>;
+  a?: Record<string, number[]>;
+  rl?: Record<string, number>;
 }
 
 export interface GunViewOpts {
@@ -61,7 +64,6 @@ interface Gear { id: number; bubble: Mesh; guns: (Mesh | null)[]; fig: Figure | 
 /** per seat: marker over another player (only in that seat's view) */
 interface Mark { id: number; ring: Mesh; gem: Mesh; mat: StandardMaterial; col: string }
 interface Popup { mesh: Mesh; tex: DynamicTexture; t: number; x: number; y: number; z: number }
-interface Feed { el: HTMLDivElement; until: number }
 export interface GunEvent {
   k: string; id?: number; by?: number; v?: number; w?: number; d?: number; hd?: number; hp?: number;
   x?: number; y?: number; z?: number; o?: number[]; r?: number[][]; p?: number[];
@@ -71,7 +73,7 @@ const VM_GROUP = 1;
 const SCOPE_FOV = (20 * Math.PI) / 180;
 const ADS_FOV = (76 * Math.PI) / 180;
 
-const GUN_EVENTS = new Set(['s', 'h', 'hm', 'k', 'kc', 'kb', 'sp']);
+const GUN_EVENTS = new Set(['s', 'h', 'hm', 'k', 'kc', 'kb', 'sp', 'dmg']);
 
 function gunMat(scene: Scene, mats: StandardMaterial[], hex: string, glow: number, alpha = 1) {
   const m = new StandardMaterial('gunMat', scene);
@@ -84,6 +86,10 @@ function gunMat(scene: Scene, mats: StandardMaterial[], hex: string, glow: numbe
   return m;
 }
 
+const smooth = (x: number) => { const k = Math.max(0, Math.min(1, x)); return k * k * (3 - 2 * k); };
+/** short 0..1..0 pulse around `at` */
+const bump = (p: number, at: number) => Math.max(0, 1 - Math.abs(p - at) / 0.06);
+
 export const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 /** Shared part of a gun game (one per client). */
@@ -95,6 +101,11 @@ export class GunView {
   private owned: Mesh[] = [];
   private gunMeshes: Mesh[] = [];
   private scene: Scene | null = null;
+  /** muzzle of the latest shot: hit events follow it, so blood sprays away from the shooter */
+  private shotFrom: number[] | null = null;
+  private reloading = new Set<number>();
+  /** local players who died: their figure only appears with the death cam and has to fall then */
+  private dying = new Set<number>();
 
   readonly o: GunViewOpts;
 
@@ -152,6 +163,7 @@ export class GunView {
     if (!GUN_EVENTS.has(ev.k)) return false;
     const split = ctx.locals().length > 1;
     if (ev.k === 's' && ev.o && ev.r && ev.id !== undefined) {
+      this.shotFrom = ev.o;
       const local = ctx.isLocal(ev.id);
       if (local && ev.w !== W_MG) return true; // other weapons are predicted by their seat
       const col = Color3.FromHexString(this.o.color(ctx, ev.id));
@@ -165,20 +177,42 @@ export class GunView {
       // the victim's figure flinches + bleeds (a local victim's figure only exists for the other seats)
       const p = { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 };
       const head = !!ev.hd;
-      ctx.figure(ev.v)?.hit(head ? 0.9 : 0.6);
-      const from = ev.by !== undefined ? ctx.posOf(ev.by) : undefined;
-      const d = from ? { x: p.x - from.x, y: p.y - from.y - 0.6, z: p.z - from.z } : { x: 0, y: -0.3, z: 1 };
+      const fig = ctx.figure(ev.v);
+      fig?.hit(head ? 1.2 : 0.8);
+      const from = this.shotFrom;
+      const d = from ? { x: p.x - from[0], y: p.y - from[1], z: p.z - from[2] } : { x: 0, y: -0.3, z: 1 };
       const l = Math.hypot(d.x, d.y, d.z) || 1;
-      ctx.effects.impactBody(p, { x: d.x / l, y: d.y / l, z: d.z / l }, head ? 1.4 : 0.8);
+      d.x /= l; d.y /= l; d.z /= l;
+      const strength = Math.min(2.6, 0.6 + (ev.d ?? 0) / 22) * (head ? 1.5 : 1);
+      ctx.effects.impactBody(p, d, strength);
+      if (head) ctx.effects.impactBody(p, { x: 0, y: 1, z: 0 }, 0.6);
+      // a wound that stays on the figure (not if the lag-compensated hit point is off the body by now)
+      const at = ctx.posOf(ev.v);
+      if (fig && at && Math.hypot(at.x - p.x, at.z - p.z) < 0.7) ctx.effects.bodyDecal(ev.v, fig.attach, p, d);
       return true;
     }
+    if (ev.k === 'sp' && ev.id !== undefined) { ctx.effects.clearBody(ev.id); this.dying.delete(ev.id); }
     if (ev.k === 'k' && ev.v !== undefined) {
+      const at = ctx.posOf(ev.v);
+      if (at) this.bloodBurst(ctx, at);
       if (!ctx.isLocal(ev.v)) {
         ctx.figure(ev.v)?.die();
         ctx.audio.play('death', { at: ctx.posOf(ev.v), gain: 0.5 });
       } else if (split) ctx.figure(ev.v)?.die();
+      else this.dying.add(ev.v);
     }
     return true;
+  }
+
+  /** death: a big spray and a pool on the floor below */
+  private bloodBurst(ctx: MgViewContext, at: Vec3) {
+    ctx.effects.impactBody({ x: at.x, y: at.y + 0.2, z: at.z }, { x: 0, y: 0.5, z: 0 }, 3);
+    const floor = ctx.effects.rayHit({ x: at.x, y: at.y, z: at.z }, { x: 0, y: -1, z: 0 }, 4);
+    if (!floor) return;
+    for (let i = 0; i < 4; i++) {
+      const r = i ? 0.75 : 0;
+      ctx.effects.decal('blood', { x: floor.point.x + (Math.random() - 0.5) * r * 2, y: floor.point.y + i * 0.001, z: floor.point.z + (Math.random() - 0.5) * r * 2 }, floor.normal, i ? 0.4 : 1.25);
+    }
   }
 
   update(ctx: MgViewContext, dt: number) {
@@ -188,9 +222,13 @@ export class GunView {
     for (const gr of this.gear.values()) {
       const p = ctx.posOf(gr.id);
       const vis = !!p && !this.isDead(ctx, gr.id);
-      const prot = vis && (this.st?.p?.[String(gr.id)] ?? 0) > t;
+      const prot = vis && (this.st?.p?.[String(gr.id)] ?? -Infinity) > t; // (t < 0 during the intro)
       if (gr.bubble.isEnabled() !== prot) gr.bubble.setEnabled(prot);
-      if (prot && p) { gr.bubble.position.set(p.x, p.y, p.z); gr.bubble.rotation.y = this.clock; }
+      if (prot && p) {
+        gr.bubble.position.set(p.x, p.y, p.z);
+        gr.bubble.rotation.y = this.clock;
+        ctx.hideFor(gr.bubble, gr.id); // from the inside it only tints the own view; the HUD says "Geschützt"
+      }
       const fig = ctx.figure(gr.id);
       if (fig !== gr.fig) {
         // new figure (or none: e.g. a local player's own figure comes and goes with the death cam);
@@ -198,9 +236,21 @@ export class GunView {
         if (gr.guns.some((g) => g?.isDisposed())) gr.guns = this.heldGuns();
         for (const g of gr.guns) if (g) { g.parent = fig?.attach ?? null; g.position.set(0.3, 0.72, 0.32); }
         gr.fig = fig;
+        if (this.dying.delete(gr.id)) fig?.die();
       }
       const ww = this.st?.w?.[String(gr.id)] ?? this.o.loadout[0];
-      gr.guns.forEach((g, i) => { if (g) { const on = vis && !!fig && i === ww; if (g.isEnabled() !== on) g.setEnabled(on); } });
+      // reloading: the held gun tips down (and others can hear the magazine)
+      const reload = vis && (this.st?.rl?.[String(gr.id)] ?? 0) > t;
+      if (reload !== this.reloading.has(gr.id)) {
+        if (reload) this.reloading.add(gr.id); else this.reloading.delete(gr.id);
+        if (p && vis && !ctx.isLocal(gr.id)) ctx.audio.play(reload ? 'magOut' : 'magIn', { at: p, gain: 0.45 });
+      }
+      gr.guns.forEach((g, i) => {
+        if (!g) return;
+        const on = vis && !!fig && i === ww;
+        if (g.isEnabled() !== on) g.setEnabled(on);
+        if (on) g.rotation.x = reload ? 0.75 : 0;
+      });
     }
   }
 
@@ -210,6 +260,9 @@ export class GunView {
     for (const m of this.mats) m.dispose();
     this.gunMeshes.length = 0; this.owned.length = 0; this.mats.length = 0;
     this.gear.clear();
+    this.reloading.clear();
+    this.dying.clear();
+    this.shotFrom = null;
     this.st = null;
     this.scene = null;
   }
@@ -218,7 +271,11 @@ export class GunView {
 /** One local player's part of a gun game (create with GunView.seat(), one per SeatView). */
 export class GunSeat {
   readonly g: GunView;
+  /** where the game view puts its own banners and panels */
   root: HTMLDivElement | null = null;
+  hud: GunHud | null = null;
+  /** seconds on the match clock instead of the time left (e.g. a prep countdown) */
+  clockOverride: number | null = null;
   killerId = -1;
   private marks = new Map<number, Mark>();
   private popups: Popup[] = [];
@@ -236,20 +293,20 @@ export class GunSeat {
   private lastFire = -9;
   private switchUntil = -9;
   private aimK = 0;
-  private hurt = 0;
   private deathPos: Vec3 | null = null;
   private localDeadUntil = -9;
   private gone = false;
-  private hpEl: HTMLDivElement | null = null;
-  private hpFill: HTMLDivElement | null = null;
-  private hpText: HTMLSpanElement | null = null;
-  private feedEl: HTMLDivElement | null = null;
-  private deadEl: HTMLDivElement | null = null;
-  private flashEl: HTMLDivElement | null = null;
   private scopeEl: HTMLDivElement | null = null;
-  private feed: Feed[] = [];
-  private lastHp = '';
-  private lastDead = '';
+  private deathInfo = { w: 0, head: false };
+  /** predicted shots left per weapon (missing = full), reconciled with the server */
+  private ammo: number[] = [];
+  private reloadFrom = 0;
+  private reloadEnd = -9;
+  private reloadStage = 0;
+  /** clock of the last local ammo change: the server's (older) numbers wait that long */
+  private ammoTouched = -9;
+  private bloom = 0;
+  private lastDryAt = -9;
 
   constructor(g: GunView) {
     this.g = g;
@@ -291,14 +348,67 @@ export class GunSeat {
     p.mesh.setEnabled(true);
   }
 
-  addFeed(html: string, seconds = 5) {
-    if (!this.feedEl) return;
-    const el = document.createElement('div');
-    el.style.cssText = 'background:rgba(14,20,36,0.72);color:#fff;padding:4px 10px;border-radius:8px;font:600 14px system-ui,sans-serif;margin-bottom:4px;white-space:nowrap;';
-    el.innerHTML = html;
-    this.feedEl.prepend(el);
-    this.feed.unshift({ el, until: this.clock + seconds });
-    while (this.feed.length > 6) this.feed.pop()!.el.remove();
+  addFeed(html: string, seconds = 5, mine = false) {
+    this.hud?.feedEntry(html, mine, seconds);
+  }
+
+  // ---- magazine (mirrors server/guns.ts) ----
+
+  private mag(w: number) { return this.o.weapon(w).mag ?? 0; }
+
+  private ammoOf(w: number) { return this.mag(w) ? this.ammo[w] ?? this.mag(w) : -1; }
+
+  private reloading(t: number) { return this.reloadEnd > t; }
+
+  private startReload(ctx: SeatContext, w: number, from: number) {
+    const wd = this.o.weapon(w);
+    if (!wd.mag || this.reloadEnd > from || this.ammoOf(w) >= wd.mag) return;
+    this.reloadFrom = Math.max(from, this.switchUntil);
+    this.reloadEnd = this.reloadFrom + (wd.reload ?? 1.5);
+    this.reloadStage = 0;
+    this.ammoTouched = this.clock;
+    ctx.rumble(0, 0.2, 60);
+  }
+
+  private stopReload() { this.reloadEnd = -9; }
+
+  private refill() {
+    this.ammo.length = 0;
+    this.stopReload();
+  }
+
+  /** follow the server's magazine once our own recent shots / reloads had time to arrive */
+  private syncAmmo(ctx: SeatContext, w: number, t: number) {
+    const srv = this.g.st?.a?.[String(ctx.myId)]?.[w];
+    const until = this.g.st?.rl?.[String(ctx.myId)] ?? 0;
+    const quiet = this.clock - this.ammoTouched > 0.6;
+    if (srv !== undefined && srv >= 0 && (quiet || srv < this.ammoOf(w) && !this.reloading(t))) this.ammo[w] = srv;
+    if (!quiet || this.g.st?.w?.[String(ctx.myId)] !== w) return;
+    if (until > t + 0.05) {
+      if (Math.abs(until - this.reloadEnd) > 0.3) { this.reloadFrom = until - (this.o.weapon(w).reload ?? 1.5); this.reloadEnd = until; this.reloadStage = 9; }
+    } else if (this.reloadEnd > t + 0.3) this.stopReload();
+  }
+
+  /** reload progress 0..1 (-1 = not reloading), with its sounds; completes the reload */
+  private updateReload(ctx: SeatContext, w: number, t: number): number {
+    if (this.reloadEnd < 0) return -1;
+    if (t >= this.reloadEnd) {
+      delete this.ammo[w];
+      this.stopReload();
+      this.ammoTouched = this.clock;
+      return -1;
+    }
+    const p = Math.max(0, (t - this.reloadFrom) / (this.reloadEnd - this.reloadFrom));
+    const stages = w === W_SHOTGUN
+      ? [[0.14, 'shell'], [0.31, 'shell'], [0.48, 'shell'], [0.65, 'shell'], [0.84, 'bolt']] as const
+      : [[0.04, 'magOut'], [0.55, 'magIn'], [0.8, 'bolt']] as const;
+    const next = stages[this.reloadStage];
+    if (next && p >= next[0]) {
+      this.reloadStage++;
+      ctx.audio.play(next[1], { gain: 0.75 });
+      ctx.rumble(next[1] === 'bolt' ? 0.18 : 0.08, 0.2, 50);
+    }
+    return p;
   }
 
   /** muzzle in world space of the current viewmodel gun */
@@ -373,24 +483,11 @@ export class GunSeat {
       this.popups.push({ mesh, tex, t: -1, x: 0, y: 0, z: 0 });
     }
     if (typeof document === 'undefined') return;
-    const root = document.createElement('div');
-    root.style.cssText = 'position:absolute;inset:0;pointer-events:none;z-index:4;font-family:system-ui,sans-serif;';
-    const div = (css: string) => { const d = document.createElement('div'); d.style.cssText = css; return d; };
-    this.flashEl = div('position:absolute;inset:0;opacity:0;background:radial-gradient(ellipse at center, transparent 40%, rgba(255,30,40,0.6) 100%);');
-    this.scopeEl = div('position:absolute;inset:0;opacity:0;transition:opacity 0.08s;' +
-      'background:radial-gradient(circle at center, transparent 0 31cqh, rgba(0,0,0,0.92) 31.3cqh),' +
-      'linear-gradient(to right, transparent calc(50% - 1px), rgba(0,0,0,0.85) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),' +
-      'linear-gradient(to bottom, transparent calc(50% - 1px), rgba(0,0,0,0.85) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px));');
-    this.hpEl = div('position:absolute;bottom:26px;left:50%;transform:translateX(-50%);width:260px;height:22px;border-radius:11px;background:rgba(14,20,36,0.7);overflow:hidden;border:2px solid rgba(255,255,255,0.6);');
-    this.hpFill = div(`position:absolute;left:0;top:0;bottom:0;width:100%;background:${this.o.hpColor(ctx)};transition:width 0.12s;`);
-    this.hpText = document.createElement('span');
-    this.hpText.style.cssText = 'position:absolute;inset:0;text-align:center;font:800 14px/22px system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;';
-    this.hpEl.append(this.hpFill, this.hpText);
-    this.feedEl = div('position:absolute;top:110px;right:16px;display:flex;flex-direction:column;align-items:flex-end;');
-    this.deadEl = div('position:absolute;top:30%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;font:800 26px system-ui,sans-serif;text-shadow:0 3px 8px rgba(0,0,0,0.7);display:none;');
-    root.append(this.flashEl, this.scopeEl, this.hpEl, this.feedEl, this.deadEl);
-    ctx.hudRoot.appendChild(root);
-    this.root = root;
+    this.hud = new GunHud(ctx.hudRoot);
+    this.root = this.hud.extra;
+    this.scopeEl = document.createElement('div');
+    this.scopeEl.className = 'gh-scope';
+    this.hud.root.prepend(this.scopeEl);
   }
 
   /** this player's side of the gun events (public ones and the private 'hm' / 'kc' / 'kb'); true if it was one */
@@ -411,24 +508,34 @@ export class GunSeat {
       }
       if (ev.k === 'h' && ev.v === me) {
         if (!blocked) {
-          this.hurt = Math.min(1, this.hurt + 0.35 + (ev.d ?? 0) / 100);
+          this.hud?.flash(0.1);
           ctx.audio.play('damage', { gain: 0.8 });
           ctx.rumble(Math.min(1, 0.35 + (ev.d ?? 0) / 60), head ? 0.8 : 0.45, 160 + (ev.d ?? 0) * 3);
         } else ctx.audio.play('shieldHit', { gain: 0.7 });
       }
       return true;
     }
+    if (ev.k === 'dmg') {
+      // where the shot that hurt me came from
+      const at = ctx.posOf(me) ?? ctx.eye().pos;
+      const dir = ctx.eye().dir;
+      this.hud?.damage(ev.x ?? at.x, ev.z ?? at.z, ev.d ?? 0, !!ev.hd, { x: at.x, z: at.z, yaw: Math.atan2(dir.x, dir.z) });
+      this.cameraKick.impulse(Math.min(2.2, 0.4 + (ev.d ?? 0) / 25));
+      return true;
+    }
     if (ev.k === 'k' && ev.v !== undefined) {
       if (ev.by !== undefined && this.o.killFeed !== false) {
-        const icon = ev.hd ? '🎯' : ev.w === W_SHOTGUN ? '💥' : ev.w === W_MG ? '🔥' : '🔫';
-        this.addFeed(`${this.nameHtml(ctx, ev.by)} ${icon} ${this.nameHtml(ctx, ev.v)}`);
+        const html = `${this.nameHtml(ctx, ev.by)}${weaponIcon(ev.w ?? W_RIFLE)}${ev.hd ? headIcon() : ''}${this.nameHtml(ctx, ev.v)}`;
+        this.addFeed(html, 5, ev.by === me || ev.v === me);
       }
       if (ev.v === me) {
         if (ev.by !== undefined) this.killerId = ev.by;
+        this.deathInfo = { w: ev.w ?? W_RIFLE, head: !!ev.hd };
         this.deathPos = ctx.posOf(me) ?? null;
         if (this.o.respawn !== null) this.localDeadUntil = ctx.playTime() + this.o.respawn;
         else this.gone = true;
-        this.hurt = 1;
+        this.stopReload();
+        this.hud?.flash(1);
         ctx.audio.play('death', { gain: 0.9 });
         ctx.rumble(1, 0.7, 550);
       }
@@ -441,16 +548,16 @@ export class GunSeat {
       this.localDeadUntil = -9;
       this.killerId = -1;
       this.deathPos = null;
-      this.hurt = 0;
+      this.refill();
+      this.hud?.clearDamage();
       ctx.audio.play('shieldUp', { gain: 0.6 });
     }
     return true;
   }
 
   private confirmKill(ctx: SeatContext, v: number, head: boolean) {
-    ctx.audio.play('coin', { gain: 0.8, pitch: head ? 1.3 : 1.1 });
-    const vp = ctx.posOf(v);
-    if (vp) this.popup(head ? 'KOPF!' : '+1', head ? '#ff4a3a' : this.o.color(ctx, ctx.myId), vp.x, vp.y + 1.4, vp.z, true);
+    ctx.audio.play('killConfirm', { gain: 0.8, pitch: head ? 1.25 : 1 });
+    this.hud?.kill(this.nameHtml(ctx, v), head);
   }
 
   action(ctx: SeatContext, a: MgAction, slot?: number) {
@@ -473,17 +580,33 @@ export class GunSeat {
       this.localWeaponUntil = this.clock + 0.6;
       this.switchUntil = t + GUN.switchTime;
       this.pop.x = 0; this.pop.v = 0; this.pop.target = 1;
+      this.stopReload();
+      if (this.ammoOf(w) === 0) this.startReload(ctx, w, t);
       ctx.audio.play('equip', { gain: 0.6 });
       ctx.send({ w: slot });
       return;
     }
+    if (a === 'reload') { if (!this.reloading(t)) this.startReload(ctx, this.weapon(ctx), t); return; }
     if (a !== 'fire') return;
     if (t < this.switchUntil) return;
     if (this.o.canFire && !this.o.canFire(ctx)) return;
     const w = this.weapon(ctx);
     const wd = this.o.weapon(w);
     if (t - this.lastFire < wd.cooldown) return;
+    if (this.reloading(t + GUN.reloadSlack)) {
+      if (!wd.auto && t - this.lastDryAt > 0.25) { this.lastDryAt = t; ctx.audio.play('dryFire', { gain: 0.45 }); }
+      return;
+    }
+    const ammo = this.ammoOf(w);
+    if (ammo === 0) { ctx.audio.play('dryFire', { gain: 0.6 }); this.startReload(ctx, w, t); return; }
+    if (this.reloadEnd > 0) { delete this.ammo[w]; this.stopReload(); }
     this.lastFire = t;
+    if (ammo > 0) {
+      this.ammo[w] = this.ammoOf(w) - 1;
+      this.ammoTouched = this.clock;
+      if (this.ammo[w] === 0) this.startReload(ctx, w, t);
+    }
+    this.bloom = Math.min(16, this.bloom + (w === W_SHOTGUN ? 12 : w === W_MG ? 3.5 : 8));
     const { pos, dir } = ctx.eye();
     const o = { x: pos.x, y: pos.y, z: pos.z };
     const m = this.muzzle(w) ?? { x: o.x, y: o.y - 0.15, z: o.z };
@@ -526,7 +649,9 @@ export class GunSeat {
     const w = this.weapon(ctx);
     // full auto: keep firing while the button is held (the press itself comes through action())
     if (playing && !dead && this.o.weapon(w).auto && ctx.fireHeld()) this.action(ctx, 'fire');
-    const aimWanted = ctx.aiming() && playing && !dead && t >= this.switchUntil;
+    this.syncAmmo(ctx, w, t);
+    const reload = playing && !dead ? this.updateReload(ctx, w, t) : -1;
+    const aimWanted = ctx.aiming() && playing && !dead && t >= this.switchUntil && reload < 0;
     this.aimK = Math.max(0, Math.min(1, this.aimK + (aimWanted ? dt : -dt) / 0.12));
     const scope = w === W_RIFLE ? this.aimK : 0, ads = w !== W_RIFLE ? this.aimK : 0;
     const r = this.recoil.update(dt), pp = Math.max(0.01, this.pop.update(dt));
@@ -540,8 +665,13 @@ export class GunSeat {
       ctx.gunInHand();
       const k = ww === W_RIFLE ? scope : ads;
       const adsY = ww === W_RIFLE ? -0.118 : ww === W_MG ? -0.15 : -0.165;
-      g.position.set(0.2 * (1 - k) * view.vmX, -0.19 * (1 - k) * view.vmY + adsY * k - (1 - pp) * 0.25 + r * 0.004, 0.38 - k * 0.06 - r * 0.02);
-      g.rotation.set(-r * 0.05, -0.06 * (1 - k), 0);
+      // reload pose: tip down and roll, a bump as the magazine seats, a jerk on the bolt
+      const rp = Math.max(0, reload);
+      const tilt = reload < 0 ? 0 : smooth(rp / 0.18) * (1 - smooth((rp - 0.8) / 0.2));
+      const seat = reload < 0 ? 0 : bump(rp, ww === W_SHOTGUN ? 0.17 : 0.57) + (ww === W_SHOTGUN ? bump(rp, 0.34) + bump(rp, 0.51) + bump(rp, 0.68) : 0);
+      const bolt = reload < 0 ? 0 : bump(rp, 0.84);
+      g.position.set(0.2 * (1 - k) * view.vmX - tilt * 0.05, -0.19 * (1 - k) * view.vmY + adsY * k - (1 - pp) * 0.25 + r * 0.004 - tilt * 0.075 + seat * 0.022, 0.38 - k * 0.06 - r * 0.02 - bolt * 0.05);
+      g.rotation.set(-r * 0.05 + tilt * 0.42 - seat * 0.08, -0.06 * (1 - k) - tilt * 0.3, tilt * 0.75 - bolt * 0.12);
     }
     if (this.aimK > 0) {
       const cam = ctx.camera;
@@ -559,7 +689,7 @@ export class GunSeat {
     cam.rotation.z += Math.sin(this.shakeTime * 59 + 0.4) * this.shake * 0.0025;
     if (this.scopeEl) this.scopeEl.style.opacity = scope > 0.85 ? '1' : '0';
     // cooldown ring
-    if (playing && !dead) {
+    if (playing && !dead && reload < 0 && this.o.weapon(w).cooldown > 0.2) {
       const cd = this.o.weapon(w).cooldown;
       const left = Math.max(t - this.lastFire < cd ? 1 - (t - this.lastFire) / cd : 0, t < this.switchUntil ? (this.switchUntil - t) / GUN.switchTime : 0);
       if (left > 0) ctx.cooldown(left);
@@ -593,36 +723,45 @@ export class GunSeat {
       if (p.t > 1) { p.t = -1; p.mesh.setEnabled(false); }
     }
     // ---- DOM ----
-    if (!this.root) return;
-    const max = this.o.maxHp(ctx);
-    const hp = dead ? 0 : (st?.hp?.[String(ctx.myId)] ?? max);
-    const hpKey = `${hp}/${max}/${this.o.hpColor(ctx)}`;
-    if (hpKey !== this.lastHp && this.hpFill && this.hpText) {
-      this.lastHp = hpKey;
-      this.hpFill.style.width = `${Math.max(0, Math.min(100, (hp / max) * 100))}%`;
-      this.hpFill.style.background = hp / max < 0.35 ? '#ff7a3a' : this.o.hpColor(ctx);
-      this.hpText.textContent = `❤ ${hp}`;
-    }
-    const showBars = !iAmOut && !this.gone;
-    if (this.hpEl) this.hpEl.style.display = showBars ? '' : 'none';
+    this.bloom = Math.max(0, this.bloom - dt * (6 + this.bloom * 7));
+    const hud = this.hud;
+    if (!hud) return;
+    const id = String(ctx.myId), max = this.o.maxHp(ctx);
+    const wd = this.o.weapon(w), lo = this.o.loadout;
+    const eye = ctx.eye(), at = ctx.posOf(ctx.myId) ?? eye.pos;
+    // crosshair: as wide as the weapon's real spread cone on this view
+    const cone = Math.tan(wd.spread) / Math.tan(ctx.camera.fov / 2) * (ctx.hudRoot.clientWidth / 2);
     const label = this.o.weaponLabel ?? ((x: number) => WEAPON_LABEL[x] ?? '');
-    const lo = this.o.loadout;
-    // weapons live in the normal hotbar (same slots/keys as the board's items)
-    ctx.hotbar(showBars ? lo.map((x) => {
-      const l = label(x), sp = l.indexOf(' ');
-      return sp > 0 ? { icon: l.slice(0, sp), name: l.slice(sp + 1) } : { icon: '', name: l };
-    }) : null, lo.indexOf(w));
-    // death overlay (respawn games)
-    let deadText = '';
+    const showBars = !iAmOut && !this.gone;
+    hud.update({
+      dt,
+      playing,
+      dead: dead || !showBars,
+      hp: dead ? 0 : (st?.hp?.[id] ?? max),
+      max,
+      color: this.o.hpColor(ctx),
+      shield: (st?.p?.[id] ?? 0) > t,
+      weapons: lo.map((x, i) => ({ w: x, name: label(x), ammo: this.ammoOf(x), mag: this.mag(x), key: `{${i + 1}|${['DLeft', 'DUp', 'DRight'][i]}}` })),
+      active: Math.max(0, lo.indexOf(w)),
+      reload,
+      gap: (wd.pellets > 1 ? Math.max(18, cone) : 4 + cone) + this.bloom,
+      ring: wd.pellets > 1,
+      cross: scope < 0.5,
+      clock: this.clockOverride ?? ctx.def.info.duration - Math.max(0, t),
+      urgent: this.clockOverride === null,
+      yaw: Math.atan2(eye.dir.x, eye.dir.z),
+      x: at.x,
+      z: at.z,
+    });
+    if (hud.beat > 0 && playing) ctx.audio.play('heartbeat', { gain: hud.beat * (ctx.locals().length > 1 ? 0.55 : 0.85) });
+    // death card (respawn games)
     if (playing && this.o.respawn !== null && dead && !iAmOut) {
-      const until = Math.max(this.localDeadUntil, st?.d?.[String(ctx.myId)] ?? 0);
-      const left = Math.max(0, until - t);
-      deadText = `💀 Erledigt${this.killerId >= 0 ? ` von ${this.nameHtml(ctx, this.killerId)}` : ''}<div style="font:700 18px system-ui,sans-serif;margin-top:6px">Zurück in ${left.toFixed(1)} s</div>`;
-    }
-    if (deadText !== this.lastDead && this.deadEl) { this.deadEl.innerHTML = deadText; this.deadEl.style.display = deadText ? '' : 'none'; this.lastDead = deadText; }
-    this.hurt = Math.max(0, this.hurt - dt * (dead ? 0.4 : 1.6));
-    if (this.flashEl) this.flashEl.style.opacity = String(Math.min(1, this.hurt));
-    for (let i = this.feed.length - 1; i >= 0; i--) if (clock > this.feed[i].until) { this.feed[i].el.remove(); this.feed.splice(i, 1); }
+      const until = Math.max(this.localDeadUntil, st?.d?.[id] ?? 0);
+      const by = this.killerId >= 0
+        ? `von ${this.nameHtml(ctx, this.killerId)}${weaponIcon(this.deathInfo.w)}${this.deathInfo.head ? headIcon() : ''}`
+        : '';
+      hud.death({ by, left: Math.max(0, until - t), total: this.o.respawn });
+    } else hud.death(null);
   }
 
   /** death cam while waiting for the respawn (respawn games) */
@@ -642,16 +781,16 @@ export class GunSeat {
     };
   }
 
-  dispose(ctx?: SeatContext) {
+  dispose() {
     for (const o of this.owned) o.dispose();
     for (const g of this.vm) g?.dispose(false, true);
     for (const m of this.mats) m.dispose();
     for (const p of this.popups) p.tex.dispose();
     this.owned.length = 0; this.mats.length = 0; this.popups.length = 0;
-    this.marks.clear(); this.feed.length = 0;
+    this.marks.clear();
     this.vm[0] = this.vm[1] = this.vm[2] = null;
-    this.root?.remove();
+    this.hud?.dispose();
+    this.hud = null;
     this.root = null;
-    ctx?.hotbar(null);
   }
 }
