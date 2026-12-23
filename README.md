@@ -14,9 +14,16 @@ Open http://localhost:5173 → main menu: pick a name, join a lobby from the lis
 Reloading or reopening a tab rejoins the same slot. In-game: Esc → "Lobby verlassen".
 
 URL parameters: `?room=name` (skip the menu and join directly), `?name=Anna`, `?gl` (force WebGL2),
-`?free` (debug: keyboard without pointer lock), `?ws=3002` (talk to a game server on another port).
-F3 toggles the debug stats. Settings (mouse sensitivity, invert Y, effect and music volume) live in the menu;
+`?free` (debug: keyboard without pointer lock), `?ws=3002` (talk to a game server on another port),
+`?q=low|high|ultra` (graphics quality for this page load).
+F3 toggles the debug stats. Settings (mouse sensitivity, invert Y, effect and music volume, graphics) live in the menu;
 sensitivity and music volume are also in the pause screen (Esc, or Start on a controller).
+
+Graphics quality (`Auto` picks Niedrig or Hoch from the GPU name): **Niedrig** is the plain low-poly look,
+**Hoch** adds grass, richer trees, glossy/reflective materials, beveled held items with effects and a nicer
+sky and water, **Ultra** adds ambient occlusion and denser vegetation. Code in `packages/client/src/gfx/`.
+Style rule: surfaces stay one flat color per polygon – quality comes from light and material, no generated
+textures, noise or stripes.
 
 Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headless movement test),
 `node scripts/game-test.ts <rounds> [loop]` (two bots play a full match against the running server).
