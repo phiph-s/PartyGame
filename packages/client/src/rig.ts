@@ -3,6 +3,8 @@ import type { ItemId } from '@party/shared/items.ts';
 import { EYE_OFFSET, MOVE, SNEAK_EYE_DROP, type CharState } from '@party/shared/movement.ts';
 import { damp, Spring } from '@party/shared/spring.ts';
 import { createDieMesh } from './world/dice.ts';
+import { applyHeldEffects, fxParts, warmHeld, type FxPart, type HeldKind } from './gfx/held.ts';
+import { fancy } from './gfx/quality.ts';
 
 const BASE_FOV = (100 * Math.PI) / 180; // horizontal, stays consistent across aspect ratios
 const VIEWMODEL_GROUP = 1;
@@ -34,26 +36,28 @@ export function seatCameraMask(seat: number) {
 /** Model of a held item (gun/gadget) for other views, e.g. the spectator first-person PiP. */
 export function createHeldItemModel(scene: Scene, item: ItemId | 'mg'): Mesh | null {
   const parts = GUNS[item];
-  return parts ? buildGun(scene, parts) : null;
+  return parts ? buildGun(scene, parts, item) : null;
 }
 
 /** Low-poly gun from colored boxes, merged (one draw call). Forward is +Z. */
-function buildGun(scene: Scene, parts: [number, number, number, number, number, number, string][]): Mesh {
-  const meshes = parts.map(([w, h, d, x, y, z, color]) => {
+function buildGun(scene: Scene, parts: [number, number, number, number, number, number, string][], item: HeldKind): Mesh {
+  const all: (FxPart | [number, number, number, number, number, number, string])[] = fancy ? [...parts, ...fxParts(item)] : parts;
+  const meshes = all.map(([w, h, d, x, y, z, color, fx = 1]) => {
     const m = MeshBuilder.CreateBox('gunPart', { width: w, height: h, depth: d }, scene);
     m.position.set(x, y, z);
     m.bakeCurrentTransformIntoVertices();
     m.convertToFlatShadedMesh();
     const c = Color3.FromHexString(color);
     const n = m.getTotalVertices(), col = new Float32Array(n * 4);
-    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b, 1], i * 4);
+    for (let i = 0; i < n; i++) col.set([c.r, c.g, c.b, fx], i * 4); // alpha: effect tag (gfx/held.ts)
     m.setVerticesData(VertexBuffer.ColorKind, col);
     return m;
   });
   const gun = Mesh.MergeMeshes(meshes, true)!;
-  const mat = new StandardMaterial('gunMat', scene);
+  const mat = new StandardMaterial('heldMat', scene);
   mat.diffuseColor = Color3.White();
   mat.specularColor = new Color3(0.3, 0.3, 0.3);
+  if (fancy) applyHeldEffects(mat, item);
   gun.material = mat;
   return gun;
 }
@@ -183,9 +187,20 @@ export class FirstPersonRig {
     this.heldDie.layerMask = vmLayer;
     this.heldDie.rotationQuaternion = null;
     this.heldDie.setEnabled(false);
+    if (fancy) {
+      // our own die shimmers and sheds sparks
+      const shimmer = this.heldDie.material!.clone('dieMat')!;
+      applyHeldEffects(shimmer, 'die');
+      this.heldDie.material = shimmer;
+      const sparks = buildGun(scene, [], 'die');
+      sparks.parent = this.heldDie;
+      sparks.renderingGroupId = VIEWMODEL_GROUP;
+      sparks.layerMask = vmLayer;
+      sparks.isPickable = false;
+    }
 
     for (const [id, parts] of Object.entries(GUNS) as [ItemId, typeof GUNS.shotgun][]) {
-      const gun = buildGun(scene, parts!);
+      const gun = buildGun(scene, parts!, id);
       gun.parent = cam;
       gun.renderingGroupId = VIEWMODEL_GROUP;
       gun.layerMask = vmLayer;
@@ -245,6 +260,9 @@ export class FirstPersonRig {
   get lookScale() { return Math.tan(this.camera.fov / 2) / Math.tan((BASE_FOV * this.fovScale) / 2); }
 
   kick(strength = 1) { this.recoil.impulse(14 * strength); this.dip.impulse(0.4 * strength); }
+
+  /** our board gun fired (fancy levels: hot barrel) */
+  warmWeapon(amount: number) { warmHeld(this.weapon ? this.guns.get(this.weapon) : null, amount); }
 
   /** Show/hide the die floating in front of us while it's our turn to roll. */
   holdDie(on: boolean) {

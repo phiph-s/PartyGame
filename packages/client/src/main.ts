@@ -28,6 +28,9 @@ import { buildEnvironment } from './world/environment.ts';
 import { Menu } from './menu.ts';
 import { Ceremony } from './ceremony.ts';
 import { prefs, savePrefs } from './prefs.ts';
+import { fancy } from './gfx/quality.ts';
+import { registerSurfaceShading } from './gfx/surface.ts';
+import { setGrassPushers } from './gfx/grass.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { NO_AIM, Seat, type AimVisual, type SeatWorld } from './seat.ts';
 import '@fontsource/fredoka/400.css';
@@ -68,6 +71,7 @@ async function createEngine(): Promise<AbstractEngine> {
 }
 
 
+if (fancy) registerSurfaceShading(); // before the first material exists
 const [engine] = await Promise.all([createEngine(), initPhysics()]);
 const engineName = engine.isWebGPU ? 'WebGPU' : 'WebGL2';
 const scene = new Scene(engine);
@@ -814,6 +818,13 @@ engine.runRenderLoop(() => {
   for (const [id, fig] of figures) {
     if (views.has(id) && views.get(id)!.mode !== MODE_SPECTATE && drawn(id)) continue;
     fig.dispose(); figures.delete(id); footsteps.forget(id);
+  }
+  if (fancy) {
+    // grass bends away from everyone standing in it (local players from their predicted position)
+    const feet: Vec3[] = [];
+    for (const s of seats) if (s.me) feet.push({ x: s.renderPos.x, y: s.renderPos.y - 0.7, z: s.renderPos.z });
+    for (const [id, v] of views) if (!seatOf(id) && v.mode !== MODE_SPECTATE) feet.push({ x: v.x, y: v.y - 0.7, z: v.z });
+    setGrassPushers(feet);
   }
 
   const g = game;

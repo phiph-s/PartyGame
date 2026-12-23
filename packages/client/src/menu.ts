@@ -1,3 +1,4 @@
+import { QUALITY_LABEL, quality } from './gfx/quality.ts';
 import { fillControlsTable } from './glyphs.ts';
 import { rumblePad } from './input.ts';
 import { listRooms, type RoomSummary } from './net.ts';
@@ -57,12 +58,20 @@ export class Menu {
     inv.addEventListener('change', () => { prefs.invertY = inv.checked; savePrefs(); });
     fillControlsTable(document.getElementById('controls-table'));
     rum.addEventListener('change', () => { prefs.rumble = rum.checked; savePrefs(); if (rum.checked) for (const p of navigator.getGamepads?.() ?? []) rumblePad(p, 0.6, 0.4, 180); });
-    // graphics backend (needs a reload)
+    // graphics backend + quality (need a reload)
     const gfx = $('set-gfx') as HTMLSelectElement;
     gfx.value = prefs.graphics;
     $('set-gfx-now').textContent = engineName;
     gfx.addEventListener('change', () => {
       prefs.graphics = gfx.value as typeof prefs.graphics;
+      savePrefs();
+      $('set-gfx-hint').hidden = false;
+    });
+    const detail = $('set-quality') as HTMLSelectElement;
+    detail.value = prefs.quality;
+    $('set-quality-now').textContent = QUALITY_LABEL[quality];
+    detail.addEventListener('change', () => {
+      prefs.quality = detail.value as typeof prefs.quality;
       savePrefs();
       $('set-gfx-hint').hidden = false;
     });

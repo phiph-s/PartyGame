@@ -14,6 +14,8 @@ export interface Prefs {
   showStats: boolean;
   /** rendering backend; 'auto' = WebGPU, except Firefox (WebGL2 until its WebGPU matures) */
   graphics: 'auto' | 'webgpu' | 'webgl2';
+  /** visual detail, see gfx/quality.ts; 'auto' = from the GPU */
+  quality: 'auto' | 'low' | 'high' | 'ultra';
 }
 
 const KEY = 'party.prefs';
@@ -28,6 +30,7 @@ function load(): Prefs {
     volume: 0.5,
     showStats: false,
     graphics: 'auto',
+    quality: 'auto',
   };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
@@ -39,6 +42,7 @@ function load(): Prefs {
       volume: typeof raw.volume === 'number' ? Math.min(1, Math.max(0, raw.volume)) : def.volume,
       showStats: typeof raw.showStats === 'boolean' ? raw.showStats : def.showStats,
       graphics: raw.graphics === 'webgpu' || raw.graphics === 'webgl2' ? raw.graphics : 'auto',
+      quality: raw.quality === 'low' || raw.quality === 'high' || raw.quality === 'ultra' ? raw.quality : 'auto',
     };
   } catch { return def; }
 }

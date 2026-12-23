@@ -4,6 +4,7 @@ import { Spring } from '@party/shared/spring.ts';
 import { GUN, W_MG, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@party/shared/minigames/guns.ts';
 import type { Figure } from '../figure.ts';
 import { createHeldItemModel } from '../rig.ts';
+import { warmHeld } from '../gfx/held.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } from './types.ts';
 
 /*
@@ -503,6 +504,7 @@ export class GunSeat {
     if (w === W_MG) ctx.audio.play('mg', { gain: 0.65, pitch: 0.96 + Math.random() * 0.08 });
     else ctx.audio.play(w === W_SHOTGUN ? 'shotgun' : 'rifle', { gain: 0.9, pitch: heavy ? 0.85 : 1 });
     const aimScale = this.aimK > 0.5 ? 0.65 : 1;
+    warmHeld(this.vm[w], w === W_MG ? 0.11 : w === W_SHOTGUN ? 0.55 : 0.4);
     this.recoil.impulse((w === W_SHOTGUN ? 28 : heavy ? 25 : w === W_MG ? 8 : 17) * aimScale);
     this.cameraKick.impulse((w === W_SHOTGUN ? 3.1 : heavy ? 3.5 : w === W_MG ? 0.55 : 1.9) * aimScale);
     this.cameraYaw.impulse((Math.random() - 0.5) * (w === W_SHOTGUN ? 1.3 : w === W_MG ? 0.32 : 0.75) * aimScale);

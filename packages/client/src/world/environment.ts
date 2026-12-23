@@ -1,11 +1,18 @@
 import {
   Color3, Color4, DefaultRenderingPipeline, DirectionalLight, DynamicTexture, HemisphericLight, ImageProcessingConfiguration,
-  Mesh, MeshBuilder, Scene, ShadowGenerator, StandardMaterial, Texture, TransformNode, Vector3, VertexBuffer, VertexData, type Camera,
+  Mesh, MeshBuilder, Scene, StandardMaterial, Texture, TransformNode, Vector3, VertexBuffer, VertexData, type Camera,
 } from '@babylonjs/core';
 import { TREE_TRUNK_HEIGHT, TREE_TRUNK_RADIUS, type Level } from '@party/shared/level.ts';
 import { getMap, type MapDef, type MapEnv } from '@party/shared/maps/index.ts';
 import type { GameEvent } from '@party/shared/game.ts';
 import { createWater } from './water.ts';
+import { createSunShadow } from '../gfx/shadows.ts';
+import { gfxEnv } from '../gfx/env.ts';
+import { createGrass } from '../gfx/grass.ts';
+import { createFoliage, type Foliage } from '../gfx/foliage.ts';
+import { createSky } from '../gfx/sky.ts';
+import { fancy, ultra } from '../gfx/quality.ts';
+import { createUltraPost } from '../gfx/post.ts';
 import { BoardView } from './board.ts';
 import { createMapView, type MapView } from './maps/index.ts';
 
@@ -37,6 +44,14 @@ const KIND_COLORS: Record<string, string> = {
   wood: '#b9824c', stone: '#a3a9b2', crate: '#cf9452', brick: '#b5654a', plank: '#c08a55', roof: '#c8453c',
   grass: '#7ccf5a', dark: '#4a3a2e', cloth: '#d63a4a', metal: '#4a4e57', sand: '#ead49b', rock: '#8d929c',
 };
+
+/**
+ * Fancy levels turn the fill lights down: at full strength every sunlit face clips to the same
+ * brightness, so neither face shading nor shadows show.
+ */
+const LIGHT = fancy
+  ? { ambient: 0.75, hemi: 0.95, sun: 0.58, exposure: 1.1 }
+  : { ambient: 1, hemi: 1, sun: 1, exposure: 1 };
 
 function hash(n: number) {
   const s = Math.sin(n * 127.1) * 43758.5453;
@@ -147,7 +162,7 @@ function buildProps(scene: Scene, level: Level): { merged: Mesh | null; tagged: 
     const m = MeshBuilder.CreateCylinder('c', { height: c.hh * 2, diameterBottom: c.r * 2, diameterTop: (c.rTop ?? c.r) * 2, tessellation: c.tess ?? 12 }, scene);
     put(bake(paint(m, hex(c.color ?? KIND_COLORS[c.kind] ?? '#a3a9b2'), 0.07), c.x, c.y, c.z, c.yaw ?? 0), c.tag);
   }
-  for (const t of level.trees) {
+  for (const t of fancy ? [] : level.trees) { // fancy levels: gfx/foliage.ts
     const s = t.scale;
     const trunk = MeshBuilder.CreateCylinder('trunk', { height: TREE_TRUNK_HEIGHT * s + 0.5, diameterTop: TREE_TRUNK_RADIUS * 1.5 * s, diameterBottom: TREE_TRUNK_RADIUS * 2.2 * s, tessellation: 6 }, scene);
     parts.push(bake(paint(trunk, PALETTE.woodDark), t.x, t.y + (TREE_TRUNK_HEIGHT * s) / 2 - 0.25, t.z, t.yaw));
@@ -231,7 +246,7 @@ function skyTexture(scene: Scene, env: MapEnv) {
 }
 
 export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]) {
-  scene.ambientColor = new Color3(0.25, 0.28, 0.32);
+  scene.ambientColor = new Color3(0.25, 0.28, 0.32).scaleInPlace(LIGHT.ambient);
   scene.fogMode = Scene.FOGMODE_LINEAR;
 
   const hemi = new HemisphericLight('hemi', new Vector3(0, 1, 0), scene);
@@ -239,14 +254,9 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
 
   const sun = new DirectionalLight('sun', new Vector3(-0.45, -1, -0.32).normalize(), scene);
   sun.specular = Color3.Black();
-  sun.autoCalcShadowZBounds = true;
 
-  const shadow = new ShadowGenerator(2048, sun);
-  shadow.usePercentageCloserFiltering = true;
-  shadow.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-  shadow.bias = 0.0015;
-  shadow.normalBias = 0.03;
-  shadow.setDarkness(0.35);
+  const sunShadow = createSunShadow(scene, sun);
+  const shadow = sunShadow.shadow;
 
   const cloudMat = new StandardMaterial('cloudMat', scene);
   cloudMat.diffuseColor = Color3.White();
@@ -264,7 +274,8 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
   skyMat.fogEnabled = false;
   skyMat.backFaceCulling = false;
   const sky = MeshBuilder.CreateSphere('sky', { diameter: 1500, segments: 16, sideOrientation: Mesh.BACKSIDE }, scene);
-  sky.material = skyMat;
+  const gfxSky = fancy ? createSky(scene) : null;
+  sky.material = gfxSky?.material ?? skyMat;
   sky.infiniteDistance = true;
   sky.isPickable = false;
 
@@ -273,6 +284,8 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     shallow: hex(env.water?.shallow ?? '#3fd6c8'),
     deep: hex(env.water?.deep ?? '#1d5fa8'),
     sky: hex(env.skyHorizon),
+    skyTop: hex(env.skyTop),
+    sunColor: hex(env.sunColor),
     fog: hex(env.fog),
     fogStart: env.fogStart,
     fogEnd: env.fogEnd,
@@ -280,6 +293,8 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
   });
   const water = createWater(scene, waterOpts(initial, getMap(initial.mapId).env));
 
+  // ultra: ambient occlusion + sun shafts run first, the pipeline tonemaps their output
+  const ultraPost = ultra ? createUltraPost(scene, cameras) : null;
   // Post: MSAA, ACES, a touch of bloom and contrast, soft vignette.
   const pp = new DefaultRenderingPipeline('pp', true, scene, cameras);
   pp.samples = 4;
@@ -300,6 +315,8 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
   let mapMeshes: Mesh[] = [];
   let view: MapView | null = null;
   let board: BoardView | null = null;
+  let grass: ReturnType<typeof createGrass> | null = null;
+  let foliage: Foliage | null = null;
   let t = 0;
 
   function applyEnv(env: MapEnv) {
@@ -308,22 +325,30 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     scene.fogColor = fog;
     scene.fogStart = env.fogStart;
     scene.fogEnd = env.fogEnd;
-    hemi.intensity = env.hemiIntensity;
+    hemi.intensity = env.hemiIntensity * LIGHT.hemi;
     hemi.diffuse = hex(env.hemiSky);
     hemi.groundColor = hex(env.hemiGround);
     const sunDir = new Vector3(...env.sunDir).normalize();
     sun.direction = sunDir;
     sun.position = sunDir.scale(-120);
-    sun.intensity = env.sunIntensity;
+    sun.intensity = env.sunIntensity * LIGHT.sun;
     sun.diffuse = hex(env.sunColor);
-    skyMat.unfreeze();
-    skyMat.emissiveTexture?.dispose();
-    skyMat.emissiveTexture = skyTexture(scene, env);
-    skyMat.freeze();
+    gfxEnv.sunDir.copyFrom(sunDir).scaleInPlace(-1);
+    gfxEnv.sunColor.copyFrom(sun.diffuse);
+    gfxEnv.skyTop.copyFrom(hex(env.skyTop));
+    gfxEnv.skyHorizon.copyFrom(hex(env.skyHorizon));
+    gfxEnv.ground.copyFrom(hex(env.hemiGround));
+    if (gfxSky) gfxSky.apply(fog, env.clouds);
+    else {
+      skyMat.unfreeze();
+      skyMat.emissiveTexture?.dispose();
+      skyMat.emissiveTexture = skyTexture(scene, env);
+      skyMat.freeze();
+    }
     clouds.setEnabled(env.clouds);
     water.mesh.setEnabled(!!env.water);
     pp.bloomWeight = env.bloomWeight ?? 0.28;
-    pp.imageProcessing.exposure = env.exposure;
+    pp.imageProcessing.exposure = env.exposure * LIGHT.exposure;
     pp.imageProcessing.contrast = env.contrast;
     const v = hex(env.vignette);
     pp.imageProcessing.vignetteColor = new Color4(v.r, v.g, v.b, 0);
@@ -335,6 +360,11 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     view = null;
     for (const m of mapMeshes) { shadow.removeShadowCaster(m); m.dispose(); }
     mapMeshes = [];
+    grass?.dispose();
+    grass = null;
+    if (foliage) shadow.removeShadowCaster(foliage.crown);
+    foliage?.dispose();
+    foliage = null;
     const oldMat = staticMat;
 
     level = next;
@@ -366,9 +396,21 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
       shadow.addShadowCaster(m, false);
     }
     mapMeshes = [...statics, ...props.tagged.values()];
+    foliage = fancy ? createFoliage(scene, level) : null;
+    if (foliage) {
+      const { wood, crown } = foliage;
+      wood.material = staticMat;
+      wood.receiveShadows = true;
+      wood.isPickable = false;
+      wood.freezeWorldMatrix();
+      shadow.addShadowCaster(wood, false);
+      shadow.addShadowCaster(crown, false);
+      mapMeshes.push(wood);
+    }
     if (board) board.setLevel(level, staticMat);
     else board = new BoardView(scene, level, shadow, staticMat);
     view = createMapView({ scene, level, def, shadow, staticMat, tagged: props.tagged, statics });
+    if (fancy) grass = createGrass(scene, level, terrain);
     staticMat.freeze();
     oldMat?.dispose();
   }
@@ -381,7 +423,7 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     get level() { return level; },
     setLevel,
     /** split-screen: post-processing for a camera created later (seat / overview camera) */
-    addCamera(cam: Camera) { pp.addCamera(cam); },
+    addCamera(cam: Camera) { ultraPost?.attach(cam); pp.addCamera(cam); },
     /**
      * Post-process targets of `cam` sized to its viewport instead of the whole canvas, so a
      * split-screen view only shades its own pixels. Cheap; call every frame (the pipeline may rebuild).
@@ -397,7 +439,11 @@ export function buildEnvironment(scene: Scene, initial: Level, cameras: Camera[]
     onEvent(e: GameEvent) { view?.onEvent?.(e); },
     update(dt: number) {
       t += dt;
+      gfxEnv.time = t;
+      sunShadow.update();
+      grass?.update(scene.activeCameras?.length ? scene.activeCameras : [scene.activeCamera!]);
       water.update(dt);
+      gfxSky?.update();
       cloudPivot.rotation.y += dt * 0.004;
       view?.update(dt, t);
     },

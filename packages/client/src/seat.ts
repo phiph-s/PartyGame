@@ -514,7 +514,7 @@ export class Seat {
       const c = rig.camera.position;
       net.sendGame({ a: 'useItem', slot: this.armed, aim: { o: { x: c.x, y: c.y, z: c.z }, d: this.lookDir() } });
       // instant local feedback; hits come from the server
-      if (item === 'shotgun' || item === 'rifle' || item === 'magnet') { audio.play(item); rig.kick(item === 'shotgun' ? 1.6 : 1); }
+      if (item === 'shotgun' || item === 'rifle' || item === 'magnet') { audio.play(item); rig.kick(item === 'shotgun' ? 1.6 : 1); rig.warmWeapon(item === 'shotgun' ? 0.9 : 0.6); }
       else if (item !== 'boomerang') { audio.play('select'); rig.kick(0.5); }
     } else if (def.aim === 'tile') {
       if (this.aimTile < 0) return nope();
