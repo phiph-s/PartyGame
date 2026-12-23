@@ -1,9 +1,10 @@
 import { RULES, TIMEOUTS, type GameEvent, type GameView } from '@party/shared/game.ts';
+import { MAX_PLAYERS } from '@party/shared/constants.ts';
 import { ITEMS, ITEM_RULES, type ItemId } from '@party/shared/items.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
 import { getMap } from '@party/shared/maps/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
-import { hintEl, padOnly } from './glyphs.ts';
+import { hintEl, padOnly, renderHint } from './glyphs.ts';
 import { setHudVisible } from './hud-transitions.ts';
 
 const SLOT_PAD = ['DLeft', 'DUp', 'DRight', 'DDown'];
@@ -20,6 +21,27 @@ const el = (tag: string, cls = '', text = '') => {
   if (text) e.textContent = text;
   return e;
 };
+
+/** write text into an element; a changed value gets a short bump */
+function setValue(e: Element, text: string) {
+  if (e.textContent === text) return;
+  const had = !!e.textContent;
+  e.textContent = text;
+  if (!had) return;
+  e.classList.remove('bump');
+  void (e as HTMLElement).offsetWidth;
+  e.classList.add('bump');
+}
+
+/** player card at the top of the board screen (kept alive, so its values animate) */
+function playerCard(): HTMLElement {
+  const c = el('div', 'card');
+  c.innerHTML = '<div class="name"><span class="pos"></span><span class="n"></span><span class="tag"></span></div>' +
+    '<div class="stats"><span>🏆 <b class="trophies"></b></span><span>🪙 <b class="coins"></b></span><span class="shield">🛡️</span></div>' +
+    `<div class="bag">${'<i></i>'.repeat(ITEM_RULES.maxItems)}</div>` +
+    '<div class="life"><div class="hp"><div class="fill"></div></div><b></b></div>';
+  return c;
+}
 
 const USE_VERB: Partial<Record<ItemId, string>> = {
   trap: 'Falle legen', grenade: 'Werfen', meteor: 'Meteore rufen', boomerang: 'Werfen', swapper: 'Tauschen', thief: 'Klauen',
@@ -47,6 +69,9 @@ export class GameUI {
   private myId = -1;
   private bigTimer = 0;
   private lastCardsKey = '';
+  private cardEls = new Map<number, HTMLElement>();
+  private introTotal = 1;
+  private introBar = el('div', 'fill');
   private lastPanelKey = '';
   private inventory: HTMLElement;
   private lastInvKey = '';
@@ -111,6 +136,7 @@ export class GameUI {
     this.lastCardsKey = this.lastPanelKey = this.lastDecisionKey = this.lastMgKey = this.lastVoteKey = this.lastInvKey = this.lastMgVoteKey = '';
     for (const e of [this.cards, this.prompt, this.panel, this.decision, this.inventory, this.mgTop, this.mgCard, this.voteEl, this.mgVoteEl, this.specEl]) setHudVisible(e, false, true);
     this.cards.replaceChildren();
+    this.cardEls.clear();
     this.round.textContent = '';
     this.toasts.replaceChildren();
     this.big.className = '';
@@ -264,22 +290,7 @@ export class GameUI {
     else if (cardsKey !== this.lastCardsKey) {
       setHudVisible(this.cards, true);
       this.lastCardsKey = cardsKey;
-      // cards in turn order, numbered (order = last minigame placement)
-      const byOrder = [...v.players].sort((a, b) => v.order.indexOf(a.id) - v.order.indexOf(b.id));
-      this.cards.replaceChildren(...byOrder.map((p) => {
-        const c = el('div', 'card' + (p.id === v.activeId ? ' active' : '') + (p.id === me ? ' me' : '') + (this.roster.get(p.id)?.connected === false ? ' offline' : ''));
-        c.style.setProperty('--c', this.color(p.id));
-        const name = el('div', 'name');
-        name.append(el('span', 'pos', `${v.order.indexOf(p.id) + 1}`), this.name(p.id));
-        c.append(name);
-        c.append(el('div', 'stats', `🏆 ${p.trophies}   🪙 ${p.coins}   ${p.shield ? '🛡️ ' : ''}${p.items.map((i) => ITEMS[i].icon).join('')}`));
-        const hp = el('div', 'hp');
-        const fill = el('div', 'fill');
-        fill.style.width = `${(p.hp / RULES.maxHp) * 100}%`;
-        hp.append(fill);
-        c.append(hp);
-        return c;
-      }));
+      this.renderCards(v);
     }
     const roundText = v.phase === 'board' || v.phase === 'minigame' ? `Runde ${v.round} / ${v.rounds}` : '';
     const trophyText = v.phase === 'board' && this.trophySteps > 0 ? ` · 🏆 in ${this.trophySteps} ${this.trophySteps === 1 ? 'Feld' : 'Feldern'}` : '';
@@ -328,13 +339,39 @@ export class GameUI {
 
     // center panels: lobby / minigame placeholder / end
     let panelKey = v.phase;
-    if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + this.roster.size;
+    if (v.phase === 'lobby') panelKey += v.hostId + '/' + v.rounds + '/' + [...this.roster.values()].map((r) => `${r.id}${r.name}${r.connected}`).join();
     if (v.phase === 'lobby') panelKey += `/${v.mgPick}/${v.mgOnly}/${v.mapId}/${this.lobbyHint}`;
     if (v.phase === 'end') panelKey += v.ranking.join(',') + v.hostId + this.ceremonyResults;
     if (panelKey !== this.lastPanelKey) {
       this.lastPanelKey = panelKey;
       this.renderPanel(v, t);
     }
+  }
+
+  /** cards in turn order, numbered (order = last minigame placement) */
+  private renderCards(v: GameView) {
+    const byOrder = [...v.players].sort((a, b) => v.order.indexOf(a.id) - v.order.indexOf(b.id));
+    for (const [id, c] of this.cardEls) if (!v.players.some((p) => p.id === id)) { c.remove(); this.cardEls.delete(id); }
+    byOrder.forEach((p, i) => {
+      let c = this.cardEls.get(p.id);
+      if (!c) { c = playerCard(); this.cardEls.set(p.id, c); }
+      const q = (sel: string) => c.querySelector<HTMLElement>(sel)!;
+      const offline = this.roster.get(p.id)?.connected === false;
+      c.classList.toggle('active', p.id === v.activeId);
+      c.classList.toggle('me', p.id === this.myId);
+      c.classList.toggle('offline', offline);
+      c.style.setProperty('--c', this.color(p.id));
+      setValue(q('.pos'), `${v.order.indexOf(p.id) + 1}`);
+      q('.n').textContent = this.name(p.id);
+      q('.tag').textContent = offline ? 'offline' : p.id === this.myId ? 'Du' : '';
+      setValue(q('.trophies'), `${p.trophies}`);
+      setValue(q('.coins'), `${p.coins}`);
+      q('.shield').classList.toggle('on', !!p.shield);
+      q('.bag').childNodes.forEach((slot, k) => setValue(slot as Element, p.items[k] ? ITEMS[p.items[k]].icon : ''));
+      q('.fill').style.width = `${(p.hp / RULES.maxHp) * 100}%`;
+      setValue(q('.life b'), `${p.hp}`);
+      if (this.cards.children[i] !== c) this.cards.insertBefore(c, this.cards.children[i] ?? null);
+    });
   }
 
   private updateInventory(v: GameView, items: ItemId[], usable: boolean) {
@@ -436,6 +473,8 @@ export class GameUI {
     } else if (m.stage === 'intro') {
       const text = secs > 0 ? `Los in ${secs}` : 'Los!';
       if (this.mgCount.textContent !== text) this.mgCount.textContent = text;
+      this.introTotal = Math.max(this.introTotal, this.mgLeft());
+      this.introBar.style.transform = `scaleX(${this.mgLeft() / this.introTotal})`;
     }
     const key = JSON.stringify(m.stage === 'play' ? [m.id, m.stage, m.scores, m.out, m.status, this.mgHud] : [m.id, m.stage, m.ranking]);
     if (key === this.lastMgKey) return;
@@ -458,23 +497,31 @@ export class GameUI {
         board,
       );
     } else if (m.stage === 'intro') {
+      // one chip per control instead of one long run-on line
+      const keys = el('div', 'controls chips');
+      for (const part of (info?.controls ?? '').split(' · ')) if (part) keys.append(hintEl('span', 'chip', part));
+      const bar = el('div', 'bar');
+      bar.append(this.introBar);
+      this.introTotal = Math.max(1, this.mgLeft());
       this.mgCard.replaceChildren(
         el('div', 'icon', info?.icon ?? '🎮'),
         el('div', 'kicker', 'Minigame'),
         el('div', 'title', info?.name ?? m.id),
         el('div', 'desc', info?.description ?? ''),
-        hintEl('div', 'controls', info?.controls ?? ''),
+        keys,
         this.mgCount,
+        bar,
       );
     } else {
       const list = el('ol');
-      let place = 0;
+      let place = 0, row = 0;
       for (const group of m.ranking) {
         const reward = m.ranking.length > 1 && group === m.ranking[m.ranking.length - 1] ? 0 : RULES.minigameRewards[place] ?? 0;
         for (const id of group) {
-          const li = el('li', id === this.myId ? 'me' : '');
+          const li = el('li', `p${place + 1}${id === this.myId ? ' me' : ''}`);
           li.style.setProperty('--c', this.color(id));
-          li.append(el('span', 'place', `${place + 1}.`), el('span', 'n', this.name(id)), el('span', 'r', reward ? `+${reward} 🪙` : ''));
+          li.style.animationDelay = `${150 + row++ * 90}ms`;
+          li.append(el('span', 'place', `${place + 1}`), el('span', 'n', this.name(id)), el('span', 'r', reward ? `+${reward} 🪙` : ''));
           list.append(li);
         }
         place += group.length;
@@ -498,7 +545,7 @@ export class GameUI {
       const solo = mv.chooser >= 0;
       const canPick = solo ? mv.chooser === this.myId : v.players.some((p) => p.id === this.myId);
       const mine = mv.votes[this.myId];
-      const opts = el('div', 'opts');
+      const opts = el('div', fresh ? 'opts fresh' : 'opts');
       mv.options.forEach((id, i) => {
         const info = getMinigame(id)?.info;
         const o = el('div', 'opt' + (mine === i ? ' mine' : '') + (this.mgVoteWon === i ? ' won' : '') + (canPick && this.voteSel === i ? ' cur' : ''));
@@ -521,8 +568,9 @@ export class GameUI {
       const foot = decided ? 'Gleich geht\'s los …'
         : canPick ? (mine === undefined ? `{Taste ${mv.options.map((_, i) => i + 1).join(' / ')}|DLR} wählen` : 'Du kannst noch umentscheiden')
           : solo ? '🎮 Spielwahl eingesetzt' : 'Zuschauer stimmen nicht ab';
-      const footEl = hintEl('div', 'foot', foot);
-      if (canPick && !decided && mine === undefined) footEl.append(padOnly(' · {A} bestätigen'));
+      const footEl = el('div', 'foot'), line = hintEl('span', '', foot);
+      footEl.append(line);
+      if (canPick && !decided && mine === undefined) line.append(padOnly(' · {A} bestätigen'));
       const bar = el('div', 'bar');
       this.mgVoteBar = el('div', 'fill');
       bar.append(this.mgVoteBar);
@@ -554,41 +602,57 @@ export class GameUI {
     const visible = v.phase !== 'board' && v.phase !== 'minigame' && (v.phase !== 'end' || this.ceremonyResults);
     if (!visible) { setHudVisible(p, false); return; }
     p.replaceChildren();
+    p.classList.toggle('end', v.phase === 'end');
     setHudVisible(p, true);
     const isHost = v.hostId === this.myId;
+    const go = (text: string) => hintEl('div', 'go' + (isHost ? ' host' : ''), isHost ? text : 'Warte auf den Host …');
     if (v.phase === 'lobby') {
       p.append(el('h2', '', 'Lobby'));
-      const list = el('ul');
-      for (const r of this.roster.values()) {
-        if (!r.connected) continue;
-        const li = el('li', '', r.name + (r.id === v.hostId ? ' (Host)' : ''));
-        li.style.setProperty('--c', r.color);
+      // one place per possible player, so joining never changes the card's size
+      const here = [...this.roster.values()].filter((r) => r.connected);
+      const list = el('ul', 'seats');
+      for (let i = 0; i < MAX_PLAYERS; i++) {
+        const r = here[i];
+        const li = el('li', r ? (r.id === this.myId ? 'me' : '') : 'free');
+        if (r) {
+          li.style.setProperty('--c', r.color);
+          li.append(el('span', 'n', r.name), ...(r.id === v.hostId ? [el('span', 'tag', 'Host')] : []));
+        } else li.textContent = 'frei';
         list.append(li);
       }
-      p.append(list);
-      p.append(el('p', '', `Runden: ${v.rounds}`));
       const map = getMap(v.mapId);
-      p.append(el('p', 'mapopt', `🗺️ Karte: ${map.name} · ${map.size} · ${map.players} Spieler`));
-      p.append(el('p', 'mapdesc', map.description));
       const mg = v.mgPick ? getMinigame(v.mgPick)?.info : null;
-      const count = [...this.roster.values()].filter((r) => r.connected).length;
-      const short = mg?.minPlayers && count < mg.minPlayers ? ` (ab ${mg.minPlayers} Spielern, sonst wird abgestimmt)` : '';
-      p.append(el('p', 'testopt', `Minigame: ${mg ? `${mg.icon} ${mg.name}` : 'Zufall'}${short}${v.mgOnly ? ' · nur Minigames' : ''}`));
-      p.append(hintEl('p', 'hint', isHost
-        ? '{Enter|Start} Spiel starten · {R|Y} Rundenzahl · {B|} Karte\nTest: {M|} Minigame wählen · {N|} nur Minigames'
-        : 'Warte auf den Host …'));
-      if (this.lobbyHint) p.append(hintEl('p', 'hint seathint', this.lobbyHint));
+      const short = mg?.minPlayers && here.length < mg.minPlayers;
+      const tile = (key: string, label: string, value: string, sub: Node) => {
+        const t = el('div', 'tile');
+        const head = el('div', 'label', label);
+        if (isHost) head.append(hintEl('span', 'key', key));
+        const s = el('div', 'sub');
+        s.append(sub);
+        t.append(head, el('div', 'value', value), s);
+        return t;
+      };
+      const tiles = el('div', 'tiles');
+      tiles.append(
+        tile('{R|Y}', 'Runden', `${v.rounds}`, document.createTextNode('bis zur Siegerehrung')),
+        tile('{B|}', 'Karte', map.name, document.createTextNode(`${map.size} · ${map.players} Spieler`)),
+        tile('{M|}', 'Minigame', mg ? `${mg.icon} ${mg.name}` : '🎲 Zufall',
+          renderHint(short ? `ab ${mg!.minPlayers} Spielern, sonst Abstimmung` : `${v.mgOnly ? 'nur Minigames' : 'mit Brettspiel'}${isHost ? ' · {N|}' : ''}`)),
+      );
+      p.append(list, tiles, el('p', 'mapdesc', map.description), go('{Enter|Start} Spiel starten'));
+      if (this.lobbyHint) p.append(hintEl('p', 'seathint', this.lobbyHint));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));
       const list = el('ol');
-      for (const id of v.ranking) {
+      v.ranking.forEach((id, i) => {
         const pl = v.players.find((x) => x.id === id);
-        const li = el('li', '', `${this.name(id)} — 🏆 ${pl?.trophies ?? 0} · 🪙 ${pl?.coins ?? 0}`);
+        const li = el('li', id === this.myId ? 'me' : '');
         li.style.setProperty('--c', this.color(id));
+        li.style.animationDelay = `${i * 90}ms`;
+        li.append(el('span', 'place', `${i + 1}`), el('span', 'n', this.name(id)), el('span', 'r', `🏆 ${pl?.trophies ?? 0}`), el('span', 'r', `🪙 ${pl?.coins ?? 0}`));
         list.append(li);
-      }
-      p.append(list);
-      p.append(hintEl('p', 'hint', isHost ? '{Enter|Start} Zurück zur Lobby' : 'Warte auf den Host …'));
+      });
+      p.append(list, go('{Enter|Start} Zurück zur Lobby'));
     }
   }
 }
