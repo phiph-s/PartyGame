@@ -15,7 +15,8 @@ Reloading or reopening a tab rejoins the same slot. In-game: Esc → "Lobby verl
 
 URL parameters: `?room=name` (skip the menu and join directly), `?name=Anna`, `?gl` (force WebGL2),
 `?free` (debug: keyboard without pointer lock), `?ws=3002` (talk to a game server on another port).
-F3 toggles the debug stats. Settings (mouse sensitivity, invert Y, volume) live in the menu.
+F3 toggles the debug stats. Settings (mouse sensitivity, invert Y, effect and music volume) live in the menu;
+sensitivity and music volume are also in the pause screen (Esc, or Start on a controller).
 
 Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headless movement test),
 `node scripts/game-test.ts <rounds> [loop]` (two bots play a full match against the running server).
@@ -61,6 +62,18 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 - Client visuals for the newer items: `packages/client/src/world/itemfx.ts`.
 - Aiming is client-side for feedback only; the server recomputes every hit (ray vs. capsule + Rapier
   ray against the static world). Kills send the victim to the graveyard; their lost coins go to the killer.
+
+## Music
+
+Background music is internet radio: the server picks random music stations from
+[radio-browser.info](https://www.radio-browser.info) (community database, no API key), checks that each one
+delivers MP3 over HTTPS, and tells the room which one is on; every browser streams it directly. The
+**Kofferradio** item opens a dial with four stations that the whole room hears while you turn it.
+
+- `packages/server/src/radio.ts`: station pool (genres, block list), one station per room, skipping a station
+  that half the room can't play. `PARTY_RADIO=off` uses only the built-in list (`shared/src/radio.ts`).
+- `packages/client/src/radio.ts`: the one `<audio>` element, fallback stations; the music can be turned down
+  (`MUSIC_MIN` in `prefs.ts`), not off.
 
 ## Maps
 

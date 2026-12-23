@@ -1,0 +1,73 @@
+/* ---- now playing ---- */
+#radio-chip { position: fixed; right: 14px; top: 14px; z-index: 5; display: flex; align-items: center; gap: 7px; max-width: min(340px, 40vw);
+  padding: 5px 12px; border-radius: 999px; background: rgba(16, 30, 54, 0.74); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+  font-size: 12px; white-space: nowrap; pointer-events: none; opacity: .62; transition: opacity .6s; }
+#radio-chip[hidden] { display: none; }
+#radio-chip.fresh { opacity: 1; }
+#radio-chip b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; max-width: 200px; }
+#radio-chip span:nth-of-type(2) { opacity: .75; overflow: hidden; text-overflow: ellipsis; display: none; }
+#radio-chip.fresh span:nth-of-type(2), #radio-chip[data-state='silent'] span:nth-of-type(2) { display: block; }
+#radio-chip[data-state='blocked'] b { display: none; }
+#radio-chip .eq { display: flex; align-items: flex-end; gap: 2px; height: 11px; flex: none; }
+#radio-chip .eq i { width: 3px; height: 3px; border-radius: 1px; background: #ffd34d; }
+#radio-chip[data-state='playing'] .eq i { animation: radioEq .9s ease-in-out infinite alternate; }
+#radio-chip[data-state='playing'] .eq i:nth-child(2) { animation-duration: .6s; animation-delay: -.3s; }
+#radio-chip[data-state='playing'] .eq i:nth-child(3) { animation-duration: 1.2s; animation-delay: -.7s; }
+@keyframes radioEq { to { height: 11px; } }
+
+/* ---- Kofferradio dial ---- */
+.radio-dial { position: fixed; left: 50%; bottom: 30px; transform: translateX(-50%); width: min(480px, calc(100% - 28px)); z-index: 4;
+  padding: 14px 20px 0; border-radius: 20px; text-align: center; pointer-events: none; overflow: hidden;
+  background: linear-gradient(180deg, #8a4b2a, #6b3620); box-shadow: 0 14px 40px rgba(0, 0, 0, .45), inset 0 0 0 3px #e8c88a, inset 0 0 0 7px #5a2c19; }
+.radio-dial[hidden] { display: none; }
+.radio-dial .title { font-size: 21px; font-weight: 700; color: #fff3d6; }
+.radio-dial .sub { font-size: 12px; opacity: .8; margin-bottom: 9px; }
+.radio-dial .scale { position: relative; height: 62px; border-radius: 10px; background: linear-gradient(180deg, #fff6da, #f1d9a0);
+  box-shadow: inset 0 3px 10px rgba(80, 45, 10, .35); color: #4a2a12; }
+.radio-dial .scale::before { content: ''; position: absolute; left: 2.44%; right: 0; top: 22px; height: 10px;
+  background: repeating-linear-gradient(90deg, #7a4a22 0 1px, transparent 1px 4.878%); }
+.radio-dial .num { position: absolute; top: 4px; transform: translateX(-50%); font: 600 11px ui-monospace, monospace; }
+.radio-dial .num:first-child { transform: translateX(-20%); }
+.radio-dial .num:nth-child(6) { transform: translateX(-100%); }
+.radio-dial .mark { position: absolute; bottom: 6px; width: 20px; height: 20px; margin-left: -10px; border-radius: 50%; display: grid; place-items: center;
+  font: 700 11px ui-monospace, monospace; font-style: normal; background: rgba(90, 44, 25, .2); transition: background .15s, transform .15s; }
+.radio-dial .mark.on { background: #c8362c; color: #fff; transform: scale(1.15); }
+.radio-dial .mark[hidden] { display: none; }
+.radio-dial .needle { position: absolute; top: 2px; bottom: 28px; width: 3px; margin-left: -1.5px; border-radius: 2px; background: #c8362c;
+  box-shadow: 0 0 8px rgba(200, 54, 44, .7); transition: left .35s cubic-bezier(.3, 1.4, .5, 1); }
+.radio-dial .tuner { display: flex; align-items: center; gap: 14px; margin: 11px 0 9px; text-align: left; }
+.radio-dial .knob { position: relative; flex: none; width: 46px; height: 46px; border-radius: 50%; transition: transform .35s cubic-bezier(.3, 1.4, .5, 1);
+  background: radial-gradient(circle at 35% 30%, #fbe9bd, #b98a45 70%); box-shadow: 0 4px 8px rgba(0, 0, 0, .4), inset 0 0 0 2px rgba(0, 0, 0, .2); }
+.radio-dial .knob::after { content: ''; position: absolute; left: 50%; top: 5px; width: 5px; height: 14px; margin-left: -2.5px; border-radius: 3px; background: #4a2a12; }
+.radio-dial .info { flex: 1; min-width: 0; }
+.radio-dial .station { font-size: 20px; font-weight: 700; color: #fff3d6; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.radio-dial .genre { font-size: 13px; color: #ffd34d; font-weight: 600; }
+.radio-dial .freq { flex: none; font: 600 13px ui-monospace, monospace; padding: 4px 8px; border-radius: 7px; background: #2a1a10; color: #ffb347; }
+.radio-dial .hints { display: flex; flex-wrap: wrap; gap: 6px 18px; justify-content: center; font-size: 13px; font-weight: 600; margin-bottom: 10px; }
+.radio-dial .hints:empty { display: none; }
+.radio-dial .bar { height: 5px; margin: 0 -20px; background: rgba(0, 0, 0, .3); }
+.radio-dial .bar .fill { height: 100%; background: #ffd34d; transform-origin: left; }
+/* watching someone else: smaller, clear of the spectator picture bottom right */
+.radio-dial.watch { width: min(360px, calc(100% - 28px)); padding-left: 16px; padding-right: 16px; }
+.radio-dial.watch .title { font-size: 17px; margin-bottom: 8px; }
+.radio-dial.watch .sub, .radio-dial.watch .knob { display: none; }
+.radio-dial.watch .station { font-size: 17px; }
+.radio-dial.watch .bar { margin: 0 -16px; }
+/* the item slots sit bottom left: stay above them in narrower views */
+@media (max-width: 1200px), (max-height: 700px) { .seat:has(#inventory:not([hidden])) .radio-dial { bottom: 92px; } }
+.seat.split:has(#inventory:not([hidden])) .radio-dial { bottom: 100px; }
+
+/* ---- settings in the pause overlay ---- */
+#pause-settings { display: grid; gap: 10px; min-width: min(340px, 72vw); margin-top: 16px; padding: 14px 12px; border-radius: 14px; background: rgba(255, 255, 255, .06);
+  text-align: left; font-size: 14px; cursor: default; }
+/* loading / connecting screens have no "leave" button and no settings */
+#overlay .panel:has(#overlay-leave[hidden]) #pause-settings { display: none; }
+#pause-settings .slider { display: grid; grid-template-columns: minmax(0, 11em) minmax(60px, 1fr) 3.2em; align-items: center; gap: 10px; padding: 3px 8px; border-radius: 9px; }
+#pause-settings .slider b { text-align: right; color: var(--gold); }
+#pause-settings input { accent-color: var(--gold); width: 100%; cursor: pointer; }
+#pause-settings.pad .slider.sel { background: rgba(255, 211, 77, .16); box-shadow: inset 0 0 0 2px var(--gold); }
+#pause-settings p { margin: 0; text-align: center; font-size: 12px; opacity: .85; max-width: 370px; justify-self: center; }
+#pause-settings .now:empty { display: none; }
+#pause-settings .now a { color: #9fe0ff; }
+#pause-settings .padhint { display: none; }
+body.padmode #pause-settings .padhint { display: block; }

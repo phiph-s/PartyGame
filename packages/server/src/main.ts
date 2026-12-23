@@ -4,6 +4,7 @@ import { SERVER_PORT, TICK_DT } from '@party/shared/constants.ts';
 import { initPhysics } from '@party/shared/level.ts';
 import { decodeInput, MSG_INPUT, type ClientMsg } from '@party/shared/protocol.ts';
 import { Room, send, type Player } from './room.ts';
+import { directory } from './radio.ts';
 
 await initPhysics();
 
@@ -60,11 +61,15 @@ wss.on('connection', (ws: WebSocket) => {
         clearTimeout(helloTimeout);
         send(ws, { t: 'welcome', id: player.id, token: player.token, rejoined: res.rejoined, room: room.name, phase: room.phase, players: room.infos() });
         send(ws, room.game.snapshotMsg());
+        send(ws, room.radio.msg());
         console.log(`[room ${room.name}] ${res.rejoined ? 'rejoined' : 'joined'}: #${player.id} ${player.name}`);
         break;
       }
       case 'game':
         if (room && player && msg.act && typeof msg.act === 'object') room.game.handle(player.id, msg.act);
+        break;
+      case 'radioDead':
+        if (room && player) room.radio.report(player.id, msg.id, room.connectedCount);
         break;
       case 'ping':
         send(ws, { t: 'pong', c: msg.c, tick: room?.tick ?? 0, diag: player ? { fi: player.diag.fireIn, fu: player.diag.fireUsed, dr: player.diag.dropped, q: player.inputs.length } : undefined });
@@ -97,6 +102,7 @@ function loop() {
   setTimeout(loop, Math.max(0, next - performance.now() - 1));
 }
 loop();
+void directory.refill(); // have random stations ready for the first room
 
 // PARTY_SERVER_PORT (not PORT: tools like preview launchers set PORT for the web server)
 const port = Number(process.env.PARTY_SERVER_PORT) || SERVER_PORT;

@@ -1,6 +1,7 @@
 import { encodeMove, type InputFrame } from './input.ts';
 import type { CharState } from './movement.ts';
 import type { GameAction, GameEvent, GameView } from './game.ts';
+import type { Station } from './radio.ts';
 
 /*
  * Two channels on one WebSocket:
@@ -22,7 +23,9 @@ export type RoomPhase = 'freeroam' | 'board' | 'minigame';
 export type ClientMsg =
   | { t: 'hello'; name: string; token?: string; room?: string }
   | { t: 'ping'; c: number }
-  | { t: 'game'; act: GameAction };
+  | { t: 'game'; act: GameAction }
+  /** this browser can't play the room's station */
+  | { t: 'radioDead'; id: string };
 
 export type ServerMsg =
   | { t: 'welcome'; id: number; token: string; rejoined: boolean; room: string; phase: RoomPhase; players: PlayerInfo[] }
@@ -30,6 +33,8 @@ export type ServerMsg =
   /** diag: server-side counters for the F3 stats (fire presses received/used, dropped inputs, queue length) */
   | { t: 'pong'; c: number; tick: number; diag?: { fi: number; fu: number; dr: number; q: number } }
   | { t: 'game'; g: GameView }
+  /** the station everyone in the room hears (on join and whenever it changes) */
+  | { t: 'radio'; station: Station }
   | { t: 'events'; ev: GameEvent[] }
   /** minigame custom state (~10 Hz) and one-shot events, defined by each minigame */
   | { t: 'mg'; s: unknown }
