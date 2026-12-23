@@ -23,7 +23,7 @@ export const TDM_MODE_NAME: Record<TdmMode, string> = {
   shotgun: 'Nur Schrotflinten',
 };
 export const TDM_MODE_HINT: Record<TdmMode, string> = {
-  normal: 'Gewehr + Schrotflinte · 1/2 wechselt · Rechtsklick zielen',
+  normal: 'Gewehr, Schrotflinte, MG · 1/2/3 wechselt · Rechtsklick zielen',
   sniper: 'Kopfschuss = sofort weg · Rechtsklick = Zielfernrohr',
   shotgun: 'Nur Schrotflinten · ran an den Gegner!',
 };
@@ -49,11 +49,11 @@ export function tdmWeapon(mode: TdmMode, w: number): WeaponDef {
   if (w === W_MG) return MG;
   if (w === W_SHOTGUN) {
     return mode === 'shotgun'
-      ? { cooldown: 0.72, range: 24, pellets: 9, spread: 0.075, body: 13, head: 17, falloffStart: 7, falloffMin: 0.35 }
+      ? { cooldown: 0.72, range: 24, pellets: 9, spread: 0.075, body: 13, head: 17, falloffStart: 7, falloffMin: 0.35, mag: 6, reload: 2.0 }
       : SHOTGUN;
   }
   return mode === 'sniper'
-    ? { cooldown: 1.05, range: 160, pellets: 1, spread: 0, body: 55, head: 1000, falloffStart: 999, falloffMin: 1 }
+    ? { cooldown: 1.05, range: 160, pellets: 1, spread: 0, body: 55, head: 1000, falloffStart: 999, falloffMin: 1, mag: 4, reload: 2.4 }
     : RIFLE;
 }
 

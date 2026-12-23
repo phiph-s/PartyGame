@@ -10,7 +10,8 @@ export type Sfx =
   | 'stepGrass' | 'stepStone' | 'stepWood' | 'stepSand' | 'stepWater'
   | 'shotgun' | 'rifle' | 'mg' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker'
   | 'grenadeThrow' | 'explosion' | 'meteorFall' | 'boomerang' | 'swap' | 'warp' | 'tornado' | 'shieldUp' | 'shieldDown' | 'shieldHit'
-  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice' | 'tick' | 'tune';
+  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice' | 'tick'
+  | 'magOut' | 'magIn' | 'bolt' | 'shell' | 'dryFire' | 'heartbeat' | 'killConfirm' | 'tune';
 
 export class Audio {
   private ctx: AudioContext | null = null;
@@ -292,6 +293,38 @@ export class Audio {
         noise(0.05, 0.45, 0.14, 4200, 1.5);
         tone('sine', 2600, 500, 0, 0.3, 0.05);
         tone('sine', 700, 1900, 0.3, 0.3, 0.04);
+        break;
+      case 'magOut': // catch + magazine sliding out
+        noise(0, 0.02, 0.55, 2600, 4);
+        noise(0.04, 0.11, 0.3, 1100, 1.4);
+        tone('square', 210, 150, 0.01, 0.05, 0.07);
+        break;
+      case 'magIn': // seated with a solid clack
+        noise(0, 0.06, 0.2, 900, 1);
+        noise(0.07, 0.03, 0.75, 1900, 3);
+        tone('triangle', 170, 90, 0.07, 0.09, 0.3);
+        break;
+      case 'bolt': // rack back, slam forward
+        noise(0, 0.05, 0.45, 2400, 2.5);
+        noise(0.1, 0.035, 0.8, 3200, 3);
+        tone('triangle', 260, 120, 0.1, 0.07, 0.2);
+        break;
+      case 'shell': // one shell into the tube
+        noise(0, 0.025, 0.6, 1500, 3.5);
+        tone('triangle', 320, 200, 0.015, 0.05, 0.18);
+        break;
+      case 'dryFire':
+        noise(0, 0.018, 0.55, 3400, 5);
+        tone('square', 900, 700, 0, 0.02, 0.06);
+        break;
+      case 'heartbeat':
+        tone('sine', 62, 38, 0, 0.14, 0.8);
+        tone('sine', 56, 34, 0.19, 0.16, 0.55);
+        break;
+      case 'killConfirm':
+        tone('triangle', 1175, 1175, 0, 0.08, 0.3);
+        tone('triangle', 1760, 1760, 0.07, 0.2, 0.25);
+        noise(0, 0.03, 0.3, 4200, 3);
         break;
       case 'click':
         tone('square', 1400, 1100, 0, 0.03, 0.08);

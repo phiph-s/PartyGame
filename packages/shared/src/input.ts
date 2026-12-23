@@ -7,6 +7,8 @@ export const BTN_HOLD = 1 << 3;
 /** movement modifiers (held) */
 export const BTN_SPRINT = 1 << 4;
 export const BTN_SNEAK = 1 << 5;
+/** reload the gun (press pulse, gun minigames) */
+export const BTN_RELOAD = 1 << 6;
 
 /**
  * One tick of player intent. The client simulates exactly what it sends, so

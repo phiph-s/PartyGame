@@ -30,6 +30,7 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 | Sprint (forward) | double-tap W, keep holding | left stick click |
 | Sneak | Shift | right stick click |
 | Action (roll, choose path, buy) | Left click / E | X / RB / RT |
+| Shooter minigames: shoot · reload (also automatic when empty) | Left click · R | RB / RT · X |
 | Cancel (decline purchase, put item away) | Right click / Q | B |
 | Arm item 1–4 (before rolling) | 1 / 2 / 3 / 4 | D-pad left / up / right / down |
 | Item shop: browse | A / D, arrows | D-pad left / right |
