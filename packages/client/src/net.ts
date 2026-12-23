@@ -1,5 +1,6 @@
 import { decodeSnapshot, encodeInput, MSG_SNAPSHOT, type ClientMsg, type ServerMsg, type Snapshot } from '@party/shared/protocol.ts';
 import type { InputFrame } from '@party/shared/input.ts';
+import type { AvatarLook } from '@party/shared/avatar.ts';
 import type { GameAction } from '@party/shared/game.ts';
 import { SessionStore } from './session.ts';
 
@@ -39,6 +40,8 @@ export class Net {
   /** bumped on every join/leave so callbacks of an old socket are ignored */
   private generation = 0;
   rtt = 0;
+  /** the saved figure, sent along when (re)joining */
+  look: () => Partial<AvatarLook> | undefined = () => undefined;
   /** server-side input diagnostics from the last pong */
   serverDiag: { fi: number; fu: number; dr: number; q: number } | null = null;
   status: NetStatus = 'idle';
@@ -91,7 +94,7 @@ export class Net {
     ws.onopen = () => {
       if (gen !== this.generation) return;
       this.backoff = 250;
-      this.sendJson({ t: 'hello', name: this.name, token: this.sentToken, room: this.room });
+      this.sendJson({ t: 'hello', name: this.name, token: this.sentToken, room: this.room, look: this.look() });
       clearInterval(this.pingTimer);
       this.pingTimer = window.setInterval(() => this.sendJson({ t: 'ping', c: performance.now() }), 1000);
     };
@@ -127,6 +130,10 @@ export class Net {
 
   sendGame(act: GameAction) {
     this.sendJson({ t: 'game', act });
+  }
+
+  sendLook(look: Partial<AvatarLook>) {
+    this.sendJson({ t: 'look', look });
   }
 
   sendRadioDead(id: string) {

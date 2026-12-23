@@ -109,6 +109,8 @@ export class GameUI {
   ceremonyResults = true;
   /** split-screen hint lines under the lobby panel (main decides) */
   lobbyHint = '';
+  /** extra lobby control under the player list (character editor button) */
+  lobbyExtra: Node | null = null;
 
   /** `root`: this player's HUD container (one per split-screen seat; ids are looked up inside it) */
   constructor(root: HTMLElement) {
@@ -639,7 +641,7 @@ export class GameUI {
         tile('{M|}', 'Minigame', mg ? `${mg.icon} ${mg.name}` : '🎲 Zufall',
           renderHint(short ? `ab ${mg!.minPlayers} Spielern, sonst Abstimmung` : `${v.mgOnly ? 'nur Minigames' : 'mit Brettspiel'}${isHost ? ' · {N|}' : ''}`)),
       );
-      p.append(list, tiles, el('p', 'mapdesc', map.description), go('{Enter|Start} Spiel starten'));
+      p.append(list, ...(this.lobbyExtra ? [this.lobbyExtra] : []), tiles, el('p', 'mapdesc', map.description), go('{Enter|Start} Spiel starten'));
       if (this.lobbyHint) p.append(hintEl('p', 'seathint', this.lobbyHint));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));

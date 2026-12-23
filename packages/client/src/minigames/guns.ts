@@ -2,10 +2,11 @@ import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, Vector3, t
 import { coneDir, rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { Spring } from '@party/shared/spring.ts';
 import { GUN, W_MG, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@party/shared/minigames/guns.ts';
+import { W_TURRET } from '@party/shared/minigames/turrets.ts';
 import type { Figure } from '../figure.ts';
 import { createHeldItemModel } from '../rig.ts';
 import { warmHeld } from '../gfx/held.ts';
-import { GunHud, headIcon, weaponIcon } from './gunhud.ts';
+import { GunHud, headIcon, weaponIcon, type TurretHud } from './gunhud.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } from './types.ts';
 
 /*
@@ -50,6 +51,8 @@ export interface GunViewOpts {
   markColor?(ctx: MgViewContext, id: number): string | null;
   /** may I fire right now (e.g. not in a prep phase) */
   canFire?(ctx: MgViewContext): boolean;
+  /** `id` mans a turret: own weapon put away (no viewmodel, no aim, no gun on the figure) */
+  holstered?(ctx: MgViewContext, id: number): boolean;
   maxHp(ctx: MgViewContext): number;
   hpColor(ctx: MgViewContext): string;
   weaponLabel?(w: number): string;
@@ -164,6 +167,7 @@ export class GunView {
     const split = ctx.locals().length > 1;
     if (ev.k === 's' && ev.o && ev.r && ev.id !== undefined) {
       this.shotFrom = ev.o;
+      if (ev.w === W_TURRET) return true; // drawn by the turret view
       const local = ctx.isLocal(ev.id);
       if (local && ev.w !== W_MG) return true; // other weapons are predicted by their seat
       const col = Color3.FromHexString(this.o.color(ctx, ev.id));
@@ -247,7 +251,7 @@ export class GunView {
       }
       gr.guns.forEach((g, i) => {
         if (!g) return;
-        const on = vis && !!fig && i === ww;
+        const on = vis && !!fig && i === ww && !this.o.holstered?.(ctx, gr.id);
         if (g.isEnabled() !== on) g.setEnabled(on);
         if (on) g.rotation.x = reload ? 0.75 : 0;
       });
@@ -276,6 +280,8 @@ export class GunSeat {
   hud: GunHud | null = null;
   /** seconds on the match clock instead of the time left (e.g. a prep countdown) */
   clockOverride: number | null = null;
+  /** set by the game view when there are mounted guns (./turrets.ts) */
+  turretHud: TurretHud | null = null;
   killerId = -1;
   private marks = new Map<number, Mark>();
   private popups: Popup[] = [];
@@ -586,7 +592,7 @@ export class GunSeat {
       ctx.send({ w: slot });
       return;
     }
-    if (a === 'reload') { if (!this.reloading(t)) this.startReload(ctx, this.weapon(ctx), t); return; }
+    if (a === 'reload') { if (!this.reloading(t) && !this.o.holstered?.(ctx, ctx.myId)) this.startReload(ctx, this.weapon(ctx), t); return; }
     if (a !== 'fire') return;
     if (t < this.switchUntil) return;
     if (this.o.canFire && !this.o.canFire(ctx)) return;
@@ -649,9 +655,11 @@ export class GunSeat {
     const w = this.weapon(ctx);
     // full auto: keep firing while the button is held (the press itself comes through action())
     if (playing && !dead && this.o.weapon(w).auto && ctx.fireHeld()) this.action(ctx, 'fire');
+    const holstered = !!this.o.holstered?.(ctx, ctx.myId);
+    if (holstered) this.stopReload();
     this.syncAmmo(ctx, w, t);
-    const reload = playing && !dead ? this.updateReload(ctx, w, t) : -1;
-    const aimWanted = ctx.aiming() && playing && !dead && t >= this.switchUntil && reload < 0;
+    const reload = playing && !dead && !holstered ? this.updateReload(ctx, w, t) : -1;
+    const aimWanted = ctx.aiming() && playing && !dead && !holstered && t >= this.switchUntil && reload < 0;
     this.aimK = Math.max(0, Math.min(1, this.aimK + (aimWanted ? dt : -dt) / 0.12));
     const scope = w === W_RIFLE ? this.aimK : 0, ads = w !== W_RIFLE ? this.aimK : 0;
     const r = this.recoil.update(dt), pp = Math.max(0.01, this.pop.update(dt));
@@ -659,7 +667,7 @@ export class GunSeat {
     for (const ww of [W_RIFLE, W_SHOTGUN, W_MG]) {
       const g = this.vm[ww];
       if (!g) continue;
-      const show = ww === w && !dead && meta.stage !== 'results' && scope < 0.85;
+      const show = ww === w && !dead && !holstered && meta.stage !== 'results' && scope < 0.85;
       if (g.isEnabled() !== show) g.setEnabled(show);
       if (!show) continue;
       ctx.gunInHand();
@@ -749,6 +757,7 @@ export class GunSeat {
       cross: scope < 0.5,
       clock: this.clockOverride ?? ctx.def.info.duration - Math.max(0, t),
       urgent: this.clockOverride === null,
+      turret: this.turretHud,
       yaw: Math.atan2(eye.dir.x, eye.dir.z),
       x: at.x,
       z: at.z,

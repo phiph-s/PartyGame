@@ -76,7 +76,7 @@ export class Radio {
   }
 
   applyVolume() {
-    const v = musicGain(prefs.music);
+    const v = musicGain(prefs.music * prefs.master);
     if (this.el.muted) this.el.muted = false;
     if (Math.abs(this.el.volume - v) > 0.001) this.el.volume = v;
   }

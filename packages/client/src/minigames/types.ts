@@ -1,4 +1,5 @@
 import type { AbstractMesh, Camera, Mesh, Scene, ShadowGenerator, TransformNode, Vector3 } from '@babylonjs/core';
+import type { AvatarLook } from '@party/shared/avatar.ts';
 import type { Vec3 } from '@party/shared/items.ts';
 import type { CharState } from '@party/shared/movement.ts';
 import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
@@ -27,6 +28,8 @@ export interface MgViewContext {
   eye(): { pos: Vector3; dir: Vec3 };
   name(id: number): string;
   color(id: number): string;
+  /** outfit and accessories of a player (for stand-ins like dead bodies) */
+  look(id: number): AvatarLook;
   audio: Audio;
   effects: Effects;
   /** show the hit X around the crosshair (your own hit), red for head/critical hits */
@@ -70,7 +73,7 @@ export interface MgViewContext {
 }
 
 /** Local button press in a minigame (see MinigameView.action / SeatView.action). */
-export type MgAction = 'fire' | 'alt' | 'jump' | 'slot' | 'cycle' | 'reload';
+export type MgAction = 'fire' | 'alt' | 'jump' | 'slot' | 'cycle' | 'use' | 'reload';
 
 /**
  * Everything one local player's part of a minigame (SeatView) can use. It is a full MgViewContext
@@ -185,8 +188,11 @@ export interface SeatView {
   event?(sctx: SeatContext, e: unknown, priv: boolean): void;
   /** every frame, after the shared view's update */
   update?(sctx: SeatContext, dt: number): void;
-  /** this seat's button presses (same meaning as MinigameView.action) */
-  action?(sctx: SeatContext, a: MgAction, slot?: number): void;
+  /**
+   * this seat's button presses (same meaning as MinigameView.action). 'use' (E / pad X): return true
+   * if it did something, otherwise the press also arrives as 'fire'.
+   */
+  action?(sctx: SeatContext, a: MgAction, slot?: number): boolean | void;
   /** this seat's camera override (same meaning as MinigameView.camera) */
   camera?(sctx: SeatContext, me: CameraInput): CameraPose | null | undefined;
   /** this seat's look-yaw override (same meaning as MinigameView.aimYaw) */

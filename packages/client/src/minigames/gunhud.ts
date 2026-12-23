@@ -13,7 +13,12 @@ export const WEAPON_ICON = [
   '<svg viewBox="0 0 64 24"><path d="M1 13l10-3.4h9V8.8h20v1h23v3H43l-2 2.2h-8l-2.4 6.6h-4.4l1.4-6.6h-7.4L13 18H1z"/><rect x="21" y="3" width="17" height="3.6" rx="1.8"/><path d="M24 6h2.4v3H24zM33 6h2.4v3H33z"/></svg>',
   '<svg viewBox="0 0 64 24"><path d="M1 15l12-5.4h16V8h34v3.2H29v1.2h32v2.4H40v.2H30.4L28 14h-6l-3 6h-5l2-5.6L1 20z"/><rect x="39" y="13.6" width="15" height="4.4" rx="1.6"/></svg>',
   '<svg viewBox="0 0 64 24"><path d="M1 9h9v2h8V7.5h19V5.8h6v1.7h4V10h16v3H49v2.4h-9.6l2 7.6H31l-1-7h-5.4l-2.4 6h-4.6l1.4-7H10v3H1z"/><path d="M50 13h2.4l2.6 8h-2.4z"/></svg>',
+  // mounted gun (W_TURRET): armor plate, twin barrels, mount
+  '<svg viewBox="0 0 64 24"><path d="M7 5h12v3h5v9h-5v-2H7v-2H3V8h4zM27 1h6v18h-6zM33 6h29v2.6H33zM33 11.4h29V14H33zM15 17h7l7 4v2H8v-2z"/></svg>',
 ] as const;
+const TURRET_ICON = 3;
+/** heat segments of the turret panel */
+const HEAT_PIPS = 24;
 
 const HEAD_ICON = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="12" cy="12" r="3"/><path d="M11 0h2v6h-2zM11 18h2v6h-2zM0 11h6v2H0zM18 11h6v2h-6z"/></svg>';
 const CROSS_ICON = '<svg viewBox="0 0 24 24"><path d="M8.5 2h7v6.5H22v7h-6.5V22h-7v-6.5H2v-7h6.5z"/></svg>';
@@ -111,6 +116,15 @@ export interface HudFrame {
   yaw: number;
   x: number;
   z: number;
+  /** mounted guns (Deathmatch) */
+  turret?: TurretHud | null;
+}
+
+export interface TurretHud {
+  /** manning one: its panel replaces the weapon */
+  on: { heat: number; hot: boolean } | null;
+  /** standing at one */
+  near: 'free' | 'taken' | null;
 }
 
 /** `word`: the value is text (a role), shown under its label */
@@ -138,6 +152,7 @@ export class GunHud {
   private crossEl = div('gh-cross', '<i class="d"></i><i class="l"></i><i class="r"></i><i class="t"></i><i class="b"></i><i class="o"></i>');
   private reloadEl = div('gh-reload', '<svg viewBox="0 0 64 64"><circle class="bg" cx="32" cy="32" r="27"/><circle class="fg" cx="32" cy="32" r="27" pathLength="100"/></svg><b>Nachladen</b>');
   private promptEl = div('gh-prompt');
+  private useEl = div('gh-use');
   private compassEl = div('gh-compass');
   private tape = div('gh-tape');
   private matchEl = div('gh-match');
@@ -184,7 +199,7 @@ export class GunHud {
     const top = div('gh-top');
     top.append(this.compassEl, this.matchEl, this.subEl);
     this.weaponEl.append(this.slotsEl, this.gunEl);
-    hud.append(top, this.boardEl, this.healthEl, this.weaponEl, this.crossEl, this.reloadEl, this.promptEl);
+    hud.append(top, this.boardEl, this.healthEl, this.weaponEl, this.crossEl, this.reloadEl, this.promptEl, this.useEl);
     this.promptEl.append(renderHint('{R|X}'), ' Nachladen');
     this.root.append(this.lowEl, this.bloodEl, this.flashEl, this.arcsEl, hud, this.feedEl, this.killsEl, this.deathEl, this.extra);
     // below the game's own cards (intro, results, big texts), above the screen effects
@@ -370,9 +385,15 @@ export class GunHud {
       }
     }
 
-    // ---- weapon ----
+    // ---- weapon (or the mounted gun) ----
     const gun = f.weapons[f.active];
-    if (gun) {
+    const tu = f.dead ? null : f.turret?.on ?? null;
+    this.slotsEl.style.visibility = tu ? 'hidden' : '';
+    this.gunEl.classList.toggle('turret', !!tu);
+    this.gunEl.classList.toggle('warm', !!tu && !tu.hot && tu.heat > 0.7);
+    this.gunEl.classList.toggle('hot', !!tu?.hot);
+    if (tu) this.turretPanel(tu.heat);
+    else if (gun) {
       const slotsHtml = f.weapons.length < 2 ? '' : f.weapons.map((w) => `<div class="gh-slot" data-key="${w.key}">${weaponIcon(w.w)}<b></b></div>`).join('');
       if (this.slotsEl.dataset.html !== slotsHtml) {
         setHtml(this.slotsEl, slotsHtml);
@@ -411,8 +432,15 @@ export class GunHud {
       this.gunEl.classList.toggle('empty', gun.ammo === 0);
       this.gunEl.classList.toggle('reloading', f.reload >= 0);
     }
-    const reloading = f.reload >= 0 && !f.dead;
-    this.reloadEl.classList.toggle('show', reloading);
+    const reloading = f.reload >= 0 && !f.dead && !tu;
+    // the ring around the crosshair: reload progress, or the heat of the mounted gun
+    this.reloadEl.classList.toggle('show', reloading || (!!tu && tu.heat > 0.02));
+    this.reloadEl.classList.toggle('heat', !!tu);
+    this.reloadEl.classList.toggle('hot', !!tu?.hot);
+    const ringText = tu ? (tu.hot ? 'Überhitzt' : '') : 'Nachladen';
+    const ring = this.reloadEl.lastChild as HTMLElement;
+    if (ring.textContent !== ringText) ring.textContent = ringText;
+    if (tu) (this.reloadEl.querySelector('.fg') as SVGElement).style.strokeDashoffset = String(100 * (1 - tu.heat));
     if (reloading) {
       (this.reloadEl.querySelector('.fg') as SVGElement).style.strokeDashoffset = String(100 * (1 - f.reload));
       // the pips fill up again as the new magazine goes in
@@ -420,12 +448,42 @@ export class GunHud {
       for (let i = 0; i < pips.length; i++) pips[i].classList.toggle('loading', i < f.reload * pips.length);
       this.lastAmmo = -3;
     }
-    this.promptEl.classList.toggle('show', !reloading && !f.dead && !!gun && gun.mag > 0 && gun.ammo >= 0 && gun.ammo <= Math.floor(gun.mag * 0.25));
+    const near = f.dead || tu ? null : f.turret?.near ?? null;
+    this.useEl.classList.toggle('show', !!near);
+    if (near && this.useEl.dataset.near !== near) {
+      this.useEl.dataset.near = near;
+      this.useEl.replaceChildren(renderHint(near === 'free' ? '{E|X} Geschütz bedienen' : 'Geschütz besetzt'));
+    }
+    this.promptEl.classList.toggle('show', !reloading && !near && !tu && !f.dead && !!gun && gun.mag > 0 && gun.ammo >= 0 && gun.ammo <= Math.floor(gun.mag * 0.25));
 
     // ---- crosshair ----
     this.crossEl.hidden = f.dead || !f.cross;
-    this.crossEl.classList.toggle('ring', f.ring);
-    this.crossEl.classList.toggle('reloading', reloading);
-    this.crossEl.style.setProperty('--gap', `${f.gap.toFixed(1)}px`);
+    this.crossEl.classList.toggle('ring', f.ring && !tu);
+    this.crossEl.classList.toggle('turret', !!tu);
+    this.crossEl.classList.toggle('reloading', reloading || !!tu?.hot);
+    this.crossEl.style.setProperty('--gap', tu ? '17px' : `${f.gap.toFixed(1)}px`);
+  }
+
+  /** the weapon panel while manning a turret: same box, heat instead of a magazine */
+  private turretPanel(heat: number) {
+    const [head, ammo, pips] = this.gunEl.children as unknown as HTMLElement[];
+    const [icon, num, unit] = ammo.children as unknown as HTMLElement[];
+    if (this.lastGun !== TURRET_ICON) {
+      this.lastGun = TURRET_ICON;
+      this.lastAmmo = -2;
+      head.firstChild!.textContent = 'Geschütz · Hitze';
+      const key = head.lastChild as HTMLElement;
+      key.replaceChildren(renderHint('{E|X}'), ' verlassen');
+      key.hidden = false;
+      icon.innerHTML = WEAPON_ICON[TURRET_ICON];
+      pips.innerHTML = '<i></i>'.repeat(HEAT_PIPS);
+      unit.textContent = '%';
+      this.gunEl.classList.remove('low', 'empty', 'reloading', 'swap');
+      void this.gunEl.offsetWidth;
+      this.gunEl.classList.add('swap');
+    }
+    const value = String(Math.round(heat * 100));
+    if (num.textContent !== value) num.textContent = value;
+    for (let i = 0; i < pips.children.length; i++) pips.children[i].classList.toggle('on', i < Math.ceil(heat * HEAT_PIPS - 0.01));
   }
 }

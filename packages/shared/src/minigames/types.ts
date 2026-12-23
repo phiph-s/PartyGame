@@ -64,6 +64,17 @@ export interface ArenaDef {
   killY: number;
   /** yaw players face at spawn, default: towards the arena center */
   spawnYaw?: number;
+  /** mounted guns (see turrets.ts) */
+  turrets?: TurretSpot[];
+  /** client draws all static objects as a few merged meshes (big arenas; `setObject` stays unsupported) */
+  merge?: boolean;
+}
+
+/** A mounted gun: the gunner stands at (x, z) on the floor height y, the gun turns around them. */
+export interface TurretSpot {
+  x: number; y: number; z: number;
+  /** direction the gun points while nobody uses it */
+  yaw: number;
 }
 
 export interface MinigameDef {
