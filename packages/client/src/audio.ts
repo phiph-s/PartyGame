@@ -10,7 +10,7 @@ export type Sfx =
   | 'stepGrass' | 'stepStone' | 'stepWood' | 'stepSand' | 'stepWater'
   | 'shotgun' | 'rifle' | 'mg' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker'
   | 'grenadeThrow' | 'explosion' | 'meteorFall' | 'boomerang' | 'swap' | 'warp' | 'tornado' | 'shieldUp' | 'shieldDown' | 'shieldHit'
-  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice' | 'tick';
+  | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice' | 'tick' | 'tune';
 
 export class Audio {
   private ctx: AudioContext | null = null;
@@ -286,6 +286,12 @@ export class Audio {
         break;
       case 'tick': // soft low roulette tick
         tone('triangle', 520, 430, 0, 0.035, 0.14);
+        break;
+      case 'tune': // between two stations: static with a heterodyne whistle
+        noise(0, 0.7, 0.22, 1800, 0.5);
+        noise(0.05, 0.45, 0.14, 4200, 1.5);
+        tone('sine', 2600, 500, 0, 0.3, 0.05);
+        tone('sine', 700, 1900, 0.3, 0.3, 0.04);
         break;
       case 'click':
         tone('square', 1400, 1100, 0, 0.03, 0.08);

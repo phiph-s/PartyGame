@@ -7,7 +7,7 @@ import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS } from './movement.ts';
  */
 
 export type NormalItemId = 'shotgun' | 'rifle' | 'magnet' | 'doubleDice' | 'trap'
-  | 'grenade' | 'turbo' | 'medkit' | 'tornado' | 'boomerang' | 'mgChoice' | 'rocket' | 'roam';
+  | 'grenade' | 'turbo' | 'medkit' | 'tornado' | 'boomerang' | 'mgChoice' | 'rocket' | 'roam' | 'radio';
 export type SpecialItemId = 'trophyWarp' | 'swapper' | 'thief' | 'meteor' | 'tripleDice' | 'shield';
 export type ItemId = NormalItemId | SpecialItemId;
 export type AimKind = 'none' | 'ray' | 'tile';
@@ -38,6 +38,7 @@ export const ITEMS: Record<ItemId, ItemDef> = {
   mgChoice: { id: 'mgChoice', name: 'Spielwahl', icon: '🎮', price: 5, aim: 'none', desc: 'Du bestimmst das nächste Minigame (Wahl aus 3).' },
   roam: { id: 'roam', name: 'Streifzug', icon: '🧭', price: 6, aim: 'none', desc: 'Lauf 20 s frei über die Insel und setz von dort noch ein Item ein. Danach zurück aufs Feld.' },
   rocket: { id: 'rocket', name: 'Boostrakete', icon: '🚀', price: 8, aim: 'none', desc: 'Schießt dich bis zu 6 Felder auf dem kürzesten Weg Richtung Trophäe.' },
+  radio: { id: 'radio', name: 'Kofferradio', icon: '📻', price: 3, aim: 'none', desc: 'Dreh am Senderrad: Die ganze Insel hört deinen Sender.' },
   // ---- special items (one board tile each) ----
   trophyWarp: { id: 'trophyWarp', name: 'Trophäen-Portal', icon: '🌀', price: 0, aim: 'none', special: true, desc: 'Teleport direkt vor die Trophäe.' },
   swapper: { id: 'swapper', name: 'Platztausch', icon: '🔄', price: 0, aim: 'ray', special: true, desc: 'Ziele auf jemanden: ihr tauscht die Plätze.' },
@@ -73,7 +74,7 @@ export const ITEM_RULES = {
   /** relative chance on item tiles */
   tileWeights: {
     shotgun: 2, rifle: 3, magnet: 3, doubleDice: 3, trap: 3,
-    grenade: 2, turbo: 3, medkit: 3, tornado: 1, boomerang: 2, mgChoice: 2, rocket: 2, roam: 2,
+    grenade: 2, turbo: 3, medkit: 3, tornado: 1, boomerang: 2, mgChoice: 2, rocket: 2, roam: 2, radio: 2,
   } as Record<NormalItemId, number>,
   /** Boostrakete: tiles flown along the shortest path to the trophy (stops in front of it) */
   rocket: { tiles: 6 },

@@ -230,6 +230,8 @@ export class Input implements InputSource {
   padActive = false;
   /** Debug (?free): accept keyboard without pointer lock, e.g. for automated tests. */
   free = false;
+  /** the pause screen is up: nothing from this source reaches the game */
+  paused = false;
   /** last device used was the controller (button hints show controller icons) */
   usingPad = false;
   /** gamepad indices other seats own (never read by this source) */
@@ -355,6 +357,13 @@ export class Input implements InputSource {
     return false;
   }
 
+  /** Start pressed this frame on a pad that plays this seat (not one about to join split-screen) */
+  padMenuPressed(): boolean {
+    if (!(this.core.edges & bit(B_START)) || (this.locked && !this.padUsed)) return false;
+    this.padActive = true;
+    return true;
+  }
+
   consumeEdges(): Edges {
     const k = this.keyEdges, m = this.mouseEdges;
     const e = noEdges();
@@ -389,12 +398,12 @@ export class Input implements InputSource {
   }
 
   fireHeld(): boolean {
-    if (!this.enabled) return false;
+    if (!this.enabled || this.paused) return false;
     return !!(this.mouseButtons & 1) || this.core.fireHeld(this.pad());
   }
 
   aimHeld(): boolean {
-    if (!this.enabled) return false;
+    if (!this.enabled || this.paused) return false;
     if (this.mouseButtons & 2) return true;
     return this.core.aim(this.pad());
   }
@@ -407,13 +416,14 @@ export class Input implements InputSource {
     }
     this.mouseDX = this.mouseDY = 0;
     const p = this.pad();
-    if (p && this.enabled && this.core.look(p, dt, out)) { this.padActive = true; this.padUsed = true; this.usingPad = true; }
+    if (p && this.enabled && !this.paused && this.core.look(p, dt, out)) { this.padActive = true; this.padUsed = true; this.usingPad = true; }
     if (settings.invertY) out.pitch = -out.pitch;
     return out;
   }
 
   sampleTick(): TickInput {
-    if (!this.enabled) return { moveX: 0, moveY: 0, buttons: 0 };
+    if (this.paused) this.core.jumpTicks = this.core.fire.pending = this.core.alt.pending = 0;
+    if (!this.enabled || this.paused) return { moveX: 0, moveY: 0, buttons: 0 };
     const h = (a: string) => {
       for (const code in KEYMAP) if (KEYMAP[code] === a && this.held.has(code)) return 1;
       return 0;

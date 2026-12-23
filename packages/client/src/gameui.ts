@@ -23,7 +23,7 @@ const el = (tag: string, cls = '', text = '') => {
 
 const USE_VERB: Partial<Record<ItemId, string>> = {
   trap: 'Falle legen', grenade: 'Werfen', meteor: 'Meteore rufen', boomerang: 'Werfen', swapper: 'Tauschen', thief: 'Klauen',
-  medkit: 'Heilen', turbo: 'Anziehen', roam: 'Losziehen', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
+  medkit: 'Heilen', turbo: 'Anziehen', roam: 'Losziehen', radio: 'Einschalten', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
 };
 /** why an item did nothing (it stays in the inventory) */
 const FIZZLE: Partial<Record<ItemId, string>> = {

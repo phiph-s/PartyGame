@@ -104,6 +104,8 @@ export class Seat {
   // board turn (client side: choosing + aiming; the server resolves)
   armed = -1;
   shopSel = 0;
+  /** where I turned the Kofferradio to (-1 = not turning) */
+  dialSel = -1;
   /** cursor in the minigame vote (controller: D-pad left/right moves it, A / X / RT confirms) */
   voteSel = 0;
   private voteKey = '';
@@ -464,6 +466,16 @@ export class Seat {
         audio.play('diceThrow');
         net.sendGame({ a: 'roll', thr: thrs });
       }
+      if (g.step === 'radio' && g.radio) {
+        const n = g.radio.offers.length, cur = this.dialSel >= 0 ? this.dialSel : g.radio.cursor;
+        let i = Math.max(0, Math.min(n - 1, cur + (e.nav || e.wheel)));
+        if (e.slot >= 0 && e.slot < n && !e.slotPad) i = e.slot;
+        if (i !== cur) {
+          this.dialSel = i;
+          net.sendGame({ a: 'radioTune', i });
+          audio.play('click');
+        } else if (e.action || e.confirm || e.cancel || e.back) { net.sendGame({ a: 'radioDone' }); audio.play('select'); }
+      }
       if (g.step === 'itemShop') {
         const n = g.shopOffers.length;
         if (e.nav && n) { this.shopSel = (this.shopSel + e.nav + n) % n; audio.play('click'); }
@@ -628,6 +640,7 @@ export class Seat {
     ui.armed = this.armed;
     ui.shopSel = this.shopSel;
     ui.voteSel = this.voteSel;
+    if (g?.step !== 'radio') this.dialSel = -1;
     const stepKey = g ? `${g.phase}/${g.step}/${g.activeId}` : '';
     if (stepKey !== this.lastStep) {
       if (g?.step === 'itemShop') this.shopSel = 0;

@@ -1,5 +1,6 @@
 import type { ItemId, Vec3 } from './items.ts';
 import type { MinigameMeta } from './minigames/types.ts';
+import type { Station } from './radio.ts';
 
 /*
  * Board game rules + the public game state the server syncs to clients.
@@ -43,12 +44,14 @@ export const TIMEOUTS = {
   /** choosing the next minigame: everyone votes between two / the Spielwahl holder picks one of three */
   mgVote: 10,
   mgChoice: 12,
+  /** Kofferradio: turning the dial */
+  radio: 15,
   /** time between the throw and the first hop: dice tumble, settle, result reveal */
   diceSettle: 2.7,
 } as const;
 
 export type GamePhase = 'lobby' | 'board' | 'minigame' | 'end';
-export type TurnStep = 'none' | 'roll' | 'rolling' | 'moving' | 'choosePath' | 'shop' | 'itemShop' | 'landed';
+export type TurnStep = 'none' | 'roll' | 'rolling' | 'moving' | 'choosePath' | 'shop' | 'itemShop' | 'landed' | 'radio';
 
 export interface BoardPlayer {
   id: number;
@@ -119,6 +122,8 @@ export interface GameView {
   drops: CoinDrop[];
   /** what the active player holds / aims with right now (spectator first-person view) */
   aim: { item: ItemId | null; ads: boolean } | null;
+  /** step 'radio': the stations on the active player's Kofferradio and where the needle is */
+  radio: { offers: Station[]; cursor: number } | null;
 }
 
 /** One traced shot ray, for visuals: from origin along d for len meters; hit = player id or -1. */
@@ -210,6 +215,9 @@ export type GameAction =
   | { a: 'shop'; buy: boolean }
   | { a: 'toLobby' }
   | { a: 'vote' }
+  /** Kofferradio: turn to offers[i] (the room hears it at once) / lock in */
+  | { a: 'radioTune'; i: number }
+  | { a: 'radioDone' }
   | { a: 'mgPick'; id: string }
   | { a: 'mgOnly'; on: boolean }
   | { a: 'mgVote'; choice: number }
