@@ -82,7 +82,7 @@ delivers MP3 over HTTPS, and tells the room which one is on; every browser strea
 - `packages/server/src/radio.ts`: station pool (genres, block list), one station per room, skipping a station
   that half the room can't play. `PARTY_RADIO=off` uses only the built-in list (`shared/src/radio.ts`).
 - `packages/client/src/radio.ts`: the one `<audio>` element, fallback stations; the music can be turned down
-  (`MUSIC_MIN` in `prefs.ts`), not off.
+  (`MUSIC_MIN` in `prefs.ts`, also through the overall volume), not off.
 
 ## Maps
 

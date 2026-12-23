@@ -129,7 +129,7 @@ const radio = new Radio();
 radio.onTune = () => audio.play('tune', { gain: 0.3 + prefs.music });
 radio.onDead = (id) => primary().net.sendRadioDead(id);
 const nowPlaying = new NowPlaying();
-const pause = new PauseSettings(hud, kbm, radio);
+const pause = new PauseSettings(hud, kbm, radio, audio);
 const groundedPrev = new Map<number, boolean>();
 const footsteps = new Footsteps(level, audio);
 let dieOwner = -1;

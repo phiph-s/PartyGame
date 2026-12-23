@@ -1,7 +1,7 @@
 import { fillControlsTable } from './glyphs.ts';
 import { rumblePad } from './input.ts';
 import { listRooms, type RoomSummary } from './net.ts';
-import { prefs, savePrefs } from './prefs.ts';
+import { prefs, savePrefs, effectsVolume } from './prefs.ts';
 import type { Audio } from './audio.ts';
 
 /*
@@ -52,7 +52,7 @@ export class Menu {
     const show = () => { sensVal.textContent = (Number(sens.value) / 10).toFixed(1); volVal.textContent = `${vol.value}%`; };
     show();
     sens.addEventListener('input', () => { prefs.mouseSens = Number(sens.value) / 10000; show(); savePrefs(); });
-    vol.addEventListener('input', () => { prefs.volume = Number(vol.value) / 100; this.audio.setVolume(prefs.volume); show(); savePrefs(); });
+    vol.addEventListener('input', () => { prefs.volume = Number(vol.value) / 100; this.audio.setVolume(effectsVolume()); show(); savePrefs(); });
     vol.addEventListener('change', () => this.audio.play('coin'));
     inv.addEventListener('change', () => { prefs.invertY = inv.checked; savePrefs(); });
     fillControlsTable(document.getElementById('controls-table'));
@@ -67,7 +67,7 @@ export class Menu {
       $('set-gfx-hint').hidden = false;
     });
     $('set-gfx-reload').addEventListener('click', () => location.reload());
-    this.audio.setVolume(prefs.volume);
+    this.audio.setVolume(effectsVolume());
   }
 
   get visible() { return !this.root.hidden; }
