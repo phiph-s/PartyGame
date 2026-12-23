@@ -161,6 +161,7 @@ export class Figure {
   /** Collapse, turn grey, a little ghost rises. Ends on its own or when the player is teleported. */
   die() {
     this.deadT = 0;
+    this.tag.setEnabled(false);
     if (!this.ghost) {
       const scene = this.root.getScene();
       const g = MeshBuilder.CreateIcoSphere('ghost', { radius: 0.32, subdivisions: 1, flat: true }, scene);
@@ -184,6 +185,7 @@ export class Figure {
 
   private revive() {
     this.deadT = -1;
+    this.tag.setEnabled(true);
     this.ghost?.setEnabled(false);
     this.grey(0);
     this.pivot.rotation.z = 0;

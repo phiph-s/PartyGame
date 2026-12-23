@@ -10,6 +10,7 @@ import { getMinigame, MINIGAMES } from '@party/shared/minigames/index.ts';
 import type { ArenaDef } from '@party/shared/minigames/types.ts';
 import { MINIGAME_SERVERS } from './minigames/index.ts';
 import { MinigameRunner } from './minigames/runner.ts';
+import type { Station } from '@party/shared/radio.ts';
 import { podiumSpot } from '@party/shared/ceremony.ts';
 import { spawnPoint } from '@party/shared/level.ts';
 import { coneDir, grenadeDamage, isSpecialItem, ITEM_IDS, ITEM_RULES, itemRange, ITEMS, magnetSteal, randomItem, headLine, rayCharacter, throwArc, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
@@ -34,6 +35,8 @@ export interface GameHost {
   loadMap?(id: string): BoardDef;
   /** map gates closed (drawbridge raised, ...): toggle their colliders */
   setGates?(blocked: readonly string[]): void;
+  /** the room's music (see radio.ts) */
+  radio?: { current(): Station; dial(): Station[]; tune(s: Station): void; keep(): void };
 }
 
 interface UseRequest { slot: number; aim?: { o: Vec3; d: Vec3 }; tile?: number }
@@ -83,7 +86,7 @@ export class Game {
   private dirty = false;
   private pending: {
     roll?: boolean; thr?: DiceThrow[]; choose?: number; shop?: boolean; roamEnd?: boolean;
-    use?: UseRequest; shopAnswered?: boolean; shopBuy?: ItemId | null;
+    use?: UseRequest; shopAnswered?: boolean; shopBuy?: ItemId | null; radioDone?: boolean;
   } = {};
   private traps = new Map<number, number>(); // tile -> owner
   private runner: MinigameRunner | null = null;
@@ -107,7 +110,7 @@ export class Game {
       dice: 0, movesLeft: 0, trophyTile: -1, choices: [], players: [], ranking: [],
       itemUsed: false, roaming: false, diceCount: 1, bonusMoves: 0, traps: [], shopOffers: [],
       mg: null, vote: null, mgPick: '', mgOnly: false, mgVote: null, mgChooser: -1, aim: null, drops: [],
-      mapId: this.view?.mapId ?? DEFAULT_MAP, blocked: [],
+      mapId: this.view?.mapId ?? DEFAULT_MAP, blocked: [], radio: null,
     };
   }
 
@@ -188,6 +191,17 @@ export class Game {
         this.sync();
         break;
       }
+      case 'radioTune': {
+        const r = v.radio;
+        if (v.step !== 'radio' || id !== v.activeId || !r || !Number.isInteger(act.i) || !r.offers[act.i] || act.i === r.cursor) break;
+        r.cursor = act.i;
+        this.host.radio?.tune(r.offers[act.i]);
+        this.sync();
+        break;
+      }
+      case 'radioDone':
+        if (v.step === 'radio' && id === v.activeId) this.pending.radioDone = true;
+        break;
       case 'roamEnd':
         if (v.roaming && id === v.activeId) this.pending.roamEnd = true;
         break;
@@ -345,7 +359,7 @@ export class Game {
   private currentView(): GameView {
     const v = this.view;
     let timeLeftMs = 0;
-    if (this.wait && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop' || v.mgVote)) {
+    if (this.wait && (v.step === 'roll' || v.step === 'choosePath' || v.step === 'shop' || v.step === 'itemShop' || v.step === 'radio' || v.mgVote)) {
       timeLeftMs = Math.max(0, ((this.waitStart + this.wait.ticks - this.tickNo) / TICK_RATE) * 1000);
     }
     if (v.mg && this.runner) {
@@ -904,6 +918,25 @@ export class Game {
     this.emit({ k: 'item', id: p.id, item, from });
   }
 
+  /** Kofferradio: the dial is live, the room hears every station it passes; time up keeps the last one. */
+  private *radioDial(p: BoardPlayer): Flow {
+    const v = this.view, radio = this.host.radio!;
+    const offers = radio.dial();
+    const now = radio.current().id;
+    v.radio = { offers, cursor: Math.max(0, offers.findIndex((s) => s.id === now)) };
+    v.step = 'radio';
+    this.pending.radioDone = false;
+    this.sync();
+    try {
+      yield this.waitFor(() => this.pending.radioDone === true, TIMEOUTS.radio, p.id);
+      radio.keep();
+    } finally {
+      v.radio = null;
+      v.step = 'roll';
+      this.sync();
+    }
+  }
+
   /** Item shop tile: pick one of a few random offers (or leave). */
   private *itemShop(p: BoardPlayer): Flow {
     const v = this.view;
@@ -963,6 +996,7 @@ export class Game {
     if (item === 'tornado' && this.board.trophyCandidates.filter((t) => t !== v.trophyTile).length === 0) return fizzle();
     if (item === 'shield' && p.shield) return fizzle();
     if (item === 'mgChoice' && v.mgChooser >= 0) return fizzle(); // someone already picks the next one
+    if (item === 'radio' && !this.host.radio) return fizzle();
     let rocketPath: number[] = [];
     if (item === 'rocket') {
       rocketPath = shortestPath(this.board, p.tile, v.trophyTile, v.blocked).slice(0, ITEM_RULES.rocket.tiles + 1);
@@ -997,6 +1031,7 @@ export class Game {
       case 'turbo': v.bonusMoves += ITEM_RULES.turbo.bonus; pause = 0.6; break;
       case 'roam': pause = 0.2; break; // the turn loop switches to free movement
       case 'mgChoice': v.mgChooser = p.id; pause = 0.6; break;
+      case 'radio': yield* this.radioDial(p); pause = 0.3; break;
       case 'rocket': yield* this.rocketFlight(p, rocketPath); pause = 0.5; break;
       case 'medkit': {
         const before = p.hp;
@@ -1221,7 +1256,7 @@ export class Game {
     const chooser = v.mgChooser >= 0 && this.host.isConnected(v.mgChooser) && this.players.has(v.mgChooser) ? v.mgChooser : -1;
     v.mgChooser = -1;
     const voters = () => [...this.players.keys()].filter((id) => this.host.isConnected(id));
-    const options = this.minigameOptions(chooser >= 0 ? 3 : 2);
+    const options = this.minigameOptions(chooser >= 0 ? 4 : 3);
     let pick = options[0];
     if (options.length > 1 && voters().length > 0) {
       const mv = { options, votes: {} as Record<number, number>, chooser };

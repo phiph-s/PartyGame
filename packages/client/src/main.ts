@@ -29,6 +29,9 @@ import { SplitScreen } from './splitscreen.ts';
 import { buildEnvironment } from './world/environment.ts';
 import { Menu } from './menu.ts';
 import { Ceremony } from './ceremony.ts';
+import { Radio } from './radio.ts';
+import { NowPlaying, updateRadioDial } from './radio-ui.ts';
+import { PauseSettings } from './pause-settings.ts';
 import { prefs, savePrefs } from './prefs.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
 import { NO_AIM, Seat, type AimVisual, type SeatWorld } from './seat.ts';
@@ -36,6 +39,7 @@ import '@fontsource/fredoka/400.css';
 import '@fontsource/fredoka/600.css';
 import '@fontsource/fredoka/700.css';
 import './style.css';
+import './radio.css';
 
 const params = new URLSearchParams(location.search);
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -121,6 +125,11 @@ function rocketTrails() {
 }
 const audio = new Audio();
 const menu = new Menu(audio, engineName);
+const radio = new Radio();
+radio.onTune = () => audio.play('tune', { gain: 0.3 + prefs.music });
+radio.onDead = (id) => primary().net.sendRadioDead(id);
+const nowPlaying = new NowPlaying();
+const pause = new PauseSettings(hud, kbm, radio);
 const groundedPrev = new Map<number, boolean>();
 const footsteps = new Footsteps(level, audio);
 let dieOwner = -1;
@@ -346,6 +355,7 @@ function onMessage(seat: Seat, msg: ServerMsg) {
       eventSounds(msg.ev);
       break;
     case 'mg': minigames.onState(msg.s); break;
+    case 'radio': radio.set(msg.station); break;
   }
 }
 
@@ -616,6 +626,7 @@ function resetRoomState() {
   while (seats.length > 1) removeSeat(seats[seats.length - 1], '', true);
   primary().reset();
   syncSeatLinks();
+  radio.stop();
   game = null;
   roster = [];
   remotes.clear();
@@ -786,12 +797,17 @@ engine.runRenderLoop(() => {
     const color = teamColor(s.myId) ?? roster.find((r) => r.id === s.myId)?.color;
     if (color) s.setHandColor(color);
   }
+  const wasPaused = hud.overlayVisible && !menu.visible;
   // A/Start on seat 0's pad (re)activates controller play: on the pause overlay, or whenever seat 0 has no live input
   if ((hud.overlayVisible || !kbm.enabled) && !menu.visible && p0.net.status === 'connected' && kbm.padStartPressed()) hud.hideOverlay();
+  kbm.paused = hud.overlayVisible;
 
   for (const s of seats) {
     const edges = s.readInput(dt);
     if (s.primary) {
+      // Start opens the pause screen (settings) unless the game needs it (host: start match / back to lobby)
+      const canOpen = !menu.visible && !primary().editor?.open && p0.net.status === 'connected' && !!game && (game.phase === 'board' || game.phase === 'minigame' || game.hostId !== p0.myId);
+      if (pause.handlePad(edges, wasPaused, canOpen)) continue;
       if (edges.action) clicksLocal++;
       if (edges.view && seats.length === 1) { pip.enabled = !pip.enabled; audio.play('click'); }
     }
@@ -948,7 +964,9 @@ engine.runRenderLoop(() => {
     if (s.root.classList.contains('padmode') !== pm) { s.root.classList.toggle('padmode', pm); s.root.classList.toggle('kbmode', !pm); }
     s.ui.lobbyHint = s.primary ? hint : s.pad ? '{Back+Start} halten: Splitscreen verlassen' : '';
     s.ui.update();
+    updateRadioDial(s.root, menu.visible ? null : g, s.myId, s.dialSel, (id) => s.ui.name(id));
   }
+  nowPlaying.update(radio);
   const net = p0.net, me = p0.me;
   hud.update(dt, { status: net.status, rtt: net.rtt, engine: engineName, pending: me?.pendingCount ?? 0, correction: me?.lastCorrection ?? 0,
     mouse: `Klicks ${clicksLocal} · gesendet ${clicksSent} · Server: empf. ${net.serverDiag?.fi ?? '-'} verarb. ${net.serverDiag?.fu ?? '-'} · verworfen ${net.serverDiag?.dr ?? '-'} · Queue ${net.serverDiag?.q ?? '-'}\ndpr ${devicePixelRatio} · raw ${kbm.rawMouse === null ? '?' : kbm.rawMouse ? 'ja' : 'nein'} · min Δ ${kbm.minDelta === Infinity ? '-' : kbm.minDelta.toFixed(2)}${split ? ` · ${seats.length} Spieler lokal` : ''}`,
@@ -985,7 +1003,7 @@ if (kbm.free) {
   };
   Object.assign(window, {
     setLook: (y: number, p: number) => { primary().yaw = y; primary().pitch = p; },
-    getGame: () => game, myId: () => primary().myId, dice, posOf, itemFx, env, minigames,
+    getGame: () => game, myId: () => primary().myId, dice, posOf, itemFx, env, minigames, radio,
     /** add a split-screen player driven by a scripted input (no gamepad needed) */
     addSeat: () => { const s = addSeat(new VirtualInput()); return s ? seats.indexOf(s) : -1; },
     seat: seatApi,

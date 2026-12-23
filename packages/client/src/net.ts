@@ -136,6 +136,10 @@ export class Net {
     this.sendJson({ t: 'look', look });
   }
 
+  sendRadioDead(id: string) {
+    this.sendJson({ t: 'radioDead', id });
+  }
+
   private sendJson(m: ClientMsg) {
     if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(m));
   }

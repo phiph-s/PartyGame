@@ -1,10 +1,13 @@
 // Deterministic item checks: drives the server Game directly with a fake host and fixed positions.
 // Prints one line per check and exits non-zero if an assertion fails.
 import { Game } from '../packages/server/src/game.ts';
+import { RoomRadio, toStation, type ApiStation } from '../packages/server/src/radio.ts';
 import { buildTestBoard, type BoardDef } from '@party/shared/board.ts';
 import { newCharState, EYE_OFFSET } from '@party/shared/movement.ts';
 import type { GameEvent } from '@party/shared/game.ts';
 import { grenadeDamage, ITEM_IDS, ITEM_RULES, ITEMS, randomItem, SPECIAL_ITEM_IDS, tileNeighbours, type ItemId } from '@party/shared/items.ts';
+
+process.env.PARTY_RADIO = 'off'; // built-in stations only, no network
 
 let failures = 0;
 function check(name: string, ok: boolean, info = '') {
@@ -16,7 +19,10 @@ const board = buildTestBoard();
 function setup(dist: number, b: BoardDef = board) {
   const chars = new Map([[0, newCharState(0, 3, 0)], [1, newCharState(dist, 3, 0)]]);
   const events: GameEvent[] = [];
+  const tuned: string[] = [];
+  const radio = new RoomRadio((m) => { if (m.t === 'radio') tuned.push(m.station.id); });
   const g: any = new Game({
+    radio,
     connectedIds: () => [0, 1], isConnected: () => true, char: (id) => chars.get(id), syncChar: () => {},
     broadcast: (m) => { if (m.t === 'events') events.push(...m.ev); }, blockedDistance: (_o, _d, max) => max,
     addArena: () => { throw new Error('no arenas in the item test'); },
@@ -33,7 +39,7 @@ function setup(dist: number, b: BoardDef = board) {
   const give = (item: ItemId, who = shooter) => g.players.get(who).items.push(item);
   const aim = { o: { x: 0, y: 3 + EYE_OFFSET, z: 0 }, d: { x: dist, y: -EYE_OFFSET, z: 0 } };
   const use = (extra: object = {}) => { g.handle(shooter, { a: 'useItem', slot: 0, ...extra }); };
-  return { g, events, shooter, target, run, give, aim, use, place, P: (id: number) => g.players.get(id), chars };
+  return { g, events, radio, tuned, shooter, target, run, give, aim, use, place, P: (id: number) => g.players.get(id), chars };
 }
 const pick = (ev: GameEvent[], k: string) => ev.filter((e) => e.k === k) as any[];
 const fmt = (ev: GameEvent[], k: string) => pick(ev, k).map((e) => JSON.stringify(e).replace(/"rays":\[.*?\]\]?/, '"rays":…').replace(/,"thrs":.*$/, '}'));
@@ -176,7 +182,7 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   t.g.handle(t.target, { a: 'mgVote', choice: 0 });
   t.g.handle(t.shooter, { a: 'mgVote', choice: 2 });
   for (let i = 0; i < 400; i++) { const r = f.next(); if (r.done) break; }
-  check('Spielwahl: chooser picks 1 of 3', mv?.options.length === 3 && mv.chooser === t.shooter && t.g.chosenMinigame === mv.options[2] && mv.votes[t.target] === undefined,
+  check('Spielwahl: chooser picks 1 of 4', mv?.options.length === 4 && mv.chooser === t.shooter && t.g.chosenMinigame === mv.options[2] && mv.votes[t.target] === undefined,
     `options ${mv?.options} chosen ${t.g.chosenMinigame}`);
   check('chooser consumed', t.g.view.mgChooser === -1 && t.g.view.mgVote === null); }
 { const t = setup(5);
@@ -186,7 +192,7 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   t.g.handle(t.target, { a: 'mgVote', choice: 7 }); // invalid: ignored
   let steps = 0; for (; steps < 2000; steps++) { const r = f.next(); if (r.done) break; }
   t.run(1); // flush queued events
-  check('vote between 2, majority wins', mv?.options.length === 2 && mv.chooser === -1 && t.g.chosenMinigame === mv.options[1] && pick(t.events, 'mgChosen')[0]?.index === 1,
+  check('vote between 3, majority wins', mv?.options.length === 3 && mv.chooser === -1 && t.g.chosenMinigame === mv.options[1] && pick(t.events, 'mgChosen')[0]?.index === 1,
     `options ${mv?.options} chosen ${t.g.chosenMinigame}`); }
 { const t = setup(5); const v = t.g.view;
   const start = t.P(t.shooter).tile;
@@ -280,6 +286,38 @@ const plainTile = (b: BoardDef, skip = 0) => b.nodes.filter((n) => n.type === 'c
   check('roam: time runs out -> back, roll timer again', !t.g.view.roaming && t.g.view.step === 'roll' && t.g.currentView().timeLeftMs > 10000, `left ${t.g.currentView().timeLeftMs}`); }
 { const t = setup(5); t.give('roam'); t.give('roam'); t.use(); t.run(30); t.use(); t.run(30);
   check('roam: no second roam while out', pick(t.events, 'fizzle').length === 1 && t.g.view.roaming); }
+
+// ---------------- Kofferradio ----------------
+{ const t = setup(5); const before = t.radio.current().id; t.give('radio'); t.use(); t.run(10);
+  const r = t.g.view.radio;
+  check('radio: dial with 4 stations', t.g.view.step === 'radio' && r?.offers.length === 4 && new Set(r.offers.map((o: any) => o.id)).size === 4 && r.offers[r.cursor].id === before && t.tuned.length === 0,
+    r?.offers.map((o: any) => o.name).join(', '));
+  const next = (r.cursor + 1) % 4;
+  t.g.handle(t.target, { a: 'radioTune', i: next }); t.g.handle(t.shooter, { a: 'radioTune', i: 9 });
+  check('radio: only my turn, only offers', t.radio.current().id === before);
+  t.g.handle(t.shooter, { a: 'radioTune', i: next }); t.run(2);
+  check('radio: turning tunes the room', t.radio.current().id === r.offers[next].id && t.tuned.at(-1) === r.offers[next].id);
+  t.g.handle(t.shooter, { a: 'radioDone' }); t.run(60);
+  check('radio: lock in, back before the roll', t.g.view.radio === null && t.g.view.step === 'roll' && t.g.view.itemUsed && t.P(t.shooter).items.length === 0); }
+{ const t = setup(5); t.give('radio'); t.use(); t.run(10);
+  const i = (t.g.view.radio.cursor + 2) % 4, want = t.g.view.radio.offers[i].id;
+  t.g.handle(t.shooter, { a: 'radioTune', i }); t.run(60 * 15 + 30);
+  check('radio: time up keeps the station', t.g.view.radio === null && t.g.view.step === 'roll' && t.radio.current().id === want); }
+{ const t = setup(5); const first = t.radio.current().id;
+  t.radio.report(0, 'someone-else', 3, 0); t.radio.report(0, first, 3, 0);
+  check('radio: one of three is not enough', t.radio.current().id === first);
+  t.radio.report(1, first, 3, 0);
+  const second = t.radio.current().id;
+  check('radio: half the room skips', second !== first && t.tuned.at(-1) === second);
+  t.radio.report(0, second, 1, 5000);
+  check('radio: no skip storm', t.radio.current().id === second);
+  t.radio.report(0, second, 1, 20000);
+  check('radio: dead stations stay out', t.radio.current().id !== second && t.radio.dial().every((s) => s.id !== first && s.id !== second)); }
+{ const ok: ApiStation = { stationuuid: 'u', name: '# 0R - SMOOTH JAZZ || Jazz, Piano', url_resolved: 'https://example.org/a.mp3', codec: 'MP3', bitrate: 128, hls: 0, lastcheckok: 1, votes: 10, clickcount: 50 };
+  const bad: Partial<ApiStation>[] = [{ url_resolved: 'http://example.org/a.mp3' }, { codec: 'AAC' }, { hls: 1 }, { lastcheckok: 0 }, { name: 'EROTICA LOUNGE' }, { name: 'Bible Radio' }, { tags: 'news,talk' },
+    { url_resolved: 'https://ice4.somafm.com/x-128-mp3' }, { url_resolved: 'https://example.org/a?zt=eyJhbGciOi' }, { name: 'Русское радио' }];
+  check('radio: filter keeps a good station', toStation(ok, 'Jazz')?.name === '0R - SMOOTH JAZZ', toStation(ok, 'Jazz')?.name);
+  check('radio: filter drops the rest', bad.every((b) => toStation({ ...ok, ...b }, 'Jazz') === null)); }
 
 console.log(failures ? `\n${failures} FAILED` : '\nall item checks passed');
 process.exit(failures ? 1 : 0);

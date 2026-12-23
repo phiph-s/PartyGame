@@ -73,7 +73,7 @@ export interface MgViewContext {
 }
 
 /** Local button press in a minigame (see MinigameView.action / SeatView.action). */
-export type MgAction = 'fire' | 'alt' | 'jump' | 'slot' | 'cycle';
+export type MgAction = 'fire' | 'alt' | 'jump' | 'slot' | 'cycle' | 'reload';
 
 /**
  * Everything one local player's part of a minigame (SeatView) can use. It is a full MgViewContext
@@ -140,11 +140,14 @@ export interface MinigameView {
   event?(ctx: MgViewContext, e: unknown): void;
   /** every frame */
   update?(ctx: MgViewContext, dt: number): void;
+  /** gun game with reloading: gets 'reload' actions (R / pad X), and pad X doesn't 'fire' */
+  reloads?: boolean;
   /**
    * Local button press (edge), for instant feedback like a shot sound or tracer.
    * The server gets the same press through the input stream (BTN_FIRE / BTN_ALT / BTN_JUMP).
    * 'slot': keys 1-4 / D-pad (index in `slot`); 'cycle': mouse wheel / Q / pad B (`slot` = +1 or -1).
    * Neither is in the input stream: tell the server via ctx.send.
+   * 'reload': R / pad X, only for views with `reloads` (the server gets BTN_RELOAD).
    */
   action?(ctx: MgViewContext, a: MgAction, slot?: number): void;
   /**

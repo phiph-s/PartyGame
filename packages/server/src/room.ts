@@ -9,6 +9,7 @@ import { createCharacterBody, stepCharacter, syncBody, type CharacterBody, type 
 import { encodeSnapshot, type PlayerInfo, type RoomPhase, type ServerMsg } from '@party/shared/protocol.ts';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { Game } from './game.ts';
+import { RoomRadio } from './radio.ts';
 import { ArenaColliders } from '@party/shared/minigames/arena.ts';
 
 const MAX_QUEUED_INPUTS = 30;
@@ -38,6 +39,7 @@ export interface Player {
 export class Room {
   readonly name: string;
   readonly game: Game;
+  readonly radio: RoomRadio;
   tick = 0;
   private players = new Map<number, Player>();
   private byToken = new Map<string, Player>();
@@ -50,7 +52,9 @@ export class Room {
     this.level = buildLevel();
     this.world = new RAPIER.World({ x: 0, y: 0, z: 0 }); // gravity handled by the controller
     this.statics = addLevelColliders(this.world, this.level);
+    this.radio = new RoomRadio((msg) => { for (const p of this.players.values()) if (p.socket) send(p.socket, msg); });
     this.game = new Game({
+      radio: this.radio,
       connectedIds: () => [...this.players.values()].filter((p) => p.socket).map((p) => p.id),
       isConnected: (id) => !!this.players.get(id)?.socket,
       char: (id) => this.players.get(id)?.state,

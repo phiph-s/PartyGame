@@ -1,5 +1,5 @@
 import { INTERP_DELAY_TICKS, TICK_DT } from '@party/shared/constants.ts';
-import { BTN_FIRE, BTN_HOLD, type InputFrame } from '@party/shared/input.ts';
+import { BTN_FIRE, BTN_HOLD, BTN_RELOAD, type InputFrame } from '@party/shared/input.ts';
 import { coneDir, headLine, rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { eyeHeight, MODE_FREE, MODE_SCRIPTED } from '@party/shared/movement.ts';
 import { GUN, falloff, type WeaponDef } from '@party/shared/minigames/guns.ts';
@@ -9,6 +9,8 @@ import type { MinigameContext } from './types.ts';
  * Shared hitscan gun rules for Teamkampf, Deathmatch and Verräter.
  * - fire = rising edge of BTN_FIRE, cooldown per weapon; weapon switch = view message { w: slot }
  *   (keys 1/2, D-pad), with a short switch delay
+ * - magazines (WeaponDef.mag, unlimited reserve): reload = rising edge of BTN_RELOAD, automatically
+ *   after the last shot; no shots while reloading, switching weapons cancels it
  * - shots skip the shooter, dead players and whoever `canHit` rejects (teammates), blocked by the
  *   arena; head = hit point higher than capsule center + GUN.headY; per-weapon falloff
  * - bounded lag compensation: shooter at `viewTime(input)`, targets an additional interpolation delay
@@ -20,11 +22,13 @@ import type { MinigameContext } from './types.ts';
  *   'hm' (hit marker) / 'kc' (kill confirm), the victim a private 'kb' (killed by)
  *
  * Public state fields (merge into the game's setState): hp:{id:hp}, w:{id:weapon}, d:{id:respawnAt},
- * p:{id:protectUntil}, and with `stats` k:{id:kills}, x:{id:deaths}
+ * p:{id:protectUntil}, a:{id:[ammo per weapon id, -1 = no magazine]}, rl:{id:reloadDoneAt},
+ * and with `stats` k:{id:kills}, x:{id:deaths}
  * Events: { k:'s', id, w, o:[x,y,z], r:[[dx,dy,dz,len],…] } shot (rays for tracers)
  *         { k:'h', by?, v, d, hd, hp, x,y,z } damage (d = 0: blocked by spawn protection)
  *         { k:'k', by?, v, hd, w, p:[x,y,z] } kill · { k:'sp', id } respawn
  *         private: { k:'hm', v, d, hd, x,y,z } · { k:'kc', v, hd } · { k:'kb', by }
+ *         private to the one who got hurt: { k:'dmg', d, hd, x,y,z } (x,y,z = where the shot came from)
  */
 
 interface PosState extends Vec3 { sneak: boolean }
@@ -36,6 +40,10 @@ export interface GunPlayer {
   weapon: number;
   switchUntil: number;
   lastShot: number;
+  /** shots left per weapon id (missing = full magazine) */
+  ammo: number[];
+  /** reloading the current weapon until this time, 0 = not reloading */
+  reloadUntil: number;
   /** respawn mode: dead until this time */
   deadUntil: number;
   /** no-respawn mode: dead for good */
@@ -90,7 +98,7 @@ export class Guns {
     for (const id of ctx.players) {
       const max = maxHp(id);
       this.ps.set(id, {
-        hp: max, max, weapon: this.rules.loadout[0], switchUntil: 0, lastShot: -9, deadUntil: 0, gone: false,
+        hp: max, max, weapon: this.rules.loadout[0], switchUntil: 0, lastShot: -9, ammo: [], reloadUntil: 0, deadUntil: 0, gone: false,
         protectUntil: 0, kills: 0, deaths: 0,
       });
       if (this.rules.stats) ctx.setScore(id, 0);
@@ -131,10 +139,35 @@ export class Guns {
     return !s || s.gone || s.deadUntil > ctx.time || ctx.isOut(id);
   }
 
+  /** shots left in weapon `w` (-1 = no magazine) */
+  ammoOf(s: GunPlayer, w: number): number {
+    return s.ammo[w] ?? this.rules.weapon(w).mag ?? -1;
+  }
+
+  private refill(s: GunPlayer) {
+    s.ammo.length = 0;
+    s.reloadUntil = 0;
+  }
+
+  /** start reloading the current weapon (not before `from`: the end of a weapon switch) */
+  private startReload(s: GunPlayer, from: number) {
+    const wd = this.rules.weapon(s.weapon);
+    if (!wd.mag || s.reloadUntil > 0 || this.ammoOf(s, s.weapon) >= wd.mag) return;
+    s.reloadUntil = Math.max(from, s.switchUntil) + (wd.reload ?? 1.5);
+    this.dirty = true;
+  }
+
+  private finishReload(s: GunPlayer) {
+    delete s.ammo[s.weapon];
+    s.reloadUntil = 0;
+    this.dirty = true;
+  }
+
   /** public state fields */
   state(ctx: MinigameContext) {
     const hp: Record<number, number> = {}, w: Record<number, number> = {}, d: Record<number, number> = {}, p: Record<number, number> = {};
     const k: Record<number, number> = {}, x: Record<number, number> = {};
+    const a: Record<number, number[]> = {}, rl: Record<number, number> = {};
     for (const [id, s] of this.ps) {
       hp[id] = Math.max(0, Math.ceil(s.hp));
       w[id] = s.weapon;
@@ -142,15 +175,19 @@ export class Guns {
       if (s.protectUntil > ctx.time) p[id] = r3(s.protectUntil);
       k[id] = s.kills;
       x[id] = s.deaths;
+      a[id] = [0, 1, 2].map((n) => (this.rules.loadout.includes(n) ? this.ammoOf(s, n) : -1));
+      if (s.reloadUntil > 0) rl[id] = r3(s.reloadUntil);
     }
-    return this.rules.stats ? { hp, w, d, p, k, x } : { hp, w, d, p };
+    return this.rules.stats ? { hp, w, d, p, a, rl, k, x } : { hp, w, d, p, a, rl };
   }
 
-  /** respawns + protection expiry; call every tick */
+  /** reloads, respawns + protection expiry; call every tick */
   tick(ctx: MinigameContext) {
     const t = ctx.time;
     for (const [id, s] of this.ps) {
+      if (s.reloadUntil > 0 && s.reloadUntil <= t) this.finishReload(s);
       if (s.deadUntil > 0 && s.deadUntil <= t && !ctx.isOut(id)) {
+        this.refill(s);
         s.deadUntil = 0;
         s.hp = s.max;
         s.protectUntil = t + this.rules.protect;
@@ -183,6 +220,7 @@ export class Guns {
     const s = this.ps.get(id);
     if (!s || this.isDead(ctx, id)) return;
     const pb = prev?.buttons ?? 0;
+    if (f.buttons & BTN_RELOAD && !(pb & BTN_RELOAD)) this.startReload(s, ctx.time);
     const wd = this.rules.weapon(s.weapon);
     // semi-auto: rising edge of the fire pulse; full auto: also every cooldown while held
     const press = !!(f.buttons & BTN_FIRE) && !(pb & BTN_FIRE);
@@ -192,7 +230,17 @@ export class Guns {
     // the press tolerance covers client/server clock jitter; held auto fire keeps the exact rate
     if (t - s.lastShot < wd.cooldown - (press && !wd.auto ? 0.06 : 0.005)) return;
     if (this.rules.canFire && !this.rules.canFire(ctx, id)) return;
+    if (s.reloadUntil > 0) {
+      if (s.reloadUntil - t > GUN.reloadSlack) return;
+      this.finishReload(s);
+    }
+    const ammo = this.ammoOf(s, s.weapon);
+    if (ammo === 0) { this.startReload(s, t); return; }
     this.fire(ctx, id, s, f);
+    if (ammo < 0) return;
+    s.ammo[s.weapon] = ammo - 1;
+    this.dirty = true;
+    if (ammo === 1) this.startReload(s, t);
   }
 
   /** view message { w: slot }: switch weapons (validated) */
@@ -208,6 +256,8 @@ export class Guns {
     if (weapon === s.weapon) return true;
     s.weapon = weapon;
     s.switchUntil = ctx.time + GUN.switchTime;
+    s.reloadUntil = 0;
+    if (this.ammoOf(s, weapon) === 0) this.startReload(s, ctx.time);
     this.dirty = true;
     return true;
   }
@@ -219,6 +269,7 @@ export class Guns {
     v.hp = 0;
     v.deaths++;
     v.protectUntil = 0;
+    v.reloadUntil = 0;
     const c = ctx.char(victim);
     const at = c ? { x: c.px, y: c.py, z: c.pz } : { x: 0, y: 0, z: 0 };
     if (this.rules.respawn !== null) {
@@ -250,6 +301,7 @@ export class Guns {
     if (!this.isDead(ctx, id)) {
       s.deaths++;
       s.hp = s.max;
+      this.refill(s);
       s.protectUntil = ctx.time + this.rules.protect;
       this.dirty = true;
     }
@@ -309,6 +361,8 @@ export class Guns {
         ctx.emit({ k: 'h', v: vid, d, hd, hp, x, y, z });
         ctx.emitTo(id, { k: 'hm', v: vid, d, hd, x, y, z });
       } else ctx.emit({ k: 'h', by: id, v: vid, d, hd, hp, x, y, z });
+      // only for the victim: where the shot came from (the spot, not the shooter)
+      if (d > 0) ctx.emitTo(vid, { k: 'dmg', d, hd, x: r3(o.x), y: r3(o.y), z: r3(o.z) });
       if (vs.hp <= 0) this.kill(ctx, vid, id, e.head, s.weapon);
       this.dirty = true;
     }

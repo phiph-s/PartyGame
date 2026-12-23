@@ -79,8 +79,8 @@ Wer die Verbindung verliert, scheidet aus.
   `shotgun`, `rifle`, `magnet`, `hitMarker`, `trapSet`, `trapHit`, `land`, `hop`, `itemGet`, `buy`.
 - `effects`: `tracer(o, d, len, Color3)`, `impactWorld(o, d, len)`, `impactBody(point, d)`,
   `confetti(p)`, `coinFlight(from(), to(), n, onArrive)`.
-- Hooks: `mount`, `state`, `event`, `update(dt)`, `action('fire'|'alt'|'jump')` (lokaler Knopfdruck für
-  sofortiges Feedback), `hud()` (eine Zeile unter dem Timer), `dispose` (alles Eigene wieder entfernen!).
+- Hooks: `mount`, `state`, `event`, `update(dt)`, `action('fire'|'alt'|'jump'|'slot'|'cycle'|'reload')` (lokaler
+  Knopfdruck für sofortiges Feedback; `'reload'` = R / Pad X nur bei `reloads: true`, dann schießt X nicht), `hud()` (eine Zeile unter dem Timer), `dispose` (alles Eigene wieder entfernen!).
 
 ## Splitscreen (`SeatView`, siehe `client/src/minigames/types.ts`)
 
@@ -157,7 +157,8 @@ Regeln (Rezept zum Umbauen einer bestehenden View):
    (nichts in der geteilten Closure annehmen, was nur beim geteilten `mount` passiert).
 
 Referenzen: `guns.ts` (`GunView` geteilt + `GunSeat` pro Spieler) mit `tdm.ts`, `dm.ts`, `ttt.ts`
-(geheime Rolle pro Spieler aus seinen privaten Events), `kart.ts` (Item-Slot + Renn-HUD pro Spieler),
+(geheime Rolle pro Spieler aus seinen privaten Events), `gunhud.ts` (Shooter-HUD pro Spieler; Match-Leiste
+und Rangliste füllt die jeweilige View), `kart.ts` (Item-Slot + Renn-HUD pro Spieler),
 `tanks.ts` (eigener Cursor über `aimYaw`, eigene Kamera, Ziellinie nur in der eigenen Ansicht).
 Testen: `?free` → in der Konsole `addSeat()`, dann `seat(1).press('fire')`, `seat(1).hold('moveY', 1)`,
 `seat(1).setLook(yaw, pitch)` (Skripte: `scratchpad/pw/seats/`).

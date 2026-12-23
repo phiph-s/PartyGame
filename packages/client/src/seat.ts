@@ -108,6 +108,8 @@ export class Seat {
   // board turn (client side: choosing + aiming; the server resolves)
   armed = -1;
   shopSel = 0;
+  /** where I turned the Kofferradio to (-1 = not turning) */
+  dialSel = -1;
   /** cursor in the minigame vote (controller: D-pad left/right moves it, A / X / RT confirms) */
   voteSel = 0;
   private voteKey = '';
@@ -430,14 +432,14 @@ export class Seat {
         audio.play('click');
       }
     }
-    // minigame vote / Spielwahl: 1-3 (D-pad) picks an option
+    // minigame vote / Spielwahl: keys 1-4 or D-pad pick an option
     const mv = g.mgVote;
     let voteUsed = false;
     if (mv && (mv.chooser >= 0 ? mv.chooser === myId : g.players.some((p) => p.id === myId))) {
       const n = mv.options.length, key = mv.options.join(',');
       if (key !== this.voteKey) { this.voteKey = key; this.voteSel = mv.votes[myId] ?? 0; }
       const vote = (i: number) => { if (mv.votes[myId] !== i) { net.sendGame({ a: 'mgVote', choice: i }); audio.play('select'); } };
-      // keys 1-3 vote directly; the D-pad only moves the cursor, A confirms it
+      // keys 1-4 vote directly; the D-pad only moves the cursor, A confirms it
       if (e.slot >= 0 && e.slot < n && !e.slotPad) { this.voteSel = e.slot; vote(e.slot); voteUsed = true; }
       if (e.nav && e.slotPad && n) { this.voteSel = (this.voteSel + e.nav + n) % n; audio.play('click'); voteUsed = true; }
       else if (e.slotPad) voteUsed = true; // D-pad up/down: no direct pick
@@ -447,7 +449,9 @@ export class Seat {
     // The host routes them to this seat's SeatView (or, for views that aren't split-screen ready, seat 0 only)
     if (g.phase === 'minigame') {
       const mg = this.w.minigames, i = this.index;
-      if (e.action && !voteUsed) mg.action(i, 'fire');
+      const guns = mg.reloads;
+      if (e.reload && guns) mg.action(i, 'reload');
+      if (e.action && !voteUsed && !(guns && e.padXOnly)) mg.action(i, 'fire');
       if (e.back) mg.action(i, 'alt');
       if (e.slot >= 0 && !g.mgVote) mg.action(i, 'slot', e.slot);
       if (e.wheel) mg.action(i, 'cycle', e.wheel);
@@ -479,6 +483,16 @@ export class Seat {
         this.rig.fire();
         audio.play('diceThrow');
         net.sendGame({ a: 'roll', thr: thrs });
+      }
+      if (g.step === 'radio' && g.radio) {
+        const n = g.radio.offers.length, cur = this.dialSel >= 0 ? this.dialSel : g.radio.cursor;
+        let i = Math.max(0, Math.min(n - 1, cur + (e.nav || e.wheel)));
+        if (e.slot >= 0 && e.slot < n && !e.slotPad) i = e.slot;
+        if (i !== cur) {
+          this.dialSel = i;
+          net.sendGame({ a: 'radioTune', i });
+          audio.play('click');
+        } else if (e.action || e.confirm || e.cancel || e.back) { net.sendGame({ a: 'radioDone' }); audio.play('select'); }
       }
       if (g.step === 'itemShop') {
         const n = g.shopOffers.length;
@@ -644,6 +658,7 @@ export class Seat {
     ui.armed = this.armed;
     ui.shopSel = this.shopSel;
     ui.voteSel = this.voteSel;
+    if (g?.step !== 'radio') this.dialSel = -1;
     const stepKey = g ? `${g.phase}/${g.step}/${g.activeId}` : '';
     if (stepKey !== this.lastStep) {
       if (g?.step === 'itemShop') this.shopSel = 0;
