@@ -94,6 +94,8 @@ export class MinigameHost {
   onEnter: (yaw: number) => void = () => {};
 
   get active() { return !!this.view; }
+  /** the running view is a gun game: it handles the 'reload' action, pad X doesn't shoot */
+  get reloads() { return !!this.view?.reloads; }
   /** the running view has per-seat parts (MinigameView.seat): its DOM lives in the seats' HUDs */
   get perSeat() { return !!this.view?.seat; }
 

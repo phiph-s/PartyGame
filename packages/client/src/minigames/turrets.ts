@@ -4,13 +4,13 @@ import {
   clampPitch, gunPivot, MUZZLE_Z, SHIELD, shieldDrop, TURRET, TURRET_WEAPON, turretMuzzle, turretReach, W_TURRET,
 } from '@party/shared/minigames/turrets.ts';
 import type { TurretSpot } from '@party/shared/minigames/types.ts';
-import { setHint } from '../glyphs.ts';
+import type { TurretHud } from './gunhud.ts';
 import type { MgAction, MgViewContext, SeatContext } from './types.ts';
 
 /*
  * Client side of the mounted guns (server/turrets.ts): the models (they turn with whoever mans them),
- * muzzle flashes, tracers, barrel recoil and glow (shared), and per local player the "use" prompt,
- * instant firing feedback, the heat gauge and a light zoom on RMB / LT.
+ * muzzle flashes, tracers, barrel recoil and glow (shared), and per local player using, instant firing
+ * feedback, predicted heat and a light zoom on RMB / LT. The HUD part is drawn by gunhud.ts.
  */
 
 /** turret state from the server: [user, yaw, pitch, heat, overheated] */
@@ -263,11 +263,9 @@ export function createTurretView() {
       }
     },
 
-    /** one local player's part */
+    /** one local player's part; its HUD is the gun HUD's turret mode (gunhud.ts) */
     seat() {
-      let root: HTMLDivElement | null = null, prompt: HTMLDivElement | null = null;
-      let gauge: HTMLDivElement | null = null, fill: HTMLDivElement | null = null, label: HTMLSpanElement | null = null, leave: HTMLDivElement | null = null;
-      let heat = 0, hot = false, lastShot = -9, pressed = false, zoom = 0, me = -1;
+      let heat = 0, hot = false, lastShot = -9, pressed = false, zoom = 0;
       const kick = new Spring(12, 0.7, 0);
 
       /** the turret I could use from where I stand */
@@ -283,22 +281,6 @@ export function createTurretView() {
       };
 
       return {
-        mount(sc: SeatContext) {
-          me = sc.myId;
-          if (typeof document === 'undefined') return;
-          const div = (css: string, parent: HTMLElement) => { const d = document.createElement('div'); d.style.cssText = css; parent.append(d); return d; };
-          root = div('position:absolute;inset:0;pointer-events:none;z-index:4;font-family:system-ui,sans-serif;color:#fff;text-shadow:0 1px 2px #000;', sc.hudRoot);
-          prompt = div('position:absolute;top:60%;left:50%;transform:translateX(-50%);padding:6px 14px;border-radius:10px;background:rgba(14,20,36,0.75);font:700 16px system-ui,sans-serif;white-space:nowrap;display:none;', root);
-          gauge = div('position:absolute;bottom:58px;left:50%;transform:translateX(-50%);width:260px;display:none;', root);
-          leave = div('width:max-content;margin:0 auto 5px;padding:3px 10px;border-radius:8px;background:rgba(14,20,36,0.75);font:600 13px system-ui,sans-serif;white-space:nowrap;', gauge);
-          setHint(leave, 'Geschütz · {E|X} verlassen');
-          const bar = div('position:relative;height:16px;border-radius:8px;background:rgba(14,20,36,0.75);border:2px solid rgba(255,255,255,0.6);overflow:hidden;', gauge);
-          fill = div('position:absolute;left:0;top:0;bottom:0;width:0;', bar);
-          label = document.createElement('span');
-          label.style.cssText = 'position:absolute;inset:0;text-align:center;font:800 11px/16px system-ui,sans-serif;letter-spacing:1px;';
-          bar.append(label);
-        },
-
         /** true: the button was for the turret */
         action(sc: SeatContext, a: MgAction): boolean {
           if (sc.playTime() < 0) return false;
@@ -309,12 +291,13 @@ export function createTurretView() {
             sc.send({ use: 1 });
             return true;
           }
-          if (on < 0) return false;
-          if (a === 'fire') pressed = true;
+          if (on < 0 || a !== 'fire') return false;
+          pressed = true;
           return true;
         },
 
-        update(sc: SeatContext, dt: number, dead: boolean) {
+        /** every frame; returns what the HUD shows about turrets */
+        update(sc: SeatContext, dt: number, dead: boolean): TurretHud {
           const t = sc.playTime();
           const playing = sc.meta().stage === 'play';
           const i = playing && !dead ? mounted(sc.myId) : -1;
@@ -347,29 +330,12 @@ export function createTurretView() {
           cam.rotation.x -= kick.update(dt) * 0.6;
           zoom = Math.max(0, Math.min(1, zoom + (m && sc.aiming() ? dt : -dt) / 0.12));
           if (zoom > 0) cam.fov = cam.fov * (1 - zoom) + ZOOM_FOV * sc.view().fovScale * zoom;
-          if (m) sc.hotbar(null);
-          if (!root || !prompt || !gauge || !fill || !label) return;
-          gauge.style.display = m ? '' : 'none';
-          if (m) {
-            fill.style.width = `${Math.round(heat * 100)}%`;
-            fill.style.background = hot ? (Math.floor(t * 6) % 2 ? '#ff3b30' : '#ff7a3a') : heat > 0.7 ? '#ff7a3a' : '#f2c14e';
-            const text = hot ? 'ÜBERHITZT' : 'HITZE';
-            if (label.textContent !== text) label.textContent = text;
-          }
-          let hint = '';
-          if (playing && !m && !dead) {
-            const n = near(sc);
-            if (n >= 0) hint = models[n].user < 0 ? '{E|X} Geschütz bedienen' : 'Geschütz besetzt';
-          }
-          prompt.style.display = hint ? '' : 'none';
-          if (hint) setHint(prompt, hint);
+          const n = playing && !dead && !m ? near(sc) : -1;
+          return { on: m ? { heat, hot } : null, near: n < 0 ? null : models[n].user < 0 ? 'free' : 'taken' };
         },
 
-        dispose() {
-          localAim.delete(me);
-          root?.remove();
-          root = prompt = gauge = fill = leave = null;
-          label = null;
+        dispose(sc: SeatContext) {
+          localAim.delete(sc.myId);
         },
       };
     },

@@ -97,9 +97,7 @@ function barrier(b: Builder, hx: number, hz: number) {
 function sandbags(b: Builder, x: number, z: number, y: number) {
   for (let i = 0; i < 9; i++) {
     const a = (i / 9) * Math.PI * 2;
-    const tone = i % 2 ? '#c9ae78' : '#b89c66';
-    b.box(x + Math.sin(a) * 2.45, z + Math.cos(a) * 2.45, y, y + 0.3, 0.62, 0.24, tone, { yaw: a });
-    b.box(x + Math.sin(a + 0.33) * 2.45, z + Math.cos(a + 0.33) * 2.45, y + 0.3, y + 0.34, 0.3, 0.2, '#d8c08c', { yaw: a + 0.33, collide: false });
+    b.box(x + Math.sin(a) * 2.45, z + Math.cos(a) * 2.45, y, y + 0.3, 0.62, 0.24, '#c3a871', { yaw: a });
   }
 }
 
@@ -222,10 +220,8 @@ export function buildFestung(rnd: () => number): ArenaDef {
       for (const px of [-1.7, 1.7]) for (const pz of [-1, 1]) b.cyl(x + px, 24 + pz, 0, 2.5, 0.09, 6, woodD);
       b.box(x, 23.1, 0, 1.0, 1.7, 0.35, wood);
       b.box(x, 23.1, 1.0, 1.1, 1.85, 0.45, woodD, DECO);
-      for (let i = 0; i < 6; i++) {
-        b.box(x - 1.625 + i * 0.65, 24, 2.5, 2.68, 0.325, 1.35, i % 2 ? '#f6efe0' : (x < 0 ? '#e2555a' : '#4b92d8'), DECO);
-        b.box(x - 1.625 + i * 0.65, 22.62, 2.3, 2.5, 0.325, 0.03, i % 2 ? '#f6efe0' : (x < 0 ? '#e2555a' : '#4b92d8'), DECO);
-      }
+      b.box(x, 24, 2.5, 2.68, 1.95, 1.35, x < 0 ? '#e2555a' : '#4b92d8', DECO);
+      b.box(x, 22.62, 2.34, 2.5, 1.95, 0.03, '#f6efe0', DECO);
       for (const [px, c] of [[-1, '#e8663c'], [0, '#9bc53d'], [1, '#f2c14e']] as [number, string][]) b.box(x + px, 23.05, 1.1, 1.35, 0.35, 0.25, c, DECO);
     }
   }, wk + 1);
@@ -351,7 +347,7 @@ function container(b: Builder, x: number, z: number, y: number, axis: 'x' | 'z',
     b.box(px, pz, y0, y1, hx, hz, c, extra);
   };
   part(0, 0, y, y + h, L, W, color, {});
-  for (let l = -2.4; l <= 2.41; l += 0.6) for (const s of [-1, 1]) part(l, s * (W + 0.012), y + 0.2, y + h - 0.2, 0.13, 0.016, trim);
+  for (let l = -2.4; l <= 2.41; l += 0.6) for (const s of [-1, 1]) part(l, s * (W + 0.03), y + 0.2, y + h - 0.2, 0.13, 0.035, color);
   for (const s of [-1, 1]) {
     part(0, s * W, y, y + 0.16, L + 0.03, 0.04, trim);
     part(0, s * W, y + h - 0.14, y + h + 0.02, L + 0.03, 0.04, trim);
@@ -378,18 +374,17 @@ export function buildHafen(rnd: () => number): ArenaDef {
   b.box(0, 0, -3.4, -2.9, HX + 12, HZ + 20, '#3a8fd0', DECO);
   b.box(0, 0, -2.9, -2.88, HX + 2, HZ + 2, '#5aaae0', DECO);
   b.pair(() => {
-    for (let x = -30; x <= 30; x += 7.5) for (let z = 4; z <= 20; z += 8) b.box(x, z, 0, 0.008, 3.6, 3.85, '#a3a7aa', DECO);
     b.box(0, 9.8, 0, 0.014, 23, 0.14, '#f2c94c', DECO);
-    for (let x = -21; x <= 21; x += 3) b.box(x, 15, 0, 0.014, 0.8, 0.1, '#eef0f2', DECO);
+    b.box(0, 15, 0, 0.014, 22, 0.1, '#eef0f2', DECO);
     b.box(13, 0, 0, 0.014, 0.14, 9.8, '#f2c94c', DECO);
     b.box(-6.5, 0, 0, 0.015, 2.6, 2.6, '#969a9e', DECO);
     b.box(-6.5, 0, 0.015, 0.018, 2.2, 0.1, '#f2c94c', { collide: false, yaw: Math.PI / 4 });
     b.box(-6.5, 0, 0.015, 0.018, 2.2, 0.1, '#f2c94c', { collide: false, yaw: -Math.PI / 4 });
   });
-  // quay edge with hazard stripes and a railing
+  // quay edge: a yellow curb and a railing
   b.pair(() => {
-    for (let x = -HX + 1; x < HX; x += 2) b.box(x, HZ - 0.15, 0, 0.14, 1, 0.15, (x + HX) % 4 < 2 ? '#f2c94c' : dark);
-    for (let z = -HZ + 1.5; z < HZ; z += 2) b.box(HX - 0.15, z, 0, 0.14, 0.15, 1, (z + HZ) % 4 < 2 ? '#f2c94c' : dark);
+    b.box(0, HZ - 0.15, 0, 0.14, HX - 0.3, 0.15, '#f2c94c');
+    b.box(HX - 0.15, 0, 0, 0.14, 0.15, HZ, '#f2c94c');
     for (let x = -HX + 2; x <= HX - 2; x += 4) b.cyl(x, HZ + 0.1, 0, 1.1, 0.09, 6, dark, DECO);
     for (let z = -HZ + 3; z <= HZ - 3; z += 4) b.cyl(HX + 0.1, z, 0, 1.1, 0.09, 6, dark, DECO);
     for (const y of [0.6, 1.05]) {
@@ -416,7 +411,7 @@ export function buildHafen(rnd: () => number): ArenaDef {
       b.box(-28.7, z, 2.2, ROOF - 0.3, 1.1, 0.22, wall);
     }
     b.box(-24.2, 0, 1.3, 2.3, 0.28, 1.6, '#9fd0ea', DECO);
-    for (let z = -9.6; z <= 9.7; z += 1.2) b.box(-23.93, z, ROOF - 0.95, ROOF - 0.35, 0.03, 0.18, '#bdb7a8', DECO);
+    b.box(-23.93, 0, ROOF - 0.75, ROOF - 0.55, 0.03, 9.9, frame, DECO);
     for (const z of [-3.5, 3.5]) b.cyl(-29, z, 0, ROOF - 0.3, 0.25, 6, dark);
     // roof + parapet (gap where the ramp arrives)
     b.box(-28.9, 0, ROOF - 0.3, ROOF, 5.2, 10.3, roof);
@@ -424,7 +419,6 @@ export function buildHafen(rnd: () => number): ArenaDef {
     for (const z of [-7.6, 0, 7.6]) b.box(-23.9, z, ROOF, ROOF + 0.5, 0.18, 2.1, trim);
     b.box(-28.9, -10.12, ROOF, ROOF + 0.85, 5.2, 0.18, trim);
     b.box(-31.4, 10.12, ROOF, ROOF + 0.85, 2.7, 0.18, trim);
-    for (let x = -32.5; x <= -25; x += 2.5) b.box(x, 0, ROOF, ROOF + 0.015, 0.07, 9.9, trim, DECO);
     // roof units as cover
     b.box(-31.8, 6.4, ROOF, ROOF + 1.2, 1.0, 1.0, '#c4c8cc');
     b.cyl(-31.8, 6.4, ROOF + 1.2, ROOF + 1.3, 0.7, 8, dark, DECO);

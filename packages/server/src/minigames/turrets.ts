@@ -64,6 +64,7 @@ export class Turrets {
     if (best < 0) return;
     const t = this.list[best];
     t.user = id;
+    this.guns.holster(id);
     t.yaw = c.yaw;
     t.pitch = clampPitch(c.pitch);
     ctx.teleport(id, { x: t.spot.x, y: t.spot.y + TURRET.standY, z: t.spot.z });

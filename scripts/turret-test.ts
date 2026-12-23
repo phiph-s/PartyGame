@@ -7,7 +7,7 @@ import { dmMapOf, DM_MAPS } from '@party/shared/minigames/dm-maps.ts';
 import { TURRET } from '@party/shared/minigames/turrets.ts';
 import type { ArenaDef, TurretSpot } from '@party/shared/minigames/types.ts';
 import { createCharacterBody, MODE_FREE, MODE_SCRIPTED, newCharState, stepCharacter, syncBody, type CharState } from '@party/shared/movement.ts';
-import { BTN_FIRE, BTN_HOLD, BTN_JUMP, quantizeInput, type InputFrame } from '@party/shared/input.ts';
+import { BTN_FIRE, BTN_HOLD, BTN_JUMP, BTN_RELOAD, quantizeInput, type InputFrame } from '@party/shared/input.ts';
 import { TICK_DT } from '@party/shared/constants.ts';
 import type { Vec3 } from '@party/shared/items.ts';
 import { createDm } from '../packages/server/src/minigames/dm.ts';
@@ -181,6 +181,26 @@ function game(seed: number) {
   check('mount again', me.mode === MODE_SCRIPTED);
   g.use(0); g.run(0.6);
   check('use leaves the turret', me.mode === MODE_FREE && g.state().tu[0][0] === -1);
+
+  // the rifle's magazine: mounting drops a reload, and the pad's X (use + reload) never reloads
+  g.input(0, 0, aim);
+  g.input(0, BTN_FIRE, aim);
+  g.input(0, 0, aim);
+  g.input(0, BTN_RELOAD, aim);
+  g.run(0.2);
+  check('reload runs on foot', g.state().rl[0] > 0);
+  g.place(0, t.x + 1.2, t.y + 0.9, t.z);
+  g.use(0);
+  g.input(0, 0, aim);
+  g.input(0, BTN_RELOAD, aim);
+  g.run(0.2);
+  check('mounting drops the reload, X does not restart it', !g.state().rl[0] && g.state().a[0][0] === 7, `ammo ${g.state().a[0][0]}`);
+  g.run(0.5);
+  g.use(0);
+  g.input(0, 0, aim);
+  g.input(0, BTN_RELOAD, aim);
+  g.run(0.2);
+  check('leaving with X does not reload either', !g.state().rl[0] && me.mode === MODE_FREE);
 
   // the armor plate: from the front a body shot is stopped, from behind it is not
   g.run(3);

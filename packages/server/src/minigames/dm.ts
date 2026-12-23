@@ -1,3 +1,4 @@
+import { BTN_RELOAD } from '@party/shared/input.ts';
 import { EYE_OFFSET } from '@party/shared/movement.ts';
 import type { Vec3 } from '@party/shared/items.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
@@ -37,6 +38,8 @@ export function createDm(): MinigameServer {
   let turrets: Turrets | null = null;
   let target = 10;
   let map = '';
+  // pad X uses a turret and reloads: no reload while mounted or right after using one
+  const noReload = new Map<number, number>();
 
   const status = (ctx: MinigameContext) => {
     let best = 0;
@@ -55,6 +58,7 @@ export function createDm(): MinigameServer {
 
     start(ctx) {
       target = dmTarget(ctx.players.length);
+      noReload.clear();
       map = DM_MAP_NAME[dmMapOf(ctx.arena)];
       const g: Guns = new Guns({
         weapon: stdWeapon,
@@ -85,12 +89,14 @@ export function createDm(): MinigameServer {
     },
 
     input(ctx, id, f, prev) {
-      guns?.input(ctx, id, f, prev);
+      const muted = (turrets?.mounted(id) ?? -1) >= 0 || (noReload.get(id) ?? 0) > ctx.time;
+      guns?.input(ctx, id, muted ? { ...f, buttons: f.buttons & ~BTN_RELOAD } : f, prev);
       turrets?.input(ctx, id, f, prev);
     },
 
     message(ctx, id, d) {
-      if (!turrets?.message(ctx, id, d)) guns?.message(ctx, id, d);
+      if (turrets?.message(ctx, id, d)) noReload.set(id, ctx.time + 0.25);
+      else guns?.message(ctx, id, d);
     },
 
     fell(ctx, id) {
