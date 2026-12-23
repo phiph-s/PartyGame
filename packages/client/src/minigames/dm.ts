@@ -78,7 +78,7 @@ export function createDmView(): MinigameView {
           g.hud.scoreboard('Rangliste', ids.map((id) => ({ name: esc(sc.name(id)), color: sc.color(id), kills: k(id), deaths: x(id), me: id === sc.myId })));
         },
         camera(sc, me) { return g.camera(sc, me); },
-        dispose(sc) { g.dispose(sc); bannerEl = null; },
+        dispose() { g.dispose(); bannerEl = null; },
       };
     },
 

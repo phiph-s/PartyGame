@@ -279,8 +279,8 @@ export function createTttView(): MinigameView {
           if (end !== lastEnd) { if (end) endEl.innerHTML = end; endEl.classList.toggle('show', !!end); lastEnd = end; }
         },
 
-        dispose(sc) {
-          g.dispose(sc);
+        dispose() {
+          g.dispose();
           bannerEl = endEl = deadEl = null;
         },
       };

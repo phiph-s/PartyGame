@@ -11,8 +11,7 @@ import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } fr
  * Shared client side of the gun games (Teamkampf, Deathmatch, Verräter), matching server/guns.ts:
  * - viewmodel rifle/shotgun parented to the first-person camera, recoil + switch pop
  * - aim on RMB / LT: rifle = scope (20° FOV + overlay), shotgun = mild ADS (76°, gun centered)
- * - weapon switch on keys 1/2 / D-pad, mouse wheel / Q / pad B cycles (instant locally, server via ctx.send({ w: slot }));
- *   weapons are shown in the normal hotbar (ctx.hotbar)
+ * - weapon switch on keys 1/2 / D-pad, mouse wheel / Q / pad B cycles (instant locally, server via ctx.send({ w: slot }))
  * - instant local shot feedback; MG tracers follow the authoritative server rays, hits/kills/respawns
  *   always come from the server
  * - markers on other players (floor ring + floating diamond, color from the game, may be none),
@@ -488,7 +487,6 @@ export class GunSeat {
     this.scopeEl = document.createElement('div');
     this.scopeEl.className = 'gh-scope';
     this.hud.root.prepend(this.scopeEl);
-    ctx.hotbar(null);
   }
 
   /** this player's side of the gun events (public ones and the private 'hm' / 'kc' / 'kb'); true if it was one */
@@ -781,7 +779,7 @@ export class GunSeat {
     };
   }
 
-  dispose(ctx?: SeatContext) {
+  dispose() {
     for (const o of this.owned) o.dispose();
     for (const g of this.vm) g?.dispose(false, true);
     for (const m of this.mats) m.dispose();
@@ -792,6 +790,5 @@ export class GunSeat {
     this.hud?.dispose();
     this.hud = null;
     this.root = null;
-    ctx?.hotbar(null);
   }
 }

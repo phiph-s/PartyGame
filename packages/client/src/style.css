@@ -1177,9 +1177,17 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
   .gh-btitle { font-size: 30px; }
   .gh-bsub { font-size: 14px; }
   .gh-brole { font-size: 30px; }
-  .gh-endpanel { scale: .84; transform-origin: left center; left: 10px; }
   .gh-death, .gh-spectator { scale: .86; bottom: 8%; }
   .gh-dtitle { font-size: 22px; }
+}
+/* narrow seats: the role list goes below the results card instead of beside it */
+@container (max-width: 1100px) {
+  .gh-endpanel { left: 50%; top: auto; bottom: 8px; translate: -50% 16px; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 16px;
+    width: max-content; max-width: calc(100% - 16px); padding: 7px 14px 9px; border-radius: 12px; }
+  .gh-endpanel.show { translate: -50% 0; }
+  .gh-etitle { flex-basis: 100%; margin-bottom: 2px; font-size: 15px; }
+  .gh-erow { gap: 6px; min-height: 22px; font-size: 13px; }
+  .gh-erow .gh-role { font-size: 11px; }
 }
 /* narrow seats: kill feed under the match bar instead of next to it */
 @container (max-width: 880px) {
