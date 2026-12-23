@@ -1013,7 +1013,7 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
 .gh-row .d { color: var(--muted); }
 
 /* kill feed */
-.gh-feed { top: 14px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.gh-feed { top: 52px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
 .gh-entry { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 11px; border-radius: 8px; font-size: 14px; white-space: nowrap;
   animation: ghFeedIn .22s cubic-bezier(.2, .9, .3, 1.2); transition: opacity .3s, translate .3s; }
 .gh-entry b { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
@@ -1188,7 +1188,7 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
   .gh-weapon { scale: .82; transform-origin: right bottom; right: 12px; bottom: 12px; }
   .gh-top { scale: .86; transform-origin: center top; top: 6px; }
   .gh-board { scale: .84; transform-origin: left top; left: 10px; top: 112px; }
-  .gh-feed { scale: .86; transform-origin: right top; right: 10px; top: 10px; }
+  .gh-feed { scale: .86; transform-origin: right top; right: 10px; top: 46px; }
   .gh-btitle { font-size: 30px; }
   .gh-bsub { font-size: 14px; }
   .gh-brole { font-size: 30px; }

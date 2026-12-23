@@ -1,3 +1,4 @@
+import { sanitizeLook, type AvatarLook } from '@party/shared/avatar.ts';
 import { settings } from './input.ts';
 
 /** Player preferences, remembered in this browser (localStorage, best effort). */
@@ -8,15 +9,26 @@ export interface Prefs {
   invertY: boolean;
   /** controller vibration */
   rumble: boolean;
-  /** 0..1 */
+  /** effects, 0..1 */
   volume: number;
+  /** radio, MUSIC_MIN..1: the music can be turned down, never off */
+  music: number;
   /** F3 debug stats */
   showStats: boolean;
   /** rendering backend; 'auto' = WebGPU, except Firefox (WebGL2 until its WebGPU matures) */
   graphics: 'auto' | 'webgpu' | 'webgl2';
+  /** figure per split-screen seat (0 = the main player), as picked in the lobby editor */
+  looks: Partial<AvatarLook>[];
 }
 
 const KEY = 'party.prefs';
+export const MUSIC_MIN = 0.25;
+const MUSIC_DEFAULT = 0.45;
+/** slider position -> audio volume (squared = even steps by ear); whatever comes in, the result stays audible */
+export function musicGain(v: number): number {
+  const c = Number.isFinite(v) ? Math.min(1, Math.max(MUSIC_MIN, v)) : MUSIC_DEFAULT;
+  return c * c;
+}
 const ANIMALS = ['Otter', 'Fuchs', 'Dachs', 'Igel', 'Luchs', 'Biber', 'Elch', 'Wal', 'Panda', 'Koala'];
 
 function load(): Prefs {
@@ -26,8 +38,10 @@ function load(): Prefs {
     invertY: false,
     rumble: true,
     volume: 0.5,
+    music: MUSIC_DEFAULT,
     showStats: false,
     graphics: 'auto',
+    looks: [],
   };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
@@ -37,8 +51,10 @@ function load(): Prefs {
       invertY: typeof raw.invertY === 'boolean' ? raw.invertY : def.invertY,
       rumble: typeof raw.rumble === 'boolean' ? raw.rumble : def.rumble,
       volume: typeof raw.volume === 'number' ? Math.min(1, Math.max(0, raw.volume)) : def.volume,
+      music: typeof raw.music === 'number' && Number.isFinite(raw.music) ? Math.min(1, Math.max(MUSIC_MIN, raw.music)) : def.music,
       showStats: typeof raw.showStats === 'boolean' ? raw.showStats : def.showStats,
       graphics: raw.graphics === 'webgpu' || raw.graphics === 'webgl2' ? raw.graphics : 'auto',
+      looks: Array.isArray(raw.looks) ? raw.looks.slice(0, 4).map(sanitizeLook) : [],
     };
   } catch { return def; }
 }

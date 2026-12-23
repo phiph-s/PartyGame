@@ -190,6 +190,7 @@ const BINDINGS: [string, string, string][] = [
   ['Geschütz bedienen / verlassen', 'E', 'X'],
   ['Item / Waffe wählen', '1 – 4', 'DPad'],
   ['Waffe wechseln', 'Mausrad', 'B'],
+  ['Aussehen ändern (Lobby)', 'C', 'X'],
   ['Spiel starten (Host)', 'Enter', 'Start'],
   ['Rundenzahl (Host)', 'R', 'Y'],
   ['Zuschauerbild', 'V', 'Back'],

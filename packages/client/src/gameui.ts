@@ -45,7 +45,7 @@ function playerCard(): HTMLElement {
 
 const USE_VERB: Partial<Record<ItemId, string>> = {
   trap: 'Falle legen', grenade: 'Werfen', meteor: 'Meteore rufen', boomerang: 'Werfen', swapper: 'Tauschen', thief: 'Klauen',
-  medkit: 'Heilen', turbo: 'Anziehen', roam: 'Losziehen', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
+  medkit: 'Heilen', turbo: 'Anziehen', roam: 'Losziehen', radio: 'Einschalten', mgChoice: 'Einsetzen', rocket: 'Zünden', tornado: 'Tornado!', shield: 'Aktivieren', trophyWarp: 'Teleportieren',
 };
 /** why an item did nothing (it stays in the inventory) */
 const FIZZLE: Partial<Record<ItemId, string>> = {
@@ -109,6 +109,8 @@ export class GameUI {
   ceremonyResults = true;
   /** split-screen hint lines under the lobby panel (main decides) */
   lobbyHint = '';
+  /** extra lobby control under the player list (character editor button) */
+  lobbyExtra: Node | null = null;
 
   /** `root`: this player's HUD container (one per split-screen seat; ids are looked up inside it) */
   constructor(root: HTMLElement) {
@@ -531,7 +533,7 @@ export class GameUI {
     }
   }
 
-  /** Minigame vote (everyone, 2 options) or Spielwahl (one chooser, 3 options). Keys 1-3 / D-pad. */
+  /** Minigame vote (everyone, 3 options) or Spielwahl (one chooser, 4 options). Keys 1-4 / D-pad. */
   private updateMgVote(v: GameView) {
     const mv = v.mgVote;
     if (!mv) {
@@ -639,7 +641,7 @@ export class GameUI {
         tile('{M|}', 'Minigame', mg ? `${mg.icon} ${mg.name}` : '🎲 Zufall',
           renderHint(short ? `ab ${mg!.minPlayers} Spielern, sonst Abstimmung` : `${v.mgOnly ? 'nur Minigames' : 'mit Brettspiel'}${isHost ? ' · {N|}' : ''}`)),
       );
-      p.append(list, tiles, el('p', 'mapdesc', map.description), go('{Enter|Start} Spiel starten'));
+      p.append(list, ...(this.lobbyExtra ? [this.lobbyExtra] : []), tiles, el('p', 'mapdesc', map.description), go('{Enter|Start} Spiel starten'));
       if (this.lobbyHint) p.append(hintEl('p', 'seathint', this.lobbyHint));
     } else if (v.phase === 'end') {
       p.append(el('h2', '', '🏆 Siegerehrung'));
