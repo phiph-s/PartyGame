@@ -1,4 +1,5 @@
 import type { AbstractMesh, Camera, Mesh, Scene, ShadowGenerator, TransformNode, Vector3 } from '@babylonjs/core';
+import type { AvatarLook } from '@party/shared/avatar.ts';
 import type { Vec3 } from '@party/shared/items.ts';
 import type { CharState } from '@party/shared/movement.ts';
 import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
@@ -27,6 +28,8 @@ export interface MgViewContext {
   eye(): { pos: Vector3; dir: Vec3 };
   name(id: number): string;
   color(id: number): string;
+  /** outfit and accessories of a player (for stand-ins like dead bodies) */
+  look(id: number): AvatarLook;
   audio: Audio;
   effects: Effects;
   /** show the hit X around the crosshair (your own hit), red for head/critical hits */

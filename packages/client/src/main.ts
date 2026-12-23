@@ -4,13 +4,15 @@ import { itemRange, type ItemId, type Vec3 } from '@party/shared/items.ts';
 import { ItemFx } from './world/itemfx.ts';
 import { CoinDrops } from './world/coindrops.ts';
 import { shortestPath } from '@party/shared/board.ts';
-import { PLAYER_COLORS } from '@party/shared/constants.ts';
+import { AVATAR_COLORS, defaultLook } from '@party/shared/avatar.ts';
+import { tdmTeamOf, TEAM_COLOR } from '@party/shared/minigames/tdm.ts';
 import { BTN_FIRE } from '@party/shared/input.ts';
 import { type GameEvent, type GameView } from '@party/shared/game.ts';
 import { MODE_SCRIPTED, MODE_SPECTATE } from '@party/shared/movement.ts';
 import { addLevelColliders, buildLevel, initPhysics } from '@party/shared/level.ts';
 import type { PlayerInfo, ServerMsg } from '@party/shared/protocol.ts';
 import { Figure } from './figure.ts';
+import { AvatarEditor } from './avatar-editor.ts';
 import { Audio } from './audio.ts';
 import { Footsteps } from './footsteps.ts';
 import { DiceRoller } from './world/dice.ts';
@@ -159,6 +161,7 @@ const minigames = new MinigameHost(scene, env.shadow, world, {
   eye: () => ({ pos: primary().rig.camera.position, dir: primary().lookDir() }),
   name: (id) => primary().ui.name(id),
   color: (id) => primary().ui.color(id),
+  look: (id) => lookOf(id),
   audio, effects,
   hitmarker: (head?: boolean) => primary().showHitmarker(head),
   rumble: (strong: number, weak?: number, ms?: number) => { for (const s of seats) s.rumble(strong, weak, ms); },
@@ -197,6 +200,25 @@ function createSeat(index: number, input: InputSource, root: HTMLElement, pad: P
   const holder: { seat?: Seat } = {};
   const seat = new Seat({ index, root, rig, input, pad, script, world: seatWorld, net: netHandlers(() => holder.seat!) });
   holder.seat = seat;
+  seat.net.look = () => prefs.looks[index];
+  const editor: AvatarEditor = new AvatarEditor({
+    root, keyboard: index === 0,
+    pad: () => (index === 0 ? kbm.padIndex : pad?.index ?? -1),
+    allowed: (): boolean => !menu.visible && game?.phase === 'lobby' && seat.net.status === 'connected' && (index > 0 || editor.open || (!hud.overlayVisible && kbm.enabled)),
+    me: () => roster.find((p) => p.id === seat.myId),
+    others: () => roster.filter((p) => p.id !== seat.myId),
+    change: (look, pickedColor) => {
+      // a fallback color (ours was taken) doesn't replace the remembered favorite
+      prefs.looks[index] = pickedColor ? look : { ...look, color: prefs.looks[index]?.color ?? look.color };
+      savePrefs();
+      seat.net.sendLook(look);
+    },
+    opened: (byPad) => { if (index === 0) { if (byPad) kbm.padActive = true; if (document.pointerLockElement) document.exitPointerLock(); } },
+    closed: () => { if (index === 0) resumeAfterEditor(); },
+    sound: (name) => audio.play(name),
+  });
+  seat.editor = editor;
+  seat.ui.lobbyExtra = editor.button;
   return seat;
 }
 
@@ -209,6 +231,13 @@ syncSeatLinks();
 kbm.claimed = (i) => seats.some((s) => s.pad?.index === i);
 
 const MAX_SEATS = 4;
+
+/** the editor freed the mouse: take it back (needs a key press or click), else ask for a click */
+function resumeAfterEditor() {
+  if (kbm.free || kbm.padActive || menu.visible) return;
+  const ask = () => { if (!kbm.locked && !menu.visible && !primary().editor?.open && primary().net.status === 'connected') hud.showOverlay('Pausiert', 'Klicken zum Weiterspielen', true); };
+  void kbm.lock().then(() => setTimeout(ask, 150));
+}
 
 // Split-screen: DOM a minigame view that isn't split-screen ready (no MinigameView.seat) appends to
 // <body> is the primary's HUD, so it goes into seat 0's container and stays inside that player's view.
@@ -325,6 +354,14 @@ const TRACER_COLOR: Partial<Record<ItemId, Color3>> = {
 };
 /** how long shot lines stay visible (seconds): long rifle lines show where shots came from */
 const TRACER_LIFE: Partial<Record<ItemId, number>> = { rifle: 3, shotgun: 1.2, magnet: 1.5 };
+
+/** Teamkampf: figures wear their team's color instead of their own, so the sides stay obvious */
+function teamColor(id: number): string | null {
+  const mg = game?.phase === 'minigame' ? game.mg : null;
+  return mg?.id === 'tdm' && mg.participants.includes(id) ? TEAM_COLOR[tdmTeamOf(mg.participants, id)] : null;
+}
+
+const lookOf = (id: number) => roster.find((r) => r.id === id)?.look ?? defaultLook(id);
 
 /** sound position: none (= "mine", full volume) for local players */
 const atOf = (id: number) => (isLocal(id) ? undefined : posOf(id));
@@ -630,7 +667,7 @@ hud.onOverlayClick(() => { if (primary().net.status === 'connected') kbm.lock();
 hud.onLeave(() => leaveRoom());
 document.addEventListener('pointerlockchange', () => {
   if (document.pointerLockElement === canvas) hud.hideOverlay();
-  else if (!kbm.padActive && primary().net.status === 'connected') hud.showOverlay('Pausiert', 'Klicken zum Weiterspielen', true);
+  else if (!kbm.padActive && !primary().editor?.open && primary().net.status === 'connected') hud.showOverlay('Pausiert', 'Klicken zum Weiterspielen', true);
 });
 window.addEventListener('keydown', (e) => {
   if (e.code === 'F3') { prefs.showStats = !prefs.showStats; savePrefs(); hud.setStatsVisible(prefs.showStats); e.preventDefault(); }
@@ -744,7 +781,11 @@ engine.runRenderLoop(() => {
   const p0 = primary();
 
   watchPads(dt);
-  for (const s of seats) s.input.beginFrame();
+  for (const s of seats) {
+    s.input.beginFrame();
+    const color = teamColor(s.myId) ?? roster.find((r) => r.id === s.myId)?.color;
+    if (color) s.setHandColor(color);
+  }
   // A/Start on seat 0's pad (re)activates controller play: on the pause overlay, or whenever seat 0 has no live input
   if ((hud.overlayVisible || !kbm.enabled) && !menu.visible && p0.net.status === 'connected' && kbm.padStartPressed()) hud.hideOverlay();
 
@@ -804,8 +845,9 @@ engine.runRenderLoop(() => {
       footsteps.update(id, v, v, dt, false);
     }
     let fig = figures.get(id);
-    if (!fig) { fig = new Figure(scene, PLAYER_COLORS[id], env.shadow); figures.set(id, fig); }
     const info = roster.find((r) => r.id === id);
+    const color = teamColor(id) ?? info?.color ?? AVATAR_COLORS[id].hex, look = lookOf(id);
+    if (!fig) { fig = new Figure(scene, color, look, env.shadow); figures.set(id, fig); } else fig.setLook(color, look);
     fig.setName(info?.name ?? `Spieler ${id + 1}`, v.connected);
     // a local player's own figure is hidden in its own first-person view only
     fig.setSeatHidden(s && !ceremony.active && !s.thirdPerson ? SEAT_LAYERS[s.index] : 0);

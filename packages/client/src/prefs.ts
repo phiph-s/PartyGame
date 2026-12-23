@@ -1,3 +1,4 @@
+import { sanitizeLook, type AvatarLook } from '@party/shared/avatar.ts';
 import { settings } from './input.ts';
 
 /** Player preferences, remembered in this browser (localStorage, best effort). */
@@ -14,6 +15,8 @@ export interface Prefs {
   showStats: boolean;
   /** rendering backend; 'auto' = WebGPU, except Firefox (WebGL2 until its WebGPU matures) */
   graphics: 'auto' | 'webgpu' | 'webgl2';
+  /** figure per split-screen seat (0 = the main player), as picked in the lobby editor */
+  looks: Partial<AvatarLook>[];
 }
 
 const KEY = 'party.prefs';
@@ -28,6 +31,7 @@ function load(): Prefs {
     volume: 0.5,
     showStats: false,
     graphics: 'auto',
+    looks: [],
   };
   try {
     const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}');
@@ -39,6 +43,7 @@ function load(): Prefs {
       volume: typeof raw.volume === 'number' ? Math.min(1, Math.max(0, raw.volume)) : def.volume,
       showStats: typeof raw.showStats === 'boolean' ? raw.showStats : def.showStats,
       graphics: raw.graphics === 'webgpu' || raw.graphics === 'webgl2' ? raw.graphics : 'auto',
+      looks: Array.isArray(raw.looks) ? raw.looks.slice(0, 4).map(sanitizeLook) : [],
     };
   } catch { return def; }
 }

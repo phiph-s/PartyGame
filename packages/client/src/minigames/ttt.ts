@@ -2,6 +2,7 @@ import { Color3, DirectionalLight, DynamicTexture, HemisphericLight, Mesh, MeshB
 import { STD_LOADOUT, stdWeapon } from '@party/shared/minigames/guns.ts';
 import { ROLE_COLOR, ROLE_NAME, TTT, tttTraitors, type TttRole } from '@party/shared/minigames/ttt.ts';
 import { ARENA_ORIGIN } from '@party/shared/minigames/types.ts';
+import { buildLyingAvatar } from '../avatar-model.ts';
 import { esc, GunView, type GunState } from './guns.ts';
 import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
@@ -9,7 +10,8 @@ import type { MgViewContext, MinigameView, SeatView } from './types.ts';
  * Verräter view: the shared gun view (./guns.ts, secret mode, no kill feed for kills) plus
  * - the own role (private event from the server) big after the prep phase + a badge above the HP bar
  * - fellow traitors (only for traitors) and the public detective marked over their heads
- * - bodies at death spots (the figure becomes a spectator); identified bodies show name + role
+ * - bodies at death spots (the figure becomes a spectator, the body keeps its outfit); identified bodies
+ *   show name + role
  * - dimmed daylight + two warm lamps inside the mansion (restored on dispose), glowing lamp objects
  * - round end panel with every role
  * Split-screen ready: every local player has their own SeatView with their own secret role (from their
@@ -75,15 +77,11 @@ export function createTttView(): MinigameView {
     root.position.set(p[0], p[1] - 0.9, p[2]);
     root.rotation.y = (id * 2.399) % (Math.PI * 2);
     const m = new StandardMaterial('tttBodyMat', s);
-    m.diffuseColor = Color3.FromHexString(ctx.color(id)).scale(0.7);
+    m.diffuseColor = new Color3(0.72, 0.72, 0.72); // dulls the outfit's vertex colors
     m.specularColor = new Color3(0.05, 0.05, 0.05);
     mats.push(m);
-    const body = MeshBuilder.CreateIcoSphere('tttBodyB', { radius: 0.42, subdivisions: 1, flat: true }, s);
-    body.scaling.set(1, 0.55, 1.15);
-    body.position.set(0, 0.25, 0);
-    const head = MeshBuilder.CreateIcoSphere('tttBodyH', { radius: 0.32, subdivisions: 1, flat: true }, s);
-    head.position.set(0.15, 0.22, 0.78);
-    for (const x of [body, head]) { x.material = m; x.parent = root; x.isPickable = false; ctx.shadow.addShadowCaster(x, false); }
+    const parts = buildLyingAvatar(s, ctx.look(id), ctx.color(id));
+    for (const x of parts) { x.material = m; x.parent = root; ctx.shadow.addShadowCaster(x, false); }
     const pm = new StandardMaterial('tttPool', s);
     pm.diffuseColor = new Color3(0.35, 0.03, 0.05);
     pm.specularColor = new Color3(0.2, 0.2, 0.2);
@@ -108,7 +106,7 @@ export function createTttView(): MinigameView {
     label.isPickable = false;
     label.position.set(p[0], p[1] + 0.3, p[2]);
     label.setEnabled(false);
-    meshes.push(root, body, head, pool, label);
+    meshes.push(root, ...parts, pool, label);
     const b: Body = { root, label, tex, mat: lm, shown: '-' };
     bodies.set(id, b);
     drawLabel(ctx, id, b, roleOf(id));

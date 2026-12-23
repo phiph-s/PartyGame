@@ -84,6 +84,8 @@ export class GameUI {
   ceremonyResults = true;
   /** split-screen hint lines under the lobby panel (main decides) */
   lobbyHint = '';
+  /** extra lobby control under the player list (character editor button) */
+  lobbyExtra: Node | null = null;
 
   /** `root`: this player's HUD container (one per split-screen seat; ids are looked up inside it) */
   constructor(root: HTMLElement) {
@@ -566,6 +568,7 @@ export class GameUI {
         list.append(li);
       }
       p.append(list);
+      if (this.lobbyExtra) p.append(this.lobbyExtra);
       p.append(el('p', '', `Runden: ${v.rounds}`));
       const map = getMap(v.mapId);
       p.append(el('p', 'mapopt', `🗺️ Karte: ${map.name} · ${map.size} · ${map.players} Spieler`));

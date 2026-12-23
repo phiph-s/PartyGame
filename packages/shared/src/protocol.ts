@@ -1,3 +1,4 @@
+import type { AvatarLook } from './avatar.ts';
 import { encodeMove, type InputFrame } from './input.ts';
 import type { CharState } from './movement.ts';
 import type { GameAction, GameEvent, GameView } from './game.ts';
@@ -14,13 +15,16 @@ export interface PlayerInfo {
   id: number;
   name: string;
   color: string;
+  look: AvatarLook;
   connected: boolean;
 }
 
 export type RoomPhase = 'freeroam' | 'board' | 'minigame';
 
 export type ClientMsg =
-  | { t: 'hello'; name: string; token?: string; room?: string }
+  | { t: 'hello'; name: string; token?: string; room?: string; look?: Partial<AvatarLook> }
+  /** change the own figure (lobby only; a taken color is ignored) */
+  | { t: 'look'; look: Partial<AvatarLook> }
   | { t: 'ping'; c: number }
   | { t: 'game'; act: GameAction };
 

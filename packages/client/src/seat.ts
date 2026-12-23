@@ -2,7 +2,8 @@ import { setHint } from './glyphs.ts';
 import { Vector3, type Scene } from '@babylonjs/core';
 import RAPIER from '@dimforge/rapier3d-compat';
 import { TILE_RADIUS } from '@party/shared/board.ts';
-import { PLAYER_COLORS, TICK_DT } from '@party/shared/constants.ts';
+import { TICK_DT } from '@party/shared/constants.ts';
+import type { AvatarEditor } from './avatar-editor.ts';
 import { makeThrow, RULES, type GameView } from '@party/shared/game.ts';
 import { quantizeInput } from '@party/shared/input.ts';
 import { grenadeDamage, itemRange, ITEMS, ITEM_RULES, magnetSteal, rayCharacter, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
@@ -15,7 +16,7 @@ import { lerpAngle } from '@party/shared/spring.ts';
 import type { Audio } from './audio.ts';
 import type { Footsteps } from './footsteps.ts';
 import { GameUI } from './gameui.ts';
-import type { Edges, InputSource, PadInput, VirtualInput } from './input.ts';
+import { noEdges, type Edges, type InputSource, type PadInput, type VirtualInput } from './input.ts';
 import type { MinigameHost, SeatLink } from './minigames/host.ts';
 import type { CameraInput, CameraPose } from './minigames/types.ts';
 import { Net, type NetHandlers } from './net.ts';
@@ -77,6 +78,9 @@ export class Seat {
   readonly ui: GameUI;
   readonly root: HTMLElement;
   input: InputSource;
+  /** lobby character editor (set by main); while it has the input, the player stands still */
+  editor: AvatarEditor | null = null;
+  private frozen = false;
   /** gamepad of an extra seat (leave = hold Back + Start) */
   readonly pad: PadInput | null;
   /** test script (?free), merged into `input` */
@@ -192,8 +196,15 @@ export class Seat {
     this.me.initialized = false; // take the server state on the next snapshot
     this.myId = id;
     this.seq = 0;
-    this.rig.setColor(PLAYER_COLORS[id]);
     this.ui.setRoster(players, id);
+  }
+
+  private handColor = '';
+  /** first-person hands in the color others see us in */
+  setHandColor(hex: string) {
+    if (hex === this.handColor) return;
+    this.handColor = hex;
+    this.rig.setColor(hex);
   }
 
   private lastKb = 0;
@@ -291,14 +302,17 @@ export class Seat {
 
   /** look + edges for this frame; returns the edges */
   readInput(dt: number): Edges {
+    this.frozen = this.editor?.update(dt) ?? false;
     const look = this.input.consumeLook(dt);
+    if (this.frozen) look.yaw = look.pitch = 0;
     // zoomed in (aiming / scope): turn slower so the crosshair moves the same on screen
     const ls = this.rig.lookScale;
     look.yaw *= ls; look.pitch *= ls;
     this.yaw += look.yaw;
     this.pitch = Math.max(-1.54, Math.min(1.54, this.pitch + look.pitch));
     this.look = look;
-    return this.input.consumeEdges();
+    const edges = this.input.consumeEdges();
+    return this.frozen ? noEdges() : edges;
   }
 
   /** prediction ticks, render position, first-person rig, camera (minigame / vehicle) */
@@ -311,7 +325,9 @@ export class Seat {
     // a minigame may aim for us (top-down cursor): override the yaw that goes into the input
     const aimYaw = w.minigames.aimYaw(this.index, { pos: this.renderPos, state: me.state, yaw: this.yaw, pitch: this.pitch, dt, dYaw: look.yaw, dPitch: look.pitch });
     while (this.acc >= TICK_DT && n++ < 8) {
-      const f = quantizeInput({ seq: ++this.seq, ...this.input.sampleTick(), yaw: aimYaw ?? this.yaw, pitch: this.pitch, viewTick: Math.round(w.serverTick()) });
+      let tick = this.input.sampleTick(); // always drained: queued presses must not fire later
+      if (this.frozen) tick = { moveX: 0, moveY: 0, buttons: 0 };
+      const f = quantizeInput({ seq: ++this.seq, ...tick, yaw: aimYaw ?? this.yaw, pitch: this.pitch, viewTick: Math.round(w.serverTick()) });
       opts.onTick?.(f.buttons);
       const wasGrounded = me.state.grounded, vy = me.state.vy, hv = Math.hypot(me.state.vx, me.state.vz);
       me.tick(f);

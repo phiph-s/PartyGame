@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { WebSocket } from 'ws';
-import { LOBBY_GRACE_MS, MAX_PLAYERS, PLAYER_COLORS, REJOIN_GRACE_MS, SNAPSHOT_EVERY, TICK_DT } from '@party/shared/constants.ts';
+import { AVATAR_COLORS, defaultLook, freeColor, sanitizeLook, type AvatarLook } from '@party/shared/avatar.ts';
+import { LOBBY_GRACE_MS, MAX_PLAYERS, REJOIN_GRACE_MS, SNAPSHOT_EVERY, TICK_DT } from '@party/shared/constants.ts';
 import { BTN_FIRE, type InputFrame } from '@party/shared/input.ts';
 import { addLevelColliders, buildLevel, levelSpawn, respawnInto, type Level, type LevelColliders } from '@party/shared/level.ts';
 import { getMap } from '@party/shared/maps/index.ts';
@@ -17,6 +18,7 @@ export interface Player {
   token: string;
   name: string;
   color: string;
+  look: AvatarLook;
   socket: WebSocket | null;
   disconnectedAt: number;
   state: CharState;
@@ -101,7 +103,7 @@ export class Room {
   get connectedCount() { let n = 0; for (const p of this.players.values()) if (p.socket) n++; return n; }
 
   /** Join or rejoin. Returns null if the room is full. */
-  join(socket: WebSocket, name: string, token?: string): { player: Player; rejoined: boolean } | null {
+  join(socket: WebSocket, name: string, token?: string, look?: unknown): { player: Player; rejoined: boolean } | null {
     const existing = token ? this.byToken.get(token) : undefined;
     if (existing) {
       if (existing.socket) {
@@ -113,6 +115,7 @@ export class Room {
       existing.name = sanitizeName(name) || existing.name;
       existing.inputs.length = 0;
       existing.ackSeq = 0; // a fresh client (e.g. after reload) restarts its input sequence
+      if (this.game.phase === 'lobby') this.applyLook(existing, look);
       this.game.onRosterChanged();
       this.broadcastRoster();
       return { player: existing, rejoined: true };
@@ -125,7 +128,8 @@ export class Room {
       id,
       token: randomBytes(18).toString('base64url'),
       name: sanitizeName(name) || `Spieler ${id + 1}`,
-      color: PLAYER_COLORS[id],
+      color: '',
+      look: defaultLook(),
       socket,
       disconnectedAt: 0,
       state,
@@ -139,12 +143,28 @@ export class Room {
         return (s: CharState) => { if (!this.game.onFall(id)) fallback(s); };
       })(),
     };
+    this.applyLook(player, look, true);
     this.players.set(id, player);
     this.byToken.set(player.token, player);
     this.game.placeNewPlayer(id);
     this.game.onRosterChanged();
     this.broadcastRoster();
     return { player, rejoined: false };
+  }
+
+  /** Lobby character editor: looks are fixed while a match runs (colors mark players everywhere). */
+  setLook(player: Player, look: unknown) {
+    if (this.game.phase !== 'lobby') return;
+    this.applyLook(player, look);
+    this.broadcastRoster();
+  }
+
+  private applyLook(player: Player, raw: unknown, fresh = false) {
+    const want = sanitizeLook(raw);
+    const taken = new Set([...this.players.values()].filter((p) => p !== player).map((p) => p.look.color));
+    const color = freeColor(want.color, taken, player.id, fresh ? undefined : player.look.color);
+    player.look = { ...player.look, ...want, color };
+    player.color = AVATAR_COLORS[color].hex;
   }
 
   leave(player: Player, socket: WebSocket) {
@@ -187,7 +207,7 @@ export class Room {
   }
 
   infos(): PlayerInfo[] {
-    return [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, connected: p.socket !== null }));
+    return [...this.players.values()].map((p) => ({ id: p.id, name: p.name, color: p.color, look: p.look, connected: p.socket !== null }));
   }
 
   private broadcastSnapshot() {

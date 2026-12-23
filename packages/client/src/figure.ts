@@ -1,15 +1,18 @@
-import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode, type Scene, type ShadowGenerator } from '@babylonjs/core';
+import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, TransformNode, VertexBuffer, type Scene, type ShadowGenerator } from '@babylonjs/core';
+import type { AvatarLook } from '@party/shared/avatar.ts';
 import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, MOVE } from '@party/shared/movement.ts';
 import { damp, lerpAngle, Spring } from '@party/shared/spring.ts';
 import type { RemoteView } from './remotes.ts';
 import { VehicleModel } from './vehicle.ts';
+import { buildAvatar, HAND_X, HAND_Y, HEAD_Y, type AvatarMeshes } from './avatar-model.ts';
 import { PIP_HIDDEN_LAYER, SEAT_LAYERS, WORLD_LAYERS } from './rig.ts';
 
 /*
- * Player figure made of a few rigid parts (body, head, floating hands),
- * animated purely procedurally with springs: lean into velocity, hop-bob
- * while running, squash on landing, stretch on takeoff. No skeleton, no
- * clips, no blend times -> reacts on the very frame the motion changes.
+ * Player figure made of a few rigid parts (body, head, floating hands; outfit and
+ * accessories from the player's look, see avatar-model.ts), animated purely
+ * procedurally with springs: lean into velocity, hop-bob while running, squash on
+ * landing, stretch on takeoff. No skeleton, no clips, no blend times -> reacts on
+ * the very frame the motion changes.
  */
 
 const FOOT_OFFSET = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS; // capsule center -> feet
@@ -20,9 +23,12 @@ export class Figure {
   private root: TransformNode;
   private pivot: TransformNode;
   private head: TransformNode;
-  private handL: Mesh;
-  private handR: Mesh;
+  private eyes: Mesh[] = [];
+  private parts: AvatarMeshes | null = null;
   private meshes: Mesh[] = [];
+  /** vertex colors as built, per mesh (greying out on death) */
+  private colors = new Map<Mesh, Float32Array>();
+  private lookKey = '';
   private mat: StandardMaterial;
 
   private leanF = new Spring(3.2, 0.45);
@@ -38,15 +44,14 @@ export class Figure {
   private tagTex: DynamicTexture;
   private tagMat: StandardMaterial;
   private tagText = '';
-  private color: string;
+  private color = '';
   private flash = 0;
   private targeted = false;
   private scene: Scene;
   private vehicle: VehicleModel | null = null;
 
-  constructor(scene: Scene, color: string, shadow: ShadowGenerator) {
+  constructor(scene: Scene, color: string, look: AvatarLook, shadow: ShadowGenerator) {
     this.shadow = shadow;
-    this.color = color;
     this.scene = scene;
     // name tag: billboard with its own little canvas, unlit and unfogged so it stays readable
     this.tagTex = new DynamicTexture('tag', { width: 512, height: 128 }, scene, true);
@@ -62,7 +67,8 @@ export class Figure {
     this.tag.billboardMode = Mesh.BILLBOARDMODE_ALL;
     this.tag.isPickable = false;
     this.mat = new StandardMaterial('fig', scene);
-    this.mat.diffuseColor = Color3.FromHexString(color);
+    this.mat.diffuseColor = Color3.White(); // colors come from the vertices
+    this.mat.useEmissiveAsIllumination = true; // the hit glow adds on top instead of being tinted by them
     this.mat.specularColor = new Color3(0.15, 0.15, 0.15);
     this.mat.specularPower = 24;
     if (!eyeMat) {
@@ -75,32 +81,74 @@ export class Figure {
     this.pivot = new TransformNode('pivot', scene);
     this.pivot.parent = this.root;
 
-    const body = MeshBuilder.CreateIcoSphere('body', { radius: 0.42, subdivisions: 1, flat: true }, scene);
-    body.scaling.set(1, 1.12, 0.92);
-    body.position.y = 0.55;
-    body.parent = this.pivot;
-
     this.head = new TransformNode('headPivot', scene);
     this.head.parent = this.pivot;
-    this.head.position.y = 1.28;
-    const head = MeshBuilder.CreateIcoSphere('head', { radius: 0.34, subdivisions: 1, flat: true }, scene);
-    head.parent = this.head;
+    this.head.position.y = HEAD_Y;
     for (const sx of [-1, 1]) {
       const eye = MeshBuilder.CreateIcoSphere('eye', { radius: 0.06, subdivisions: 1, flat: true }, scene);
       eye.scaling.set(0.8, 1.3, 0.6);
       eye.position.set(sx * 0.12, 0.04, 0.3);
       eye.parent = this.head;
       eye.material = eyeMat;
-      this.meshes.push(eye);
+      eye.isPickable = false;
+      shadow.addShadowCaster(eye, false);
+      this.eyes.push(eye);
     }
+    this.setLook(color, look);
+  }
 
-    this.handL = MeshBuilder.CreateIcoSphere('hand', { radius: 0.13, subdivisions: 1, flat: true }, scene);
-    this.handR = MeshBuilder.CreateIcoSphere('hand', { radius: 0.13, subdivisions: 1, flat: true }, scene);
-    this.handL.parent = this.pivot;
-    this.handR.parent = this.pivot;
+  /** Change the main color and/or the outfit in place (things attached to the figure stay). */
+  setLook(color: string, look: AvatarLook) {
+    const key = `${color}|${look.top}|${look.hat}|${look.glasses}|${look.face}|${look.back}`;
+    if (key === this.lookKey) return;
+    this.lookKey = key;
+    if (color !== this.color) {
+      this.color = color;
+      this.tagText = '';
+      this.vehicle?.dispose();
+      this.vehicle = null;
+    }
+    this.disposeParts();
+    const p = buildAvatar(this.scene, look, color);
+    this.parts = p;
+    p.torso.parent = this.pivot;
+    if (p.back) p.back.parent = this.pivot;
+    p.head.parent = this.head;
+    if (p.spinner) p.spinner.parent = this.head;
+    p.handL.parent = this.pivot;
+    p.handR.parent = this.pivot;
+    p.handL.position.set(-HAND_X, HAND_Y, 0);
+    p.handR.position.set(HAND_X, HAND_Y, 0);
+    const own = [p.torso, p.back, p.head, p.spinner, p.handL, p.handR].filter((m): m is Mesh => !!m);
+    for (const m of own) {
+      m.material = this.mat;
+      m.layerMask = this.mask;
+      this.shadow.addShadowCaster(m, false);
+      this.colors.set(m, Float32Array.from(m.getVerticesData(VertexBuffer.ColorKind)!));
+    }
+    this.meshes = [...this.eyes, ...own];
+    this.greyK = 0;
+  }
 
-    for (const m of [body, head, this.handL, this.handR]) { m.material = this.mat; this.meshes.push(m); }
-    for (const m of this.meshes) { m.isPickable = false; shadow.addShadowCaster(m, false); }
+  private disposeParts() {
+    for (const m of this.colors.keys()) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
+    this.colors.clear();
+    this.parts = null;
+  }
+
+  /** 0 = own colors, 1 = grey (dead) */
+  private grey(k: number) {
+    k = Math.round(k * 10) / 10;
+    if (k === this.greyK) return;
+    this.greyK = k;
+    for (const [mesh, base] of this.colors) {
+      const col = Float32Array.from(base);
+      for (let i = 0; i < col.length; i += 4) {
+        const g = 0.3 + (base[i] + base[i + 1] + base[i + 2]) / 3 * 0.55;
+        for (let c = 0; c < 3; c++) col[i + c] = base[i + c] + (g - base[i + c]) * k;
+      }
+      mesh.updateVerticesData(VertexBuffer.ColorKind, col);
+    }
   }
 
   /** death animation: seconds since death (-1 = alive) */
@@ -108,12 +156,11 @@ export class Figure {
   private ghost: Mesh | null = null;
   private lastX = 0;
   private lastZ = 0;
-  private baseColor = new Color3();
+  private greyK = 0;
 
   /** Collapse, turn grey, a little ghost rises. Ends on its own or when the player is teleported. */
   die() {
     this.deadT = 0;
-    this.baseColor.copyFrom(this.mat.diffuseColor);
     if (!this.ghost) {
       const scene = this.root.getScene();
       const g = MeshBuilder.CreateIcoSphere('ghost', { radius: 0.32, subdivisions: 1, flat: true }, scene);
@@ -138,7 +185,7 @@ export class Figure {
   private revive() {
     this.deadT = -1;
     this.ghost?.setEnabled(false);
-    this.mat.diffuseColor.copyFrom(this.baseColor);
+    this.grey(0);
     this.pivot.rotation.z = 0;
   }
 
@@ -207,11 +254,14 @@ export class Figure {
     this.pivot.position.y = bob;
 
     const swing = s * 0.32 * run;
-    this.handL.position.set(-0.52, 0.55 + lift * 0.5 + Math.max(0, -swing) * 0.1, swing);
-    this.handR.position.set(0.52, 0.55 + lift * 0.5 + Math.max(0, swing) * 0.1, -swing);
+    const parts = this.parts!;
+    parts.handL.position.set(-HAND_X, HAND_Y + lift * 0.5 + Math.max(0, -swing) * 0.1, swing);
+    parts.handR.position.set(HAND_X, HAND_Y + lift * 0.5 + Math.max(0, swing) * 0.1, -swing);
+    parts.back?.setEnabled(!inVeh); // would clip through the seat
+    if (parts.spinner) parts.spinner.rotation.y += dt * (3 + run * 14 + lift * 10);
 
     this.head.rotation.x = v.pitch * 0.55;
-    this.head.position.y = 1.28 + sq * -0.03;
+    this.head.position.y = HEAD_Y + sq * -0.03;
 
     if (this.deadT >= 0) {
       this.deadT += dt;
@@ -220,13 +270,7 @@ export class Figure {
       this.pivot.rotation.z = fall * 1.45;      // topple over sideways
       this.pivot.rotation.x = 0;
       this.pivot.position.y = -fall * 0.25;
-      const grey = (this.baseColor.r + this.baseColor.g + this.baseColor.b) / 3 * 0.6;
-      const k = Math.min(1, this.deadT / 0.8);
-      this.mat.diffuseColor.set(
-        this.baseColor.r + (grey - this.baseColor.r) * k,
-        this.baseColor.g + (grey - this.baseColor.g) * k,
-        this.baseColor.b + (grey - this.baseColor.b) * k,
-      );
+      this.grey(Math.min(1, this.deadT / 0.8));
       if (this.ghost) {
         const rise = Math.max(0, this.deadT - 0.35);
         this.ghost.position.set(v.x + Math.sin(this.deadT * 4) * 0.15, v.y - FOOT_OFFSET + 0.8 + rise * 1.4, v.z);
@@ -239,7 +283,8 @@ export class Figure {
     const glow = Math.max(this.flash, this.targeted ? 0.35 + Math.sin(performance.now() / 90) * 0.1 : 0);
     this.mat.emissiveColor.set(glow, glow * 0.15, glow * 0.15);
     this.tag.scaling.setAll(this.targeted ? 1.3 : 1);
-    this.tag.position.set(v.x, v.y - FOOT_OFFSET + 2.05 + this.pivot.position.y - 0.4 * this.crouch, v.z);
+    const tall = Math.max(0, parts.hatTop - 0.56); // tall hats push the name tag up
+    this.tag.position.set(v.x, v.y - FOOT_OFFSET + 2.05 + tall + this.pivot.position.y - 0.4 * this.crouch, v.z);
     this.tagMat.alpha = v.connected ? 1 : 0.5;
   }
 
@@ -305,7 +350,8 @@ export class Figure {
     this.tag.dispose();
     this.tagMat.dispose();
     this.tagTex.dispose();
-    for (const m of this.meshes) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
+    this.disposeParts();
+    for (const m of this.eyes) { this.shadow.removeShadowCaster(m, false); m.dispose(); }
     this.pivot.dispose();
     this.root.dispose();
     this.mat.dispose();

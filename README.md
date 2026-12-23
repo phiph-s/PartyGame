@@ -33,6 +33,15 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 | Arm item 1–4 (before rolling) | 1 / 2 / 3 / 4 | D-pad left / up / right / down |
 | Item shop: browse | A / D, arrows | D-pad left / right |
 | Lobby: start · rounds · map | Enter · R · B | Start · Y · – |
+| Lobby: character editor | C | X |
+
+## Character editor
+
+In the lobby every player (each split-screen seat) picks a color, outfit, hat, glasses, face and back
+item. Colors are unique per room; looks are remembered in the browser, checked by the server
+(`packages/shared/src/avatar.ts`) and fixed while a match runs. Geometry is built from code in
+`packages/client/src/avatar-model.ts`; cosmetics never change hit boxes. In team deathmatch the figures
+wear their team color.
 
 ## Board game (milestone 1)
 
@@ -78,6 +87,7 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 
 - `npm run test:sim` – movement sim; `npm run test:dice` – the physical dice always show the server's value
 - `node scripts/minigame-test.ts <id> [bots]` – bots play 3 rounds of one minigame (see MINIGAMES.md); `node scripts/flatbox-check.ts` – movement stutter check
+- `node scripts/avatar-test.ts` – look validation and unique colors in a room
 - `node scripts/items-test.ts` – every item against a fake host; `node scripts/game-test.ts <rounds> [loop]` – bots vs. running server (`PARTY_SERVER_PORT` picks the port)
 - Second server for experiments: `PARTY_SERVER_PORT=3002 PARTY_START_ITEMS=shotgun,magnet,trap node packages/server/src/main.ts`,
   then open the client with `?ws=3002`.

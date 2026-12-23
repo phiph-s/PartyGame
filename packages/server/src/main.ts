@@ -54,7 +54,7 @@ wss.on('connection', (ws: WebSocket) => {
         const wanted = typeof msg.room === 'string' ? msg.room.trim() : '';
         const roomName = ROOM_NAME.test(wanted) ? wanted : 'main';
         room = getRoom(roomName);
-        const res = room.join(ws, msg.name, msg.token);
+        const res = room.join(ws, msg.name, msg.token, msg.look);
         if (!res) { send(ws, { t: 'kicked', reason: 'room_full' }); ws.close(4002, 'room full'); return; }
         player = res.player;
         clearTimeout(helloTimeout);
@@ -65,6 +65,9 @@ wss.on('connection', (ws: WebSocket) => {
       }
       case 'game':
         if (room && player && msg.act && typeof msg.act === 'object') room.game.handle(player.id, msg.act);
+        break;
+      case 'look':
+        if (room && player) room.setLook(player, msg.look);
         break;
       case 'ping':
         send(ws, { t: 'pong', c: msg.c, tick: room?.tick ?? 0, diag: player ? { fi: player.diag.fireIn, fu: player.diag.fireUsed, dr: player.diag.dropped, q: player.inputs.length } : undefined });
