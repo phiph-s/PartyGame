@@ -8,7 +8,10 @@ import { Spring } from '@party/shared/spring.ts';
  * Short-lived item effects. Everything is pooled so firing never allocates meshes.
  */
 
-interface Tracer { mesh: Mesh; mat: StandardMaterial; life: number; max: number }
+interface Tracer {
+  mesh: Mesh; mat: StandardMaterial; life: number; max: number;
+  from: Vector3; dir: Vector3; len: number; speed: number; trail: number;
+}
 interface Coin { mesh: Mesh; t: number; dur: number; from: () => Vec3; to: () => Vec3; spin: number; onArrive?: () => void; active: boolean }
 interface TrapView { node: TransformNode; pop: Spring; snap: number }
 interface Particle {
@@ -62,7 +65,7 @@ export class Effects {
       mesh.isPickable = false;
       mesh.setEnabled(false);
       mesh.rotationQuaternion = new Quaternion();
-      this.tracers.push({ mesh, mat, life: 0, max: 1 });
+      this.tracers.push({ mesh, mat, life: 0, max: 1, from: new Vector3(), dir: new Vector3(), len: 0, speed: 0, trail: 0 });
     }
     this.coinMat = new StandardMaterial('coinMat', scene);
     this.coinMat.diffuseColor = Color3.FromHexString('#ffc531');
@@ -239,6 +242,24 @@ export class Effects {
     tr.mat.emissiveColor = color;
     tr.life = tr.max = life;
     tr.mat.alpha = 1;
+    tr.speed = 0;
+    tr.mesh.setEnabled(true);
+  }
+
+  /** A short streak flying to the hit point; unlike a hitscan ray it does not paint the whole path at once. */
+  bullet(o: Vec3, d: Vec3, len: number, color: Color3, speed = 150) {
+    const tr = this.tracers.find((x) => x.life <= 0) ?? this.tracers.reduce((a, b) => (a.life < b.life ? a : b));
+    tr.from.set(o.x, o.y, o.z);
+    tr.dir.set(d.x, d.y, d.z).normalize();
+    tr.len = Math.max(0.01, len);
+    tr.speed = speed;
+    tr.trail = Math.min(2.2, tr.len);
+    tr.life = tr.max = tr.len / speed + 0.07;
+    tr.mat.emissiveColor = color;
+    tr.mat.alpha = 1;
+    Quaternion.FromUnitVectorsToRef(UP, tr.dir, tr.mesh.rotationQuaternion!);
+    tr.mesh.scaling.set(0.65, tr.trail, 0.65);
+    tr.mesh.position.copyFrom(tr.from);
     tr.mesh.setEnabled(true);
   }
 
@@ -331,9 +352,16 @@ export class Effects {
     for (const tr of this.tracers) {
       if (tr.life <= 0) continue;
       tr.life -= dt;
-      // stay bright for a moment, then fade out smoothly
       const u = Math.max(0, tr.life / tr.max);
       tr.mat.alpha = Math.min(1, u * 1.6) * (0.35 + 0.65 * u);
+      if (tr.speed > 0) {
+        const age = tr.max - tr.life;
+        const head = Math.min(tr.len, age * tr.speed);
+        const tail = Math.max(0, head - tr.trail);
+        const shown = Math.max(0.01, head - tail);
+        tr.mesh.scaling.y = shown;
+        tr.mesh.position.set(tr.from.x + tr.dir.x * (tail + shown / 2), tr.from.y + tr.dir.y * (tail + shown / 2), tr.from.z + tr.dir.z * (tail + shown / 2));
+      }
       if (tr.life <= 0) tr.mesh.setEnabled(false);
     }
     for (const c of this.coins) {

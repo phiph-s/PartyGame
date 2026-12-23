@@ -4,6 +4,7 @@ import { getMinigame } from '@party/shared/minigames/index.ts';
 import { getMap } from '@party/shared/maps/index.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 import { hintEl, padOnly } from './glyphs.ts';
+import { setHudVisible } from './hud-transitions.ts';
 
 const SLOT_PAD = ['DLeft', 'DUp', 'DRight', 'DDown'];
 const slotKey = (i: number) => hintEl('span', 'key', `{${i + 1}|${SLOT_PAD[i] ?? 'DPad'}}`);
@@ -105,7 +106,7 @@ export class GameUI {
     this.roster = new Map();
     this.myId = -1;
     this.lastCardsKey = this.lastPanelKey = this.lastDecisionKey = this.lastMgKey = this.lastVoteKey = this.lastInvKey = this.lastMgVoteKey = '';
-    for (const e of [this.cards, this.prompt, this.panel, this.decision, this.inventory, this.mgTop, this.mgCard, this.voteEl, this.mgVoteEl]) e.hidden = true;
+    for (const e of [this.cards, this.prompt, this.panel, this.decision, this.inventory, this.mgTop, this.mgCard, this.voteEl, this.mgVoteEl, this.specEl]) setHudVisible(e, false, true);
     this.cards.replaceChildren();
     this.round.textContent = '';
     this.toasts.replaceChildren();
@@ -252,13 +253,13 @@ export class GameUI {
     this.updateMinigame(v);
     this.updateVote(v);
     this.updateMgVote(v);
-    if (this.specEl.hidden === this.spectating) this.specEl.hidden = !this.spectating;
+    setHudVisible(this.specEl, this.spectating);
 
     // player cards (during a minigame the minigame scoreboard takes their place)
     const cardsKey = JSON.stringify([v.players, v.activeId, v.phase, v.order, [...this.roster.values()].map((r) => r.connected)]);
-    if (v.phase === 'minigame') { this.cards.hidden = true; this.lastCardsKey = ''; }
+    if (v.phase === 'minigame') { setHudVisible(this.cards, false); this.lastCardsKey = ''; }
     else if (cardsKey !== this.lastCardsKey) {
-      this.cards.hidden = false;
+      setHudVisible(this.cards, true);
       this.lastCardsKey = cardsKey;
       // cards in turn order, numbered (order = last minigame placement)
       const byOrder = [...v.players].sort((a, b) => v.order.indexOf(a.id) - v.order.indexOf(b.id));
@@ -319,7 +320,7 @@ export class GameUI {
     }
     if (this.prompt.textContent !== prompt) {
       this.prompt.textContent = prompt;
-      this.prompt.hidden = !prompt;
+      setHudVisible(this.prompt, !!prompt);
     }
 
     // center panels: lobby / minigame placeholder / end
@@ -340,7 +341,7 @@ export class GameUI {
     this.lastInvKey = key;
     if (hb) {
       // minigame weapons in the same slots as the board's items (keys 1-4, active one raised)
-      this.inventory.hidden = false;
+      setHudVisible(this.inventory, true);
       this.inventory.replaceChildren(...hb.slots.map((s, i) => {
         const slot = el('div', 'slot usable' + (hb.active === i ? ' armed' : ''));
         slot.append(slotKey(i), el('span', 'icon', s.icon), el('span', 'label', s.name));
@@ -348,7 +349,7 @@ export class GameUI {
       }));
       return;
     }
-    this.inventory.hidden = v.phase !== 'board';
+    setHudVisible(this.inventory, v.phase === 'board');
     this.inventory.replaceChildren(...Array.from({ length: ITEM_RULES.maxItems }, (_, i) => {
       const it = items[i];
       const slot = el('div', 'slot' + (it ? '' : ' empty') + (it && ITEMS[it].special ? ' special' : '') + (usable && it ? ' usable' : '') + (this.armed === i ? ' armed' : ''));
@@ -359,11 +360,11 @@ export class GameUI {
 
   private renderDecision(key: string, v: GameView) {
     const d = this.decision;
-    d.replaceChildren();
-    d.hidden = !key;
-    d.classList.remove('special');
     this.decisionBar = null;
-    if (!key) return;
+    d.classList.remove('special');
+    if (!key) { setHudVisible(d, false); return; }
+    d.replaceChildren();
+    setHudVisible(d, true);
     const opt = (k: string, label: string, kind = '') => {
       const o = el('div', 'opt ' + kind);
       o.append(hintEl('span', 'key', k), el('span', 'label', label));
@@ -420,8 +421,8 @@ export class GameUI {
   /** Minigame HUD: intro card, timer/status/scoreboard while playing, results card. */
   private updateMinigame(v: GameView) {
     const m = v.mg;
-    this.mgTop.hidden = !m || m.stage !== 'play';
-    this.mgCard.hidden = !m || m.stage === 'play';
+    setHudVisible(this.mgTop, !!m && m.stage === 'play');
+    setHudVisible(this.mgCard, !!m && m.stage !== 'play');
     if (!m) { this.lastMgKey = ''; return; }
     const info = getMinigame(m.id)?.info;
     const secs = Math.ceil(this.mgLeft() / 1000);
@@ -475,7 +476,7 @@ export class GameUI {
   private updateMgVote(v: GameView) {
     const mv = v.mgVote;
     if (!mv) {
-      if (!this.mgVoteEl.hidden) { this.mgVoteEl.hidden = true; this.lastMgVoteKey = ''; this.mgVoteWon = -1; }
+      if (this.lastMgVoteKey) { setHudVisible(this.mgVoteEl, false); this.lastMgVoteKey = ''; this.mgVoteWon = -1; }
       return;
     }
     const key = JSON.stringify([mv, this.mgVoteWon, this.voteSel]);
@@ -513,10 +514,10 @@ export class GameUI {
       const bar = el('div', 'bar');
       this.mgVoteBar = el('div', 'fill');
       bar.append(this.mgVoteBar);
-      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, footEl, ...(decided ? [] : [bar]));
+      this.mgVoteEl.replaceChildren(el('div', 'kicker', solo ? '🎮 Spielwahl' : '🗳️ Abstimmung'), el('div', 'title', title), opts, footEl, bar);
       if (fresh || this.mgVoteTotal < v.timeLeftMs) this.mgVoteTotal = Math.max(1, v.timeLeftMs);
     }
-    this.mgVoteEl.hidden = false;
+    setHudVisible(this.mgVoteEl, true);
     if (this.mgVoteBar && this.mgVoteWon < 0) {
       const left = Math.max(0, v.timeLeftMs - (performance.now() - this.receivedAt));
       this.mgVoteBar.style.transform = `scaleX(${Math.min(1, left / this.mgVoteTotal)})`;
@@ -529,7 +530,7 @@ export class GameUI {
     const key = vt ? `${vt.yes.join(',')}/${vt.needed}/${left}` : '';
     if (key === this.lastVoteKey) return;
     this.lastVoteKey = key;
-    this.voteEl.hidden = !vt;
+    setHudVisible(this.voteEl, !!vt);
     if (!vt) return;
     const what = v.phase === 'minigame' ? 'Minigame' : 'Zug';
     const voted = vt.yes.includes(this.myId);
@@ -538,8 +539,10 @@ export class GameUI {
 
   private renderPanel(v: GameView, t: number) {
     const p = this.panel;
+    const visible = v.phase !== 'board' && v.phase !== 'minigame' && (v.phase !== 'end' || this.ceremonyResults);
+    if (!visible) { setHudVisible(p, false); return; }
     p.replaceChildren();
-    p.hidden = v.phase === 'board' || v.phase === 'minigame' || (v.phase === 'end' && !this.ceremonyResults);
+    setHudVisible(p, true);
     const isHost = v.hostId === this.myId;
     if (v.phase === 'lobby') {
       p.append(el('h2', '', 'Lobby'));
@@ -556,7 +559,9 @@ export class GameUI {
       p.append(el('p', 'mapopt', `🗺️ Karte: ${map.name} · ${map.size} · ${map.players} Spieler`));
       p.append(el('p', 'mapdesc', map.description));
       const mg = v.mgPick ? getMinigame(v.mgPick)?.info : null;
-      p.append(el('p', 'testopt', `Minigame: ${mg ? `${mg.icon} ${mg.name}` : 'Zufall'}${v.mgOnly ? ' · nur Minigames' : ''}`));
+      const count = [...this.roster.values()].filter((r) => r.connected).length;
+      const short = mg?.minPlayers && count < mg.minPlayers ? ` (ab ${mg.minPlayers} Spielern, sonst wird abgestimmt)` : '';
+      p.append(el('p', 'testopt', `Minigame: ${mg ? `${mg.icon} ${mg.name}` : 'Zufall'}${short}${v.mgOnly ? ' · nur Minigames' : ''}`));
       p.append(hintEl('p', 'hint', isHost
         ? '{Enter|Start} Spiel starten · {R|Y} Rundenzahl · {B|} Karte\nTest: {M|} Minigame wählen · {N|} nur Minigames'
         : 'Warte auf den Host …'));

@@ -14,6 +14,8 @@ export interface MinigameContext {
   readonly arena: ArenaDef;
   /** seconds since GO */
   readonly time: number;
+  /** Client-estimated time of an input frame (untrusted; clamp before using for lag compensation). */
+  viewTime(f: InputFrame): number;
   /** deterministic per-game random in [0,1) */
   rnd(): number;
 
@@ -35,6 +37,8 @@ export interface MinigameContext {
   setObject(index: number, on: boolean): void;
   isObjectOn(index: number): boolean;
   teleport(id: number, p: Vec3, yaw?: number): void;
+  /** synchronize the physics collider after directly changing a character's position */
+  sync(id: number): void;
   /** push a player: adds velocity and takes away control for `stun` seconds */
   knockback(id: number, vx: number, vy: number, vz: number, stun?: number): void;
   /**

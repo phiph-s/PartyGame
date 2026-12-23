@@ -15,7 +15,7 @@
 
 export type Glyph =
   | 'A' | 'B' | 'X' | 'Y' | 'LB' | 'RB' | 'LT' | 'RT' | 'Start' | 'Back'
-  | 'LS' | 'RS' | 'LSX' | 'LSY' | 'RSX' | 'DPad' | 'DLR' | 'DLeft' | 'DRight' | 'DUp' | 'DDown';
+  | 'LS' | 'RS' | 'LSC' | 'RSC' | 'LSX' | 'LSY' | 'RSX' | 'DPad' | 'DLR' | 'DLeft' | 'DRight' | 'DUp' | 'DDown';
 
 const FACE: Record<string, string> = { A: '#5fc142', B: '#e8473c', X: '#3a8fe6', Y: '#f3c12c' };
 const DARK = '#2b2f38', RIM = '#11141a', LIGHT = '#e9edf3';
@@ -33,6 +33,11 @@ function stick(side: 'L' | 'R', arrows: '' | 'x' | 'y') {
       ? `<path d="M1.2 12l3-2.6v5.2z" ${a}/><path d="M22.8 12l-3-2.6v5.2z" ${a}/>`
       : '';
   return svg(24, `<circle cx="12" cy="12" r="10.6" fill="${RIM}"/><circle cx="12" cy="12" r="8.2" fill="${DARK}" stroke="#4a505c" stroke-width="1.2"/>${arr}${label(12, 12.6, side + 'S', 8.6)}`);
+}
+
+function stickPress(side: 'L' | 'R') {
+  return svg(24, `<circle cx="12" cy="12" r="10.6" fill="${RIM}"/><circle cx="12" cy="12" r="8.2" fill="${DARK}" stroke="#4a505c" stroke-width="1.2"/>`
+    + `<path d="M12 22.6l3.2-3.6H8.8z" fill="#ffd34d"/>${label(12, 11.8, side + 'S', 8.2)}`);
 }
 
 function dpad(hi: ('l' | 'r' | 'u' | 'd')[]) {
@@ -56,7 +61,7 @@ export function glyphSvg(g: Glyph): string {
       s = svg(24, `<circle cx="12" cy="12" r="11" fill="${RIM}"/><circle cx="12" cy="12" r="9.4" fill="${DARK}"/>${label(12, 12.8, g, 12.5, FACE[g])}`);
       break;
     case 'LB': case 'RB':
-      s = svg(34, `<rect x="1" y="4" width="32" height="16" rx="${g === 'LB' ? '8 3' : '3 8'}" fill="${RIM}"/>`
+      s = svg(34, `<rect x="1" y="4" width="32" height="16" rx="${g === 'LB' ? 8 : 3}" ry="${g === 'LB' ? 3 : 8}" fill="${RIM}"/>`
         + `<rect x="2.6" y="5.6" width="28.8" height="12.8" rx="6" fill="${DARK}"/>${label(17, 12.4, g, 10.5)}`);
       break;
     case 'LT': case 'RT':
@@ -74,6 +79,8 @@ export function glyphSvg(g: Glyph): string {
       break;
     case 'LS': s = stick('L', ''); break;
     case 'RS': s = stick('R', ''); break;
+    case 'LSC': s = stickPress('L'); break;
+    case 'RSC': s = stickPress('R'); break;
     case 'LSX': s = stick('L', 'x'); break;
     case 'LSY': s = stick('L', 'y'); break;
     case 'RSX': s = stick('R', 'x'); break;
@@ -172,6 +179,8 @@ export function setHint(e: HTMLElement, text: string) {
 const BINDINGS: [string, string, string][] = [
   ['Laufen / Fahren', 'WASD', 'LS'],
   ['Umschauen / Zielen', 'Maus', 'RS'],
+  ['Sprinten', '2× W', 'LSC'],
+  ['Sneaken', 'Shift', 'RSC'],
   ['Springen / Driften', 'Leertaste', 'A'],
   ['Aktion / Schießen / Item', 'Linksklick / E', 'RT/RB/X'],
   ['Zweitaktion / Zielfernrohr', 'Rechtsklick', 'LT/LB'],

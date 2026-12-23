@@ -129,6 +129,8 @@ Regeln (Rezept zum Umbauen einer bestehenden View):
    rumpeln schon automatisch; `ctx.rumble` der geteilten View rüttelt alle lokalen Spieler.
    **Dauerfeuer**: `ctx.fireHeld()` (Maus links / RT / RB gehalten) und auf dem Server `BTN_HOLD` im Input-Frame;
    `BTN_FIRE` bleibt ein Druck-Impuls (Flanken). Waffen mit `auto: true` (MG) nutzen beides (guns.ts).
+   **Hitscan**: Inputs tragen die geschätzte Server-Zeit (`viewTick`). Die Shooter prüfen Ziele an ihrer
+   sichtbaren Position aus der Server-Historie (Interpolation + Netzwerk, max. 250 ms Rückverfolgung).
    **Tastenhinweise**: `info.controls` und `hud()`-Zeilen in Tastatur-Worten schreiben (WASD, Leertaste,
    Klick, Rechtsklick, Maus, W/S, A/D, Mausrad, 1/2) – sie werden automatisch zu Tasten-Kappen bzw.
    Xbox-Icons, je nach Gerät des Spielers. Eigene DOM-Hinweise: `renderHint('{Klick|RT}')` aus
@@ -165,7 +167,8 @@ Testen: `?free` → in der Konsole `addSeat()`, dann `seat(1).press('fire')`, `s
 - **Nur die eigenen drei Dateien pro Minigame ändern.** Framework-Bedarf → im Bericht nennen.
 - Texte auf **Deutsch**, kurz. `description`: Ziel in 1–2 Sätzen. `controls`: kurze Tastenliste.
 - `duration` 30–75 s. Muss mit **1 bis 8 Spielern** funktionieren (1 Spieler darf nicht sofort enden,
-  `survival` endet erst, wenn niemand mehr übrig ist).
+  `survival` endet erst, wenn niemand mehr übrig ist). Ausnahme: Team- oder Rollenspiele setzen
+  `info.minPlayers` (z.B. `tdm`, `ttt`: 4) und werden darunter weder zur Wahl gestellt noch gestartet.
 - Fair: Spawns gleichwertig, Zufall über `ctx.rnd()`.
 - Performance: keine Allokationen pro Frame in Hot-Paths wenn vermeidbar, Meshes einmal in `mount`
   bauen (Pools), `setState` klein halten.
@@ -185,7 +188,8 @@ Im Browser: `http://localhost:5173/?ws=3011` → in der Lobby als Host **M** (Mi
 
 ## Tipps aus den ersten 11 Minigames
 
-- **Bewegung**: max. 7,5 m/s, Sprunghöhe ~1,4 m, Sprungweite aus vollem Lauf ~4–5 m, Autostep 0,4 m.
+- **Bewegung**: Gehen 7 m/s, Sprinten (2× W, nur vorwärts) 10,5 m/s, Sneaken (Shift) 3,2 m/s.
+  Sprunghöhe ~1,4 m, Sprungweite aus vollem Gehen ~4 m (gesprintet weiter), Autostep 0,4 m.
   Spieler-Kapsel: Radius 0,4, Mitte 0,9 m über dem Boden, Augen 0,62 m über der Mitte.
 - `ctx.char(id)` liefert den **echten** Zustand: Für Spezialfälle (z.B. Geschwindigkeit nullen,
   `coyote`/`jumpBuffer` löschen, Sprungfeld = `vy` setzen) darf man ihn direkt ändern. Für Stöße

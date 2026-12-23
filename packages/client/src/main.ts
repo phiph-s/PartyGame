@@ -179,6 +179,7 @@ const seatWorld: SeatWorld = {
   get env() { return env; },
   get game() { return game; },
   get level() { return level; },
+  serverTick: () => remotes.serverTick(),
   posOf,
   setDieOwner: (id) => { dieOwner = id; },
 };
@@ -783,7 +784,7 @@ engine.runRenderLoop(() => {
     const rp = s.renderPos;
     views.set(s.myId, {
       x: rp.x, y: rp.y, z: rp.z, vx: st.vx, vy: st.vy, vz: st.vz, yaw: st.yaw, pitch: st.pitch,
-      grounded: st.grounded, connected: true, mode: st.mode, hd: st.hd, vc: st.vc, bt: st.bt,
+      grounded: st.grounded, sneak: st.sneak, connected: true, mode: st.mode, hd: st.hd, vc: st.vc, bt: st.bt,
     });
   }
   /** is this player's figure drawn at all (a local first-person player alone on screen: no) */

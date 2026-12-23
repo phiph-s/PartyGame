@@ -1,4 +1,5 @@
 import { setHint } from './glyphs.ts';
+import { setHudVisible } from './hud-transitions.ts';
 import type { PlayerInfo } from '@party/shared/protocol.ts';
 import type { NetStatus } from './net.ts';
 
@@ -14,20 +15,27 @@ export class Hud {
   private fpsAcc = 0;
   private fpsFrames = 0;
   private fps = 0;
+  private overlayShown = true;
 
   /** Pause/connect overlay; `leave` shows the "back to the menu" button. */
   showOverlay(title: string, hint: string, leave = false) {
     this.overlayTitle.textContent = title;
     setHint(this.overlayHint, hint);
     this.overlayLeave.hidden = !leave;
-    this.overlay.hidden = false;
+    this.overlayShown = true;
+    this.overlay.style.pointerEvents = '';
+    setHudVisible(this.overlay, true);
   }
   onLeave(fn: () => void) {
     this.overlayLeave.addEventListener('click', (e) => { e.stopPropagation(); fn(); });
   }
-  setStatsVisible(on: boolean) { this.stats.hidden = !on; }
-  hideOverlay() { this.overlay.hidden = true; }
-  get overlayVisible() { return !this.overlay.hidden; }
+  setStatsVisible(on: boolean) { setHudVisible(this.stats, on); }
+  hideOverlay() {
+    this.overlayShown = false;
+    this.overlay.style.pointerEvents = 'none';
+    setHudVisible(this.overlay, false);
+  }
+  get overlayVisible() { return this.overlayShown; }
   onOverlayClick(fn: () => void) { this.overlay.addEventListener('click', fn); }
 
   setRoster(players: PlayerInfo[], myId: number) {

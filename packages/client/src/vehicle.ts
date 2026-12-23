@@ -56,7 +56,11 @@ export class VehicleModel {
     const light = new StandardMaterial('vehLight', scene);
     light.emissiveColor = Color3.FromHexString(color);
     light.disableLighting = true;
-    this.mats = [mat, light];
+    const headMat = new StandardMaterial('vehHead', scene);
+    headMat.emissiveColor = Color3.White(); headMat.disableLighting = true;
+    const rearMat = new StandardMaterial('vehRear', scene);
+    rearMat.emissiveColor = Color3.FromHexString('#ff2f45'); rearMat.disableLighting = true;
+    this.mats = [mat, light, headMat, rearMat];
 
     this.root = new TransformNode('vehicle', scene);
     const body = new TransformNode('vehBody', scene);
@@ -93,17 +97,21 @@ export class VehicleModel {
     } else if (kind === VEH_TANK) {
       // compact toy tank (~1.2 x 1.5 m): close to the 0.4 m capsule so it doesn't sink into walls
       box(0.95, 0.4, 1.3, 0, 0.42, 0, mat);
-      box(0.8, 0.12, 0.3, 0, 0.6, 0.55, light); // glowing front plate: shows the hull direction from above
+      box(0.8, 0.12, 0.34, 0, 0.6, 0.55, light); // glowing front plate: shows the hull direction from above
+      box(0.2, 0.12, 0.08, 0.27, 0.47, 0.72, headMat); box(0.2, 0.12, 0.08, -0.27, 0.47, 0.72, headMat); // headlights
+      box(0.18, 0.1, 0.06, 0.28, 0.46, -0.68, rearMat); box(0.18, 0.1, 0.06, -0.28, 0.46, -0.68, rearMat); // rear lamps
       box(0.26, 0.4, 1.5, 0.6, 0.26, 0, darkMat!); box(0.26, 0.4, 1.5, -0.6, 0.26, 0, darkMat!); // tracks
       const tur = new TransformNode('turret', scene);
       tur.parent = this.root; tur.position.y = 0.72;
       this.turret = tur;
       const dome = MeshBuilder.CreateCylinder('vtur', { diameter: 0.8, height: 0.3, tessellation: 8 }, scene);
       dome.position.y = 0.12; dome.parent = tur; dome.material = mat; this.meshes.push(dome);
-      const barrel = MeshBuilder.CreateCylinder('vbar', { diameter: 0.17, height: 0.85, tessellation: 6 }, scene);
-      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.14, 0.6); barrel.parent = tur; barrel.material = darkMat!;
+      const barrel = MeshBuilder.CreateCylinder('vbar', { diameter: 0.17, height: 1.05, tessellation: 6 }, scene);
+      barrel.rotation.x = Math.PI / 2; barrel.position.set(0, 0.14, 0.72); barrel.parent = tur; barrel.material = darkMat!;
       this.meshes.push(barrel);
-      box(0.24, 0.1, 0.1, 0, 0.14, 1.02, light, tur); // muzzle light
+      box(0.24, 0.1, 0.1, 0, 0.14, 1.22, light, tur); // muzzle light
+      box(0.09, 0.03, 0.5, -0.15, 0.31, 0.18, headMat, tur).rotation.y = -0.55;
+      box(0.09, 0.03, 0.5, 0.15, 0.31, 0.18, headMat, tur).rotation.y = 0.55; // bright chevron points forward
       this.seat.position.set(0, 0.42, -0.42);
     } else if (kind === VEH_CYCLE) {
       box(0.5, 0.5, 2.3, 0, 0.55, 0, mat);

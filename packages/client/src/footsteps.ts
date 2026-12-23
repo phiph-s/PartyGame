@@ -6,7 +6,7 @@ import type { Audio, Sfx } from './audio.ts';
 export type Surface = 'grass' | 'stone' | 'wood' | 'sand' | 'water';
 
 const FOOT = CAPSULE_HALF_HEIGHT + CAPSULE_RADIUS;
-/** Distance between footfalls; at full run (7.5 m/s) that is ~3.4 steps per second. */
+/** Distance between footfalls; at walking speed (7 m/s) that is ~3.2 steps per second. */
 const STRIDE = 2.2;
 const SFX: Record<Surface, Sfx> = { grass: 'stepGrass', stone: 'stepStone', wood: 'stepWood', sand: 'stepSand', water: 'stepWater' };
 
@@ -47,9 +47,10 @@ export class Footsteps {
     this.audio = audio;
   }
 
-  update(id: number, p: { x: number; y: number; z: number }, v: { vx: number; vz: number; grounded: boolean; mode: number }, dt: number, own: boolean) {
+  update(id: number, p: { x: number; y: number; z: number }, v: { vx: number; vz: number; grounded: boolean; mode: number; sneak?: boolean }, dt: number, own: boolean) {
     const speed = Math.hypot(v.vx, v.vz);
-    if (!v.grounded || v.mode === MODE_SCRIPTED || speed < 0.8) {
+    // sneaking is silent for everyone else; you still hear your own steps, barely
+    if (!v.grounded || v.mode === MODE_SCRIPTED || speed < 0.8 || (v.sneak && !own)) {
       // first footfall comes quickly after starting to move again
       this.acc.set(id, STRIDE * 0.7);
       return;
@@ -60,7 +61,7 @@ export class Footsteps {
       const surf = surfaceAt(this.level, p.x, p.y - FOOT, p.z);
       this.audio.play(SFX[surf], {
         at: own ? undefined : p,
-        gain: (own ? 0.16 : 0.2) * Math.min(1, 0.5 + speed / 10),
+        gain: (own ? (v.sneak ? 0.04 : 0.16) : 0.2) * Math.min(1, 0.5 + speed / 10),
         pitch: 0.92 + Math.random() * 0.16,
       });
     }

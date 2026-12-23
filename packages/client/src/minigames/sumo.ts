@@ -120,7 +120,7 @@ export function createSumoView(): MinigameView {
           const pt = sc.playTime();
           const pc = SUMO.punch.cooldown - (pt - punchAt), dc = SUMO.dash.cooldown - (pt - dashAt);
           const punch = pc > 0 ? `Schlag ${pc.toFixed(1)} s` : 'Schlag bereit';
-          const dash = dc > 0 ? `Sprint ${dc.toFixed(1)} s` : 'Sprint bereit';
+          const dash = dc > 0 ? `Dash ${dc.toFixed(1)} s` : 'Dash bereit';
           return `${hitFlash > 0 ? 'Getroffen! · ' : ''}Noch ${alive} im Ring · ${punch} · ${dash}`;
         },
       };

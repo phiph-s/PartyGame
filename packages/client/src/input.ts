@@ -1,4 +1,4 @@
-import { BTN_ALT, BTN_FIRE, BTN_HOLD, BTN_JUMP } from '@party/shared/input.ts';
+import { BTN_ALT, BTN_FIRE, BTN_HOLD, BTN_JUMP, BTN_SNEAK, BTN_SPRINT } from '@party/shared/input.ts';
 
 /*
  * Input abstraction: physical devices -> gameplay actions.
@@ -99,17 +99,21 @@ export function noEdges(): Edges {
   return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, slotPad: false, nav: 0, confirm: false, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
 }
 
-const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump'> = {
+const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump' | 'sneak'> = {
   KeyW: 'fwd', ArrowUp: 'fwd',
   KeyS: 'back', ArrowDown: 'back',
   KeyA: 'left', ArrowLeft: 'left',
   KeyD: 'right', ArrowRight: 'right',
   Space: 'jump',
+  // no Ctrl: Ctrl+W would close the tab while sneaking forward. Sprint = double-tap forward.
+  ShiftLeft: 'sneak', ShiftRight: 'sneak',
 };
+/** a second forward press within this time starts sprinting (until forward is released) */
+const DOUBLE_TAP_MS = 300;
 
 const STICK_DEADZONE = 0.14;
 /** pad buttons (standard mapping) */
-const B_A = 0, B_B = 1, B_X = 2, B_Y = 3, B_LB = 4, B_RB = 5, B_LT = 6, B_RT = 7, B_BACK = 8, B_START = 9;
+const B_A = 0, B_B = 1, B_X = 2, B_Y = 3, B_LB = 4, B_RB = 5, B_LT = 6, B_RT = 7, B_BACK = 8, B_START = 9, B_LS = 10, B_RS = 11;
 const B_UP = 12, B_DOWN = 13, B_LEFT = 14, B_RIGHT = 15;
 const bit = (b: number) => 1 << b;
 
@@ -191,6 +195,8 @@ class PadCore {
     const [lx, ly] = radial(p.axes[0] ?? 0, p.axes[1] ?? 0, 1.0);
     if (lx || ly) { t.moveX = lx; t.moveY = -ly; }
     if (p.buttons[B_A]?.pressed) t.buttons |= BTN_JUMP;
+    if (p.buttons[B_LS]?.pressed) t.buttons |= BTN_SPRINT;
+    if (p.buttons[B_RS]?.pressed) t.buttons |= BTN_SNEAK;
   }
 }
 
@@ -230,6 +236,8 @@ export class Input implements InputSource {
   claimed: (index: number) => boolean = () => false;
   private canvas: HTMLCanvasElement;
   private wheelSteps = 0;
+  private sprint = false;
+  private lastFwdDown = -Infinity;
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -240,6 +248,11 @@ export class Input implements InputSource {
         if (this.enabled) {
           this.keyEdges.add(e.code);
           if (KEYMAP[e.code] === 'jump') this.core.jumpTicks = Math.max(this.core.jumpTicks, 6);
+          if (KEYMAP[e.code] === 'fwd') {
+            const now = performance.now();
+            if (now - this.lastFwdDown < DOUBLE_TAP_MS) this.sprint = true;
+            this.lastFwdDown = now;
+          }
         }
       }
       // switching to the keyboard only counts while it can actually play (pointer locked); a stray
@@ -247,8 +260,11 @@ export class Input implements InputSource {
       if (this.locked && KEYMAP[e.code]) this.padActive = false;
       if (KEYMAP[e.code]) this.usingPad = false;
     });
-    window.addEventListener('keyup', (e) => this.held.delete(e.code));
-    window.addEventListener('blur', () => { this.held.clear(); this.mouseButtons = 0; });
+    window.addEventListener('keyup', (e) => {
+      this.held.delete(e.code);
+      if (KEYMAP[e.code] === 'fwd' && ![...this.held].some((c) => KEYMAP[c] === 'fwd')) this.sprint = false;
+    });
+    window.addEventListener('blur', () => { this.held.clear(); this.mouseButtons = 0; this.sprint = false; });
     // Mouse input, lessons learned (Firefox + pointer lock):
     //  - Pointer events are unreliable here: a second button while one is held arrives as a
     //    "chorded" pointermove with bogus movementX/Y (camera jumped), and `buttons` on
@@ -286,7 +302,7 @@ export class Input implements InputSource {
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
     document.addEventListener('pointerlockchange', () => {
       this.locked = document.pointerLockElement === this.canvas;
-      if (!this.locked) { this.held.clear(); this.mouseButtons = 0; }
+      if (!this.locked) { this.held.clear(); this.mouseButtons = 0; this.sprint = false; }
     });
   }
 
@@ -406,7 +422,8 @@ export class Input implements InputSource {
     const t: TickInput = {
       moveX: h('right') - h('left'),
       moveY: h('fwd') - h('back'),
-      buttons: (h('jump') || c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0),
+      buttons: (h('jump') || c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0)
+        | (this.sprint && h('fwd') ? BTN_SPRINT : 0) | (h('sneak') ? BTN_SNEAK : 0),
     };
     if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
@@ -487,7 +504,7 @@ type EdgeName = Exclude<keyof Edges, 'slot' | 'nav' | 'wheel'>;
  */
 export class VirtualInput implements InputSource {
   private edges = noEdges();
-  private axes = { moveX: 0, moveY: 0, jump: 0, aim: 0, fire: 0, lookX: 0, lookY: 0 };
+  private axes = { moveX: 0, moveY: 0, jump: 0, aim: 0, fire: 0, sprint: 0, sneak: 0, lookX: 0, lookY: 0 };
   private jumpTicks = 0;
   private fire: Pulse = { pending: 0, on: 0, last: false };
   private alt: Pulse = { pending: 0, on: 0, last: false };
@@ -518,7 +535,8 @@ export class VirtualInput implements InputSource {
   sampleTick(): TickInput {
     const t = {
       moveX: this.axes.moveX, moveY: this.axes.moveY,
-      buttons: (this.axes.jump || this.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(this.fire) ? BTN_FIRE : 0) | (pulse(this.alt) ? BTN_ALT : 0) | (this.axes.fire > 0 ? BTN_HOLD : 0),
+      buttons: (this.axes.jump || this.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(this.fire) ? BTN_FIRE : 0) | (pulse(this.alt) ? BTN_ALT : 0) | (this.axes.fire > 0 ? BTN_HOLD : 0)
+        | (this.axes.sprint > 0 ? BTN_SPRINT : 0) | (this.axes.sneak > 0 ? BTN_SNEAK : 0),
     };
     if (this.jumpTicks > 0) this.jumpTicks--;
     return t;

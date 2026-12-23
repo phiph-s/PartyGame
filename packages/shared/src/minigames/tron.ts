@@ -8,9 +8,9 @@ import { ARENA_ORIGIN, type ArenaDef, type MinigameDef } from './types.ts';
 
 export const TRON = {
   /** border half size at the start / at the end of the shrink */
-  half0: 20, halfMin: 8,
+  half0: 16, halfMin: 7,
   shrinkStart: 22, shrinkEnd: 55,
-  floorHalf: 23,
+  floorHalf: 19,
   floorY: ARENA_ORIGIN.y + 0.3,
   trailH: 0.85,
   /** half thickness of the drawn wall */
@@ -28,7 +28,7 @@ export const TRON = {
   maxSeg: 6,
   boost: 0.9,
   boostCd: 5,
-  spawnR: 11,
+  spawnR: 8.5,
 } as const;
 
 /** border half size at play time t */

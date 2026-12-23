@@ -1,6 +1,6 @@
 import { Camera, UniversalCamera, Vector3, Viewport, type Mesh, type Scene } from '@babylonjs/core';
 import type { ItemId } from '@party/shared/items.ts';
-import { EYE_OFFSET } from '@party/shared/movement.ts';
+import { eyeHeight } from '@party/shared/movement.ts';
 import { createHeldItemModel, PIP_CAMERA_MASK, PIP_GUN_LAYER } from './rig.ts';
 import { damp } from '@party/shared/spring.ts';
 import type { RemoteView } from './remotes.ts';
@@ -75,7 +75,7 @@ export class PipCamera {
     this.targetId = id;
     // first person: their eye, their look direction (interpolated like their figure)
     const cam = this.camera;
-    cam.position.set(v.x, v.y + EYE_OFFSET, v.z);
+    cam.position.set(v.x, v.y + eyeHeight(v), v.z);
     cam.rotation.set(v.pitch, v.yaw, 0);
     // held item + aim-down-sights
     const item = aim?.item ?? null;

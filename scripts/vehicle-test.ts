@@ -1,7 +1,7 @@
 // Headless check of the vehicle sim (kart / tank / cycle) on a flat floor.
 import RAPIER from '@dimforge/rapier3d-compat';
 import { initPhysics } from '@party/shared/level.ts';
-import { createCharacterBody, isDrifting, MODE_VEHICLE, newCharState, stepCharacter, vehicleSpeed, VEH_CYCLE, VEH_KART, VEH_TANK } from '@party/shared/movement.ts';
+import { createCharacterBody, isDrifting, MODE_VEHICLE, newCharState, stepCharacter, vehicleSpeed, VEHICLES, VEH_CYCLE, VEH_KART, VEH_TANK } from '@party/shared/movement.ts';
 import { BTN_JUMP, quantizeInput } from '@party/shared/input.ts';
 import { TICK_DT } from '@party/shared/constants.ts';
 
@@ -31,7 +31,7 @@ function drive(kind: number, plan: (t: number) => { x: number; y: number; jump?:
 
 console.log('kart');
 let r = drive(VEH_KART, () => ({ x: 0, y: 1 }), 240);
-check(r.maxSpeed > 20 && r.maxSpeed < 23, `top speed ${r.maxSpeed.toFixed(1)} (~22)`);
+check(r.maxSpeed > 25 && r.maxSpeed < 28, `top speed ${r.maxSpeed.toFixed(1)} (~27)`);
 check(Math.abs(r.s.px) < 0.05 && r.s.pz > 50, `straight line z=${r.s.pz.toFixed(1)} x=${r.s.px.toFixed(3)}`);
 r = drive(VEH_KART, (t) => ({ x: t > 120 && t <= 150 ? 1 : 0, y: 1 }), 240);
 check(r.s.hd > 0.8 && r.s.hd < 1.3 && r.s.px > 5, `steers right: heading ${r.s.hd.toFixed(2)}, x=${r.s.px.toFixed(1)}`);
@@ -43,13 +43,16 @@ check(vehicleSpeed(r.s) < -5, `reverses ${vehicleSpeed(r.s).toFixed(1)}`);
 r = drive(VEH_KART, (t) => ({ x: t >= 120 && t < 216 ? 1 : 0, y: 1, jump: t >= 120 && t < 216 }), 222);
 check(r.drifted, 'drift engaged');
 check(r.s.bt > 0.9, `mini-turbo after a long drift: ${r.s.bt.toFixed(2)} s`);
+// holding the drift button on a straight must not charge or grant a turbo
+r = drive(VEH_KART, () => ({ x: 0, y: 1, jump: true }), 240);
+check(!r.drifted && r.s.jumpBuffer === 0 && r.s.bt === 0, 'straight-line drift button gives no charge or boost');
 
 // clean corner at full lock and full speed: keeps (nearly) all of its speed
 r = drive(VEH_KART, (t) => ({ x: t >= 240 ? 1 : 0, y: 1 }), 420);
-check(vehicleSpeed(r.s) > 19.5, `full-lock corner holds speed: ${vehicleSpeed(r.s).toFixed(1)} m/s`);
+check(vehicleSpeed(r.s) > 23.5, `full-lock corner holds speed: ${vehicleSpeed(r.s).toFixed(1)} m/s`);
 // half lock: practically no loss
 r = drive(VEH_KART, (t) => ({ x: t >= 240 ? 0.5 : 0, y: 1 }), 420);
-check(vehicleSpeed(r.s) > 21, `half-lock corner: ${vehicleSpeed(r.s).toFixed(1)} m/s`);
+check(vehicleSpeed(r.s) > 25, `half-lock corner: ${vehicleSpeed(r.s).toFixed(1)} m/s`);
 // a key tap steers less than holding it (steering eases in)
 const tap = drive(VEH_KART, (t) => ({ x: t >= 120 && t < 123 ? 1 : 0, y: 1 }), 130).s.hd;
 const hold = drive(VEH_KART, (t) => ({ x: t >= 120 && t < 150 ? 1 : 0, y: 1 }), 160).s.hd;
@@ -70,7 +73,7 @@ check(tap > 0 && tap < 0.06 && hold > 0.6, `tap ${tap.toFixed(3)} rad vs hold ${
   let worst = 0;
   for (let i = 1; i < speeds.length; i++) worst = Math.min(worst, speeds[i] - speeds[i - 1]);
   check(worst > -0.15, `no speed cliff after a boost (worst drop per tick ${worst.toFixed(3)})`);
-  const t90 = speeds.findIndex((v) => v > 22 * 0.9);
+  const t90 = speeds.findIndex((v) => v > VEHICLES[VEH_KART].maxSpeed * 0.9);
   check(t90 > 40 && t90 < 110, `0 -> 90 % in ${(t90 / 60).toFixed(2)} s`);
 }
 
@@ -89,9 +92,9 @@ check(r.maxSpeed <= 5.01 && r.s.pz > 8, `slow: ${r.maxSpeed.toFixed(1)} m/s`);
 
 console.log('cycle');
 r = drive(VEH_CYCLE, () => ({ x: 0, y: 0 }), 120);
-check(Math.abs(vehicleSpeed(r.s) - 13) < 0.1, `cruises without throttle: ${vehicleSpeed(r.s).toFixed(1)}`);
+check(Math.abs(vehicleSpeed(r.s) - VEHICLES[VEH_CYCLE].cruise) < 0.1, `cruises without throttle: ${vehicleSpeed(r.s).toFixed(1)}`);
 r = drive(VEH_CYCLE, (t) => ({ x: t < 30 ? 1 : 0, y: 0 }), 120);
-check(Math.abs(r.s.hd - 1.55) < 0.1, `90° turn in ~0.5 s: heading ${r.s.hd.toFixed(2)}`);
+check(Math.abs(r.s.hd - VEHICLES[VEH_CYCLE].steer * 0.5) < 0.1, `turn rate ${r.s.hd.toFixed(2)} rad after 0.5 s`);
 
 console.log('determinism');
 const a = drive(VEH_KART, (t) => ({ x: Math.sin(t * 0.05), y: 1, jump: t % 90 > 50 }), 300).s;

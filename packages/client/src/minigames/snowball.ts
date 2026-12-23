@@ -1,5 +1,5 @@
 import { Color3, Mesh, MeshBuilder, StandardMaterial, Vector3 } from '@babylonjs/core';
-import { rayCapsule, type Vec3 } from '@party/shared/items.ts';
+import { rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { CAPSULE_RADIUS } from '@party/shared/movement.ts';
 import { SNOW, snowPiles, snowPos, snowVelocity, type SnowThrow } from '@party/shared/minigames/snowball.ts';
 import type { MinigameView, SeatContext, SeatView } from './types.ts';
@@ -217,7 +217,7 @@ export function createSnowballView(): MinigameView {
             if (pid === ball.id || out.includes(pid)) continue;
             const pp = ctx.posOf(pid);
             if (!pp) continue;
-            const s = rayCapsule(o, dirV, pp, CAPSULE_RADIUS + SNOW.ballRadius);
+            const s = rayCharacter(o, dirV, pp, !!(pp as { sneak?: boolean }).sneak, CAPSULE_RADIUS + SNOW.ballRadius);
             if (s >= 0 && s <= len && s < best) { best = s; body = true; }
           }
           if (best <= len + SNOW.ballRadius && (body || hit)) {

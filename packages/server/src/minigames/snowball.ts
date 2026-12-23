@@ -1,6 +1,6 @@
 import { BTN_FIRE } from '@party/shared/input.ts';
-import { rayCapsule, type Vec3 } from '@party/shared/items.ts';
-import { CAPSULE_RADIUS, EYE_OFFSET } from '@party/shared/movement.ts';
+import { rayCharacter, type Vec3 } from '@party/shared/items.ts';
+import { CAPSULE_RADIUS, eyeHeight } from '@party/shared/movement.ts';
 import { SNOW, snowPiles, snowPos, snowVelocity, type SnowThrow } from '@party/shared/minigames/snowball.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
 
@@ -109,7 +109,7 @@ export function createSnowball(): MinigameServer {
             if (id === ball.id) continue;
             const c = ctx.char(id);
             if (!c) continue;
-            const s = rayCapsule(o, dir, { x: c.px, y: c.py, z: c.pz }, CAPSULE_RADIUS + SNOW.ballRadius);
+            const s = rayCharacter(o, dir, { x: c.px, y: c.py, z: c.pz }, c.sneak, CAPSULE_RADIUS + SNOW.ballRadius);
             if (s >= 0 && s <= len && s < best) { best = s; victim = id; }
           }
           if (victim >= 0 || best < len + SNOW.ballRadius) {
@@ -154,7 +154,7 @@ export function createSnowball(): MinigameServer {
       const v = snowVelocity(f.yaw, f.pitch);
       const cp = Math.cos(f.pitch);
       // start a little in front of the eye (not inside walls we are pressed against)
-      const eye = { x: c.px, y: c.py + EYE_OFFSET, z: c.pz };
+      const eye = { x: c.px, y: c.py + eyeHeight(c), z: c.pz };
       const fd = { x: Math.sin(f.yaw) * cp, y: -Math.sin(f.pitch), z: Math.cos(f.yaw) * cp };
       const fwd = Math.max(0, Math.min(0.45, ctx.blockedDistance(eye, fd, 0.6) - 0.15));
       const o: [number, number, number] = [r3(eye.x + fd.x * fwd), r3(eye.y - 0.12 + fd.y * fwd), r3(eye.z + fd.z * fwd)];

@@ -8,7 +8,7 @@ export type Sfx =
   | 'diceHit' | 'diceThrow' | 'reveal' | 'hop' | 'land' | 'coin' | 'coinLoss'
   | 'damage' | 'heal' | 'trophy' | 'death' | 'turn' | 'turnOther' | 'round' | 'click' | 'select'
   | 'stepGrass' | 'stepStone' | 'stepWood' | 'stepSand' | 'stepWater'
-  | 'shotgun' | 'rifle' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker'
+  | 'shotgun' | 'rifle' | 'mg' | 'magnet' | 'itemGet' | 'buy' | 'trapSet' | 'trapHit' | 'equip' | 'hitMarker'
   | 'grenadeThrow' | 'explosion' | 'meteorFall' | 'boomerang' | 'swap' | 'warp' | 'tornado' | 'shieldUp' | 'shieldDown' | 'shieldHit'
   | 'itemSteal' | 'turbo' | 'specialGet' | 'fizzle' | 'tripleDice' | 'tick';
 
@@ -182,6 +182,16 @@ export class Audio {
         noise(0.02, 0.4, 0.35, 700, 0.6, 'lowpass');
         tone('sine', 180, 60, 0, 0.15, 0.4);
         break;
+      case 'mg': { // layered burst: weight, mechanism, muzzle pressure; small variation per shot
+        const jitter = Math.random();
+        tone('sine', 128 + jitter * 16, 42 + jitter * 8, 0, 0.13, 0.72); // deep punch
+        noise(0.002 + jitter * 0.006, 0.024, 0.16, 1650 + jitter * 350, 2.2); // damped bolt click
+        noise(0.014 + jitter * 0.006, 0.018, 0.09, 2350, 2.8);
+        noise(0, 0.095, 0.58, 880 + jitter * 180, 0.55, 'lowpass'); // muzzle pressure
+        noise(0.018, 0.045, 0.12, 3100, 1.1, 'highpass');
+        tone('triangle', 96, 58, 0.018, 0.09, 0.22); // short body resonance
+        break;
+      }
       case 'magnet': // electric zap sweep
         tone('sawtooth', 1400, 220, 0, 0.3, 0.18);
         tone('sine', 300, 900, 0.05, 0.25, 0.25);

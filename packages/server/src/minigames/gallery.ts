@@ -1,5 +1,5 @@
 import { BTN_FIRE } from '@party/shared/input.ts';
-import { EYE_OFFSET } from '@party/shared/movement.ts';
+import { eyeHeight } from '@party/shared/movement.ts';
 import { gallery, GALLERY, KIND_GOLD, KIND_NORMAL, KIND_RED, targetRadius, targetX, targetY, targetZ, type TargetWire } from '@party/shared/minigames/gallery.ts';
 import type { MinigameContext, MinigameServer } from './types.ts';
 
@@ -92,7 +92,7 @@ export function createGallery(): MinigameServer {
       if (!c) return;
       const cp = Math.cos(f.pitch);
       const d = { x: Math.sin(f.yaw) * cp, y: -Math.sin(f.pitch), z: Math.cos(f.yaw) * cp };
-      const o = { x: c.px, y: c.py + EYE_OFFSET, z: c.pz };
+      const o = { x: c.px, y: c.py + eyeHeight(c), z: c.pz };
       let best = -1, bestS = Infinity;
       for (let i = 0; i < active.length; i++) {
         const w = active[i];

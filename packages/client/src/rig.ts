@@ -1,6 +1,6 @@
 import { Camera, Color3, Mesh, MeshBuilder, StandardMaterial, TransformNode, UniversalCamera, Vector3, VertexBuffer, type Scene } from '@babylonjs/core';
 import type { ItemId } from '@party/shared/items.ts';
-import { EYE_OFFSET, MOVE, type CharState } from '@party/shared/movement.ts';
+import { EYE_OFFSET, MOVE, SNEAK_EYE_DROP, type CharState } from '@party/shared/movement.ts';
 import { damp, Spring } from '@party/shared/spring.ts';
 import { createDieMesh } from './world/dice.ts';
 
@@ -120,6 +120,8 @@ export class FirstPersonRig {
   private punchSide = 0;
   private air = new Spring(4, 0.6);
   private phase = 0;
+  private runAmount = 0;
+  private crouch = 0;
   private roll = 0;
   private fovKick = 0;
   private heldDie: Mesh;
@@ -261,14 +263,17 @@ export class FirstPersonRig {
 
   update(dt: number, pos: { x: number; y: number; z: number }, s: CharState, yaw: number, pitch: number, look: { yaw: number; pitch: number }) {
     const speed = Math.hypot(s.vx, s.vz);
-    const run = s.grounded ? Math.min(1, speed / MOVE.maxSpeed) : 0;
+    const runTarget = s.grounded ? Math.min(1, speed / MOVE.walkSpeed) : 0;
+    this.runAmount = damp(this.runAmount, runTarget, 10, dt);
+    const run = this.runAmount;
     if (run > 0.05) this.phase += dt * (6 + run * 5.5);
 
     const dip = this.dip.update(dt);
-    const bobY = Math.abs(Math.sin(this.phase)) * 0.035 * run;
+    const bobY = Math.abs(Math.sin(this.phase)) * 0.014 * run;
 
+    this.crouch = damp(this.crouch, s.sneak ? 1 : 0, 12, dt);
     const cam = this.camera;
-    cam.position.set(pos.x, pos.y + EYE_OFFSET + dip * 0.12 + bobY, pos.z);
+    cam.position.set(pos.x, pos.y + EYE_OFFSET - this.crouch * SNEAK_EYE_DROP + dip * 0.12 + bobY, pos.z);
 
     // strafe roll: tiny, but sells momentum
     const side = s.vx * Math.cos(yaw) - s.vz * Math.sin(yaw);

@@ -29,6 +29,8 @@ export const GUN = {
   switchTime: 0.28,
   /** hit point higher than capsule center + headY = headshot */
   headY: 0.2,
+  /** lag compensation never rewinds further than this (seconds) */
+  maxRewind: 0.25,
 } as const;
 
 export const RIFLE: WeaponDef = { cooldown: 0.42, range: 120, pellets: 1, spread: 0, body: 26, head: 45, falloffStart: 999, falloffMin: 1 };

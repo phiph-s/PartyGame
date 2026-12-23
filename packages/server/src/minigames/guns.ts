@@ -1,6 +1,7 @@
+import { INTERP_DELAY_TICKS, TICK_DT } from '@party/shared/constants.ts';
 import { BTN_FIRE, BTN_HOLD, type InputFrame } from '@party/shared/input.ts';
-import { coneDir, rayCapsule, type Vec3 } from '@party/shared/items.ts';
-import { EYE_OFFSET, MODE_FREE, MODE_SCRIPTED } from '@party/shared/movement.ts';
+import { coneDir, headLine, rayCharacter, type Vec3 } from '@party/shared/items.ts';
+import { eyeHeight, MODE_FREE, MODE_SCRIPTED } from '@party/shared/movement.ts';
 import { GUN, falloff, type WeaponDef } from '@party/shared/minigames/guns.ts';
 import type { MinigameContext } from './types.ts';
 
@@ -10,6 +11,8 @@ import type { MinigameContext } from './types.ts';
  *   (keys 1/2, D-pad), with a short switch delay
  * - shots skip the shooter, dead players and whoever `canHit` rejects (teammates), blocked by the
  *   arena; head = hit point higher than capsule center + GUN.headY; per-weapon falloff
+ * - bounded lag compensation: shooter at `viewTime(input)`, targets an additional interpolation delay
+ *   earlier, all positions interpolated from authoritative history (never beyond GUN.maxRewind)
  * - respawn mode (`respawn` seconds): frozen in place (MODE_SCRIPTED, clients play the death anim),
  *   then teleported to `spawn()` with spawn protection (ends early when you shoot)
  * - no respawn (`respawn: null`): the player stays dead, the game decides (TTT eliminates in onKill)
@@ -23,6 +26,9 @@ import type { MinigameContext } from './types.ts';
  *         { k:'k', by?, v, hd, w, p:[x,y,z] } kill · { k:'sp', id } respawn
  *         private: { k:'hm', v, d, hd, x,y,z } · { k:'kc', v, hd } · { k:'kb', by }
  */
+
+interface PosState extends Vec3 { sneak: boolean }
+interface PastPos extends PosState { t: number }
 
 export interface GunPlayer {
   hp: number;
@@ -70,6 +76,7 @@ export class Guns {
   private ended = false;
   private fwd: Vec3 = { x: 0, y: 0, z: 0 };
   private cap: Vec3 = { x: 0, y: 0, z: 0 };
+  private history = new Map<number, PastPos[]>();
 
   readonly rules: GunRules;
 
@@ -88,9 +95,36 @@ export class Guns {
       });
       if (this.rules.stats) ctx.setScore(id, 0);
     }
+    this.recordHistory(ctx);
     this.dirty = true;
   }
 
+  private recordHistory(ctx: MinigameContext) {
+    for (const id of this.ps.keys()) {
+      const c = ctx.char(id);
+      if (!c) continue;
+      const h = this.history.get(id) ?? [];
+      h.push({ t: ctx.time, x: c.px, y: c.py, z: c.pz, sneak: c.sneak });
+      while (h.length > 2 && h[0].t < ctx.time - GUN.maxRewind - 0.1) h.shift();
+      this.history.set(id, h);
+    }
+  }
+
+  /** Interpolated authoritative position at a past game time; teleports are not interpolated across. */
+  private positionAt(ctx: MinigameContext, id: number, time: number): PosState | null {
+    const h = this.history.get(id);
+    if (!h?.length) return null;
+    if (time <= h[0].t) return h[0];
+    for (let i = 1; i < h.length; i++) {
+      const b = h[i];
+      if (b.t < time) continue;
+      const a = h[i - 1];
+      const jump = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) > 4;
+      const u = jump || b.t <= a.t ? 1 : Math.max(0, Math.min(1, (time - a.t) / (b.t - a.t)));
+      return { x: a.x + (b.x - a.x) * u, y: a.y + (b.y - a.y) * u, z: a.z + (b.z - a.z) * u, sneak: u < 0.5 ? a.sneak : b.sneak };
+    }
+    return h[h.length - 1];
+  }
   /** dead right now (waiting for the respawn, gone for good, or out) */
   isDead(ctx: MinigameContext, id: number): boolean {
     const s = this.ps.get(id);
@@ -134,6 +168,7 @@ export class Guns {
       this.ended = true;
       this.unfreezeAll(ctx);
     }
+    this.recordHistory(ctx);
   }
 
   unfreezeAll(ctx: MinigameContext) {
@@ -157,7 +192,7 @@ export class Guns {
     // the press tolerance covers client/server clock jitter; held auto fire keeps the exact rate
     if (t - s.lastShot < wd.cooldown - (press && !wd.auto ? 0.06 : 0.005)) return;
     if (this.rules.canFire && !this.rules.canFire(ctx, id)) return;
-    this.fire(ctx, id, s, f.yaw, f.pitch);
+    this.fire(ctx, id, s, f);
   }
 
   /** view message { w: slot }: switch weapons (validated) */
@@ -221,15 +256,22 @@ export class Guns {
     return this.rules.spawn?.(ctx, id).p ?? ctx.arena.spawns[0];
   }
 
-  private fire(ctx: MinigameContext, id: number, s: GunPlayer, yaw: number, pitch: number) {
+  private fire(ctx: MinigameContext, id: number, s: GunPlayer, f: InputFrame) {
     const c = ctx.char(id);
     if (!c) return;
+    const { yaw, pitch } = f;
     const wd = this.rules.weapon(s.weapon);
     s.lastShot = ctx.time;
     if (s.protectUntil > ctx.time) { s.protectUntil = 0; this.dirty = true; }
     const cp = Math.cos(pitch), fwd = this.fwd, cap = this.cap;
     fwd.x = Math.sin(yaw) * cp; fwd.y = -Math.sin(pitch); fwd.z = Math.cos(yaw) * cp;
-    const o = { x: c.px, y: c.py + EYE_OFFSET, z: c.pz };
+    // Shoot where the shooter was at the input's estimated server tick; targets are rewound by the
+    // additional remote interpolation delay. Everything is clamped and comes from server history.
+    const rawTime = ctx.viewTime(f);
+    const shotTime = Math.max(ctx.time - GUN.maxRewind, Math.min(ctx.time, rawTime));
+    const targetTime = Math.max(ctx.time - GUN.maxRewind, shotTime - INTERP_DELAY_TICKS * TICK_DT);
+    const sp = this.positionAt(ctx, id, shotTime) ?? { x: c.px, y: c.py, z: c.pz, sneak: c.sneak };
+    const o = { x: sp.x, y: sp.y + eyeHeight(sp), z: sp.z };
     const dmg = new Map<number, { d: number; head: boolean; x: number; y: number; z: number }>();
     const rays: number[][] = [];
     for (let i = 0; i < wd.pellets; i++) {
@@ -239,15 +281,17 @@ export class Guns {
         if (vid === id || this.isDead(ctx, vid) || (this.rules.canHit && !this.rules.canHit(id, vid))) continue;
         const vc = ctx.char(vid);
         if (!vc) continue;
-        cap.x = vc.px; cap.y = vc.py; cap.z = vc.pz;
-        const t = rayCapsule(o, d, cap);
+        const vp = this.positionAt(ctx, vid, targetTime) ?? { x: vc.px, y: vc.py, z: vc.pz, sneak: vc.sneak };
+        cap.x = vp.x; cap.y = vp.y; cap.z = vp.z;
+        const t = rayCharacter(o, d, cap, vp.sneak);
         if (t >= 0 && t < best) { best = t; hit = vid; }
       }
       rays.push([r3(d.x), r3(d.y), r3(d.z), Math.round(best * 100) / 100]);
       if (hit < 0) continue;
       const vc = ctx.char(hit)!;
+      const vp = this.positionAt(ctx, hit, targetTime) ?? { x: vc.px, y: vc.py, z: vc.pz, sneak: vc.sneak };
       const hy = o.y + d.y * best;
-      const head = hy > vc.py + GUN.headY;
+      const head = hy > vp.y + headLine(GUN.headY, vp.sneak);
       const amount = (head ? wd.head : wd.body) * falloff(wd, best);
       const e = dmg.get(hit);
       if (e) { e.d += amount; e.head ||= head; }

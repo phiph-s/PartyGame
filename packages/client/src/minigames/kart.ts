@@ -10,7 +10,7 @@ import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 import type { CharState } from '@party/shared/movement.ts';
 
 interface KState { p: number[]; b: number; o: number[]; r: number[] }
-interface Ev { k: string; id?: number; i?: number; it?: number; n?: number; place?: number; by?: number; x?: number; y?: number; z?: number; dx?: number; dz?: number }
+interface Ev { k: string; id?: number; i?: number; it?: number; n?: number; place?: number; by?: number; a?: number; b?: number; p?: number; x?: number; y?: number; z?: number; dx?: number; dz?: number }
 interface RocketV { mesh: Mesh; i: number; x: number; y: number; z: number; dx: number; dz: number; sx: number; sy: number; sz: number; st: number; live: boolean; trail: number }
 
 const ROCKET_SPEED = 42;
@@ -342,6 +342,12 @@ export function createKartView(): MinigameView {
           if (at) ctx.effects.confetti(at);
           if (remote) ctx.audio.play('reveal', { gain: 0.4, pitch: 0.75 });
           break;
+        case 'bump': {
+          const p = { x: ev.x ?? 0, y: ev.y ?? 0, z: ev.z ?? 0 };
+          ctx.audio.play('land', { at: p, gain: 0.25 + Math.min(0.45, (ev.p ?? 0) * 0.06), pitch: 1.25 });
+          for (let k = 0; k < 4; k++) ctx.effects.spawn('spark', p, { x: (Math.random() - 0.5) * 3, y: 1 + Math.random() * 2, z: (Math.random() - 0.5) * 3 }, 0.08, 0.25, 5, 2);
+          break;
+        }
       }
     },
 
@@ -458,6 +464,9 @@ export function createKartView(): MinigameView {
             case 'fin':
               if (ev.id !== undefined) finished.add(ev.id);
               if (me) { fin = true; sc.audio.play('trophy', { gain: 0.8, pitch: 0.8 }); sc.rumble(0.6, 0.6, 400); popup(`ZIEL! · ${ev.place}. Platz`, 4, true); }
+              break;
+            case 'bump':
+              if (ev.a === sc.myId || ev.b === sc.myId) sc.rumble(Math.min(0.65, 0.18 + (ev.p ?? 0) * 0.05), 0.35, 110);
               break;
           }
         },

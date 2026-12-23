@@ -177,7 +177,7 @@ export class Figure {
     const fwd = v.vx * sin + v.vz * cos;
     const side = v.vx * cos - v.vz * sin;
     const speed = inVeh ? 0 : Math.hypot(v.vx, v.vz); // seated: no running animation
-    const run = Math.min(1, speed / MOVE.maxSpeed);
+    const run = Math.min(1, speed / MOVE.walkSpeed);
 
     // landing squash / takeoff stretch
     if (v.grounded && !this.wasGrounded) this.squash.impulse(Math.min(9, Math.max(2, -this.lastVy * 0.45)));
@@ -197,11 +197,13 @@ export class Figure {
     if (v.grounded && speed > 0.3) this.phase += dt * (4 + run * 6);
     else this.phase = damp(this.phase, Math.round(this.phase / Math.PI) * Math.PI, 12, dt);
     const s = Math.sin(this.phase);
-    const bob = v.grounded ? Math.abs(s) * 0.12 * run : 0;
+    this.crouch = damp(this.crouch, v.sneak && !inVeh && this.deadT < 0 ? 1 : 0, 12, dt);
+    const bob = v.grounded ? Math.abs(s) * 0.12 * run * (1 - 0.6 * this.crouch) : 0;
 
     const sy = Math.max(0.6, 1 - sq * 0.09);
     const sxz = 1 + (1 - sy) * 0.6;
-    this.pivot.scaling.set(sxz, sy, sxz);
+    this.pivot.scaling.set(sxz, sy * (1 - 0.28 * this.crouch), sxz);
+    this.pivot.rotation.x += 0.25 * this.crouch;
     this.pivot.position.y = bob;
 
     const swing = s * 0.32 * run;
@@ -237,7 +239,7 @@ export class Figure {
     const glow = Math.max(this.flash, this.targeted ? 0.35 + Math.sin(performance.now() / 90) * 0.1 : 0);
     this.mat.emissiveColor.set(glow, glow * 0.15, glow * 0.15);
     this.tag.scaling.setAll(this.targeted ? 1.3 : 1);
-    this.tag.position.set(v.x, v.y - FOOT_OFFSET + 2.05 + this.pivot.position.y, v.z);
+    this.tag.position.set(v.x, v.y - FOOT_OFFSET + 2.05 + this.pivot.position.y - 0.4 * this.crouch, v.z);
     this.tagMat.alpha = v.connected ? 1 : 0.5;
   }
 
@@ -255,6 +257,7 @@ export class Figure {
   private seatHidden = 0;
   private mask = 0x0fffffff;
   private maskCheck = 0;
+  private crouch = 0;
 
   /** Hide this figure in the PiP (it is the person the PiP looks out of). */
   setPipHidden(on: boolean) { this.pipHidden = on; this.applyMask(); }

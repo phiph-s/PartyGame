@@ -108,9 +108,10 @@ export const tdm: MinigameDef = {
     id: 'tdm',
     name: 'Teamkampf',
     icon: '🔫',
-    description: 'Rot gegen Blau! Erledige Gegner für dein Team – das erste Team mit genug Abschüssen gewinnt. Jede Runde mit Spezialmodus.',
+    description: 'Ab 4 Spielern: Rot gegen Blau! Erledige Gegner für dein Team – das erste Team mit genug Abschüssen gewinnt. Jede Runde mit Spezialmodus.',
     controls: GUN_CONTROLS,
     duration: 75,
+    minPlayers: 4,
   },
 
   buildArena(seed: number): ArenaDef {

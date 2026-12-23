@@ -5,7 +5,7 @@ import { TILE_RADIUS } from '@party/shared/board.ts';
 import { PLAYER_COLORS, TICK_DT } from '@party/shared/constants.ts';
 import { makeThrow, RULES, type GameView } from '@party/shared/game.ts';
 import { quantizeInput } from '@party/shared/input.ts';
-import { grenadeDamage, itemRange, ITEMS, ITEM_RULES, magnetSteal, rayCapsule, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
+import { grenadeDamage, itemRange, ITEMS, ITEM_RULES, magnetSteal, rayCharacter, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
 import { levelSpawn, type Level } from '@party/shared/level.ts';
 import { MAPS } from '@party/shared/maps/index.ts';
 import { MINIGAMES } from '@party/shared/minigames/index.ts';
@@ -48,6 +48,8 @@ export interface SeatWorld {
   readonly level: Level;
   readonly views: Map<number, RemoteView>;
   readonly canvas: HTMLCanvasElement;
+  /** estimated current server tick, shared with remote interpolation */
+  serverTick(): number;
   posOf(id: number): Vec3 | undefined;
   /** the die was thrown locally by `id` (shared dice owner for the reveal) */
   setDieOwner(id: number): void;
@@ -309,7 +311,7 @@ export class Seat {
     // a minigame may aim for us (top-down cursor): override the yaw that goes into the input
     const aimYaw = w.minigames.aimYaw(this.index, { pos: this.renderPos, state: me.state, yaw: this.yaw, pitch: this.pitch, dt, dYaw: look.yaw, dPitch: look.pitch });
     while (this.acc >= TICK_DT && n++ < 8) {
-      const f = quantizeInput({ seq: ++this.seq, ...this.input.sampleTick(), yaw: aimYaw ?? this.yaw, pitch: this.pitch });
+      const f = quantizeInput({ seq: ++this.seq, ...this.input.sampleTick(), yaw: aimYaw ?? this.yaw, pitch: this.pitch, viewTick: Math.round(w.serverTick()) });
       opts.onTick?.(f.buttons);
       const wasGrounded = me.state.grounded, vy = me.state.vy, hv = Math.hypot(me.state.vx, me.state.vz);
       me.tick(f);
@@ -551,7 +553,7 @@ export class Seat {
         for (const [id, v] of w.views) {
           if (id === myId || !game?.players.some((p) => p.id === id)) continue;
           const pad = item === 'shotgun' ? Math.hypot(v.x - o.x, v.z - o.z) * Math.tan(ITEM_RULES.shotgun.spreadRad) * 0.7 : 0;
-          const t = rayCapsule(o, d, v, 0.4 + pad);
+          const t = rayCharacter(o, d, v, v.sneak, 0.4 + pad);
           if (t >= 0 && t < best) { best = t; this.aimTarget = id; }
         }
         if (item === 'shotgun') cls = 'spread';
@@ -570,7 +572,7 @@ export class Seat {
         if (item === 'boomerang') {
           // pierces: everyone along the line until the wall
           const bw = ITEM_RULES.boomerang.width + 0.4;
-          const n = [...w.views].filter(([id, v]) => id !== myId && game?.players.some((p) => p.id === id) && (() => { const t = rayCapsule(o, d, v, bw); return t >= 0 && t <= wall; })()).length;
+          const n = [...w.views].filter(([id, v]) => id !== myId && game?.players.some((p) => p.id === id) && (() => { const t = rayCharacter(o, d, v, v.sneak, bw); return t >= 0 && t <= wall; })()).length;
           info = n ? `🪃 ${n} ${n === 1 ? 'Ziel' : 'Ziele'} · je ${ITEM_RULES.boomerang.steal * 2} 🪙` : `🪃 Niemand in der Flugbahn (${Math.round(wall)} m)`;
           if (n) cls += ' target';
         }

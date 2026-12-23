@@ -1,6 +1,6 @@
 import { TICK_DT } from '@party/shared/constants.ts';
 import type { InputFrame } from '@party/shared/input.ts';
-import { rayCapsule, type Vec3 } from '@party/shared/items.ts';
+import { rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { MODE_FREE, MODE_SCRIPTED, MODE_SPECTATE, MODE_VEHICLE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
 import { seeded, type ArenaDef, type MinigameDef, type MinigameMeta } from '@party/shared/minigames/types.ts';
@@ -59,6 +59,7 @@ export class MinigameRunner {
       players: m.participants,
       arena: this.arena,
       get time() { return self.time; },
+      viewTime: (f) => f.viewTick === undefined ? self.time : (f.viewTick - m.playTick) / 60,
       rnd,
       char: (id) => host.char(id),
       isOut: (id) => m.out.includes(id),
@@ -78,6 +79,7 @@ export class MinigameRunner {
       },
       isObjectOn: (i) => !m.off.includes(i),
       teleport: (id, p, yaw) => this.teleport(id, p, yaw),
+      sync: (id) => host.syncChar(id),
       knockback: (id, vx, vy, vz, stun = 0.5) => {
         const c = host.char(id);
         if (!c) return;
@@ -103,7 +105,7 @@ export class MinigameRunner {
           if (id === exclude || m.out.includes(id)) continue;
           const c = host.char(id);
           if (!c) continue;
-          const t = rayCapsule(o, d, { x: c.px, y: c.py, z: c.pz });
+          const t = rayCharacter(o, d, { x: c.px, y: c.py, z: c.pz }, c.sneak);
           if (t >= 0 && t < best) { best = t; hit = id; }
         }
         return hit >= 0 ? { id: hit, dist: best } : null;

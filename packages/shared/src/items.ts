@@ -170,6 +170,18 @@ export function rayCapsule(o: Vec3, d: Vec3, c: Vec3, radius = CAPSULE_RADIUS, h
   return Math.max(0, t - Math.sqrt(radius * radius - dist2));
 }
 
+/** how far the capsule top (and head) of a sneaking character drops; the feet stay */
+const SNEAK_DROP = 0.3;
+
+/** Ray vs. a character as it is drawn: a sneaking one is shorter. */
+export function rayCharacter(o: Vec3, d: Vec3, c: Vec3, sneak: boolean, radius = CAPSULE_RADIUS): number {
+  if (!sneak) return rayCapsule(o, d, c, radius);
+  return rayCapsule(o, d, { x: c.x, y: c.y - SNEAK_DROP / 2, z: c.z }, radius, CAPSULE_HALF_HEIGHT - SNEAK_DROP / 2);
+}
+
+/** height above the capsule center from which a hit counts as a head hit */
+export const headLine = (headY: number, sneak: boolean) => headY - (sneak ? SNEAK_DROP : 0);
+
 /** Random direction within a cone around `dir` (unit), half-angle up to `spread` radians. */
 export function coneDir(dir: Vec3, spread: number, rnd: () => number): Vec3 {
   // orthonormal basis around dir

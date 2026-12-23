@@ -27,7 +27,7 @@ export const sumo: MinigameDef = {
     name: 'Sumo-Ring',
     icon: '🥋',
     description: 'Schubs die anderen aus dem Ring! Der Rand bröckelt nach und nach weg – wer zuletzt oben steht, gewinnt.',
-    controls: 'WASD laufen · Linksklick schlagen · Rechtsklick sprinten · Leertaste springen',
+    controls: 'WASD laufen · Linksklick schlagen · Rechtsklick Dash · Leertaste springen',
     duration: 60,
   },
 

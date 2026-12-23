@@ -26,6 +26,8 @@ Other scripts: `npm run typecheck`, `npm run build`, `npm run test:sim` (headles
 |---|---|---|
 | Move / look | WASD + mouse | left / right stick |
 | Jump | Space | A |
+| Sprint (forward) | double-tap W, keep holding | left stick click |
+| Sneak | Shift | right stick click |
 | Action (roll, choose path, buy) | Left click / E | X / RB / RT |
 | Cancel (decline purchase, put item away) | Right click / Q | B |
 | Arm item 1–4 (before rolling) | 1 / 2 / 3 / 4 | D-pad left / up / right / down |
@@ -90,10 +92,11 @@ packages/
 ```
 
 ### Netcode
-- Clients send only inputs (16 bytes binary per tick). The server simulates with the **same** code.
+- Clients send only inputs (20 bytes binary per tick). The server simulates with the **same** code.
 - Local player: client-side prediction + reconciliation. The state is canonicalized to f32 after each step
   → server and client compute bit-identically, corrections only on real divergence.
-- Other players: snapshot interpolation 100 ms in the past.
+- Other players: snapshot interpolation 100 ms in the past. Gun minigames compensate for that visual delay
+  and network latency by testing hitscan shots against bounded server-side position history (max. 250 ms).
 - Control messages (join/roster/ping) as JSON, hot path binary.
 
 ### Feel

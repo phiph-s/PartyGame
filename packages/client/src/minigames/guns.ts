@@ -1,5 +1,5 @@
-import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, Vector3, type Scene } from '@babylonjs/core';
-import { coneDir, rayCapsule, type Vec3 } from '@party/shared/items.ts';
+import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, Vector3, type Scene, type UniversalCamera } from '@babylonjs/core';
+import { coneDir, rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { Spring } from '@party/shared/spring.ts';
 import { GUN, W_MG, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@party/shared/minigames/guns.ts';
 import type { Figure } from '../figure.ts';
@@ -12,7 +12,8 @@ import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } fr
  * - aim on RMB / LT: rifle = scope (20° FOV + overlay), shotgun = mild ADS (76°, gun centered)
  * - weapon switch on keys 1/2 / D-pad, mouse wheel / Q / pad B cycles (instant locally, server via ctx.send({ w: slot }));
  *   weapons are shown in the normal hotbar (ctx.hotbar)
- * - instant local shots (sound, tracers, impacts); hits, kills, respawns come from the server
+ * - instant local shot feedback; MG tracers follow the authoritative server rays, hits/kills/respawns
+ *   always come from the server
  * - markers on other players (floor ring + floating diamond, color from the game, may be none),
  *   held gun on every figure, shield bubble during spawn protection, death anim via Figure.die()
  * - damage numbers, hitmarkers, hurt flash, HP bar, weapon bar, kill feed, death/respawn overlay,
@@ -150,11 +151,13 @@ export class GunView {
     if (!GUN_EVENTS.has(ev.k)) return false;
     const split = ctx.locals().length > 1;
     if (ev.k === 's' && ev.o && ev.r && ev.id !== undefined) {
-      if (ctx.isLocal(ev.id)) return true; // predicted by that seat (its tracers are world effects: every view sees them)
+      const local = ctx.isLocal(ev.id);
+      if (local && ev.w !== W_MG) return true; // other weapons are predicted by their seat
       const col = Color3.FromHexString(this.o.color(ctx, ev.id));
       const o = { x: ev.o[0], y: ev.o[1] - 0.18, z: ev.o[2] };
-      for (const r of ev.r) ctx.effects.tracer(o, { x: r[0], y: r[1], z: r[2] }, r[3], col, ev.w === W_SHOTGUN ? 0.12 : ev.w === W_MG ? 0.12 : 0.22);
-      ctx.audio.play(ev.w === W_SHOTGUN ? 'shotgun' : 'rifle', { at: o, gain: ev.w === W_MG ? 0.32 : 0.55, pitch: ev.w === W_MG ? 1.3 + Math.random() * 0.1 : 1 });
+      // MG tracers follow the authoritative server rays: client and server spread need not match.
+      for (const r of ev.r) ctx.effects.bullet(o, { x: r[0], y: r[1], z: r[2] }, r[3], col, ev.w === W_MG ? 190 : 150);
+      if (!local) ctx.audio.play(ev.w === W_SHOTGUN ? 'shotgun' : ev.w === W_MG ? 'mg' : 'rifle', { at: o, gain: ev.w === W_MG ? 0.38 : 0.55, pitch: ev.w === W_MG ? 0.96 + Math.random() * 0.08 : 1 });
       return true;
     }
     if (ev.k === 'h' && ev.v !== undefined && (ev.d ?? 0) > 0 && (!ctx.isLocal(ev.v) || split)) {
@@ -222,6 +225,10 @@ export class GunSeat {
   private owned: Mesh[] = [];
   private vm: (Mesh | null)[] = [null, null, null];
   private recoil = new Spring(6, 0.45, 0);
+  private cameraKick = new Spring(11, 0.72, 0);
+  private cameraYaw = new Spring(10, 0.75, 0);
+  private shake = 0;
+  private shakeTime = 0;
   private pop = new Spring(7, 0.55, 1);
   private localWeapon: number;
   private localWeaponUntil = -9;
@@ -311,7 +318,7 @@ export class GunSeat {
       if (id === ctx.myId || this.isDead(ctx, id) || (this.o.canHit && !this.o.canHit(ctx, id))) continue;
       const p = ctx.posOf(id);
       if (!p) continue;
-      const t = rayCapsule(o, d, p);
+      const t = rayCharacter(o, d, p, !!(p as { sneak?: boolean }).sneak);
       if (t >= 0 && t < best) { best = t; body = true; }
     }
     return { len: best, body, world: !!hit && !body };
@@ -483,16 +490,23 @@ export class GunSeat {
     for (let i = 0; i < wd.pellets; i++) {
       const d = wd.pellets > 1 || wd.spread > 0 ? coneDir(dir, wd.spread * (this.aimK > 0.5 ? 0.6 : 1), Math.random) : dir;
       const r = this.localRay(ctx, o, d, wd.range);
-      // tracer from the muzzle to where the eye ray ends
-      const ex = o.x + d.x * r.len, ey = o.y + d.y * r.len, ez = o.z + d.z * r.len;
-      const tx = ex - m.x, ty = ey - m.y, tz = ez - m.z, tl = Math.hypot(tx, ty, tz) || 1;
-      ctx.effects.tracer(m, { x: tx / tl, y: ty / tl, z: tz / tl }, tl, col, w === W_SHOTGUN ? 0.1 : 0.2);
+      // MG rays arrive with the server event; its spread is authoritative.
+      if (w !== W_MG) {
+        const ex = o.x + d.x * r.len, ey = o.y + d.y * r.len, ez = o.z + d.z * r.len;
+        const tx = ex - m.x, ty = ey - m.y, tz = ez - m.z, tl = Math.hypot(tx, ty, tz) || 1;
+        ctx.effects.bullet(m, { x: tx / tl, y: ty / tl, z: tz / tl }, tl, col, w === W_SHOTGUN ? 125 : 170);
+      }
       if (r.world && (w !== W_SHOTGUN || i % 2 === 0)) ctx.effects.impactWorld(o, d, r.len);
     }
+    ctx.effects.spawn('fire', m, { x: 0, y: 0.25, z: 0 }, w === W_SHOTGUN ? 0.22 : 0.13, 0.075, 0, 0);
     const heavy = this.o.heavyRifle && w === W_RIFLE;
-    if (w === W_MG) ctx.audio.play('rifle', { gain: 0.55, pitch: 1.28 + Math.random() * 0.1 });
+    if (w === W_MG) ctx.audio.play('mg', { gain: 0.65, pitch: 0.96 + Math.random() * 0.08 });
     else ctx.audio.play(w === W_SHOTGUN ? 'shotgun' : 'rifle', { gain: 0.9, pitch: heavy ? 0.85 : 1 });
-    this.recoil.impulse((w === W_SHOTGUN ? 22 : heavy ? 20 : w === W_MG ? 5 : 12) * (this.aimK > 0.5 ? 0.6 : 1));
+    const aimScale = this.aimK > 0.5 ? 0.65 : 1;
+    this.recoil.impulse((w === W_SHOTGUN ? 28 : heavy ? 25 : w === W_MG ? 8 : 17) * aimScale);
+    this.cameraKick.impulse((w === W_SHOTGUN ? 3.1 : heavy ? 3.5 : w === W_MG ? 0.55 : 1.9) * aimScale);
+    this.cameraYaw.impulse((Math.random() - 0.5) * (w === W_SHOTGUN ? 1.3 : w === W_MG ? 0.32 : 0.75) * aimScale);
+    this.shake = Math.min(1, this.shake + (w === W_SHOTGUN ? 0.8 : heavy ? 0.75 : w === W_MG ? 0.15 : 0.35));
     if (w === W_MG) ctx.rumble(0.16, 0.3, 70);
     else if (w === W_SHOTGUN) ctx.rumble(0.55, 0.5, 130);
     else if (heavy) ctx.rumble(0.45, 0.35, 120);
@@ -532,6 +546,15 @@ export class GunSeat {
       const f = (w === W_RIFLE ? SCOPE_FOV : ADS_FOV) * view.fovScale;
       cam.fov = cam.fov * (1 - this.aimK) + f * this.aimK;
     }
+    const ck = this.cameraKick.update(dt), cy = this.cameraYaw.update(dt);
+    this.shakeTime += dt;
+    this.shake = Math.max(0, this.shake - dt * (w === W_MG ? 3.8 : 5.5));
+    const sx = Math.sin(this.shakeTime * 83) * this.shake * 0.004;
+    const sy = Math.sin(this.shakeTime * 67 + 1.7) * this.shake * 0.003;
+    const cam = ctx.camera as UniversalCamera;
+    cam.rotation.x -= ck + sx;
+    cam.rotation.y += cy + sy;
+    cam.rotation.z += Math.sin(this.shakeTime * 59 + 0.4) * this.shake * 0.0025;
     if (this.scopeEl) this.scopeEl.style.opacity = scope > 0.85 ? '1' : '0';
     // cooldown ring
     if (playing && !dead) {

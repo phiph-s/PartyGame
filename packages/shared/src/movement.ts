@@ -1,5 +1,5 @@
 import RAPIER from '@dimforge/rapier3d-compat';
-import { BTN_JUMP, type InputFrame } from './input.ts';
+import { BTN_JUMP, BTN_SNEAK, BTN_SPRINT, type InputFrame } from './input.ts';
 
 /**
  * Full simulation state of one character. Everything that influences the next
@@ -28,6 +28,8 @@ export interface CharState {
   vc: number;
   /** MODE_VEHICLE: boost seconds left (set by the minigame server: pads, items; kart mini-turbo) */
   bt: number;
+  /** crouching: lower eyes and hit capsule, silent steps (others see it) */
+  sneak: boolean;
 }
 
 export const MODE_FREE = 0;
@@ -73,16 +75,16 @@ export interface VehicleParams {
 }
 export const VEHICLES: Record<number, VehicleParams> = {
   [VEH_KART]: {
-    maxSpeed: 22, boostSpeed: 32, accel: 30, boostAccel: 55, reverseMax: 6, brake: 34, coast: 4, steer: 2.45, steerFull: 6, grip: 10, driftGrip: 4.5, driftSteer: 1.3,
-    cruise: 0, hop: 4.5, scrub: 0.3, accelTail: 0.16, overSpeed: 6, steerRate: 7, steerReturn: 11, steerAtTop: 0.88,
+    maxSpeed: 27, boostSpeed: 36, accel: 34, boostAccel: 60, reverseMax: 6, brake: 34, coast: 4, steer: 2.55, steerFull: 6, grip: 11, driftGrip: 4.5, driftSteer: 1.3,
+    cruise: 0, hop: 4.5, scrub: 0.3, accelTail: 0.16, overSpeed: 6, steerRate: 7, steerReturn: 11, steerAtTop: 0.82,
   },
   [VEH_TANK]: {
     maxSpeed: 5, boostSpeed: 8, accel: 22, boostAccel: 30, reverseMax: 3.5, brake: 40, coast: 25, steer: 2.2, steerFull: 0, grip: 30, driftGrip: 30, driftSteer: 1,
     cruise: 0, hop: 0, scrub: 0, accelTail: 1, overSpeed: 17, steerRate: 0, steerReturn: 0, steerAtTop: 1,
   },
   [VEH_CYCLE]: {
-    maxSpeed: 13, boostSpeed: 21, accel: 30, boostAccel: 40, reverseMax: 0, brake: 0, coast: 0, steer: 3.1, steerFull: 0, grip: 40, driftGrip: 40, driftSteer: 1,
-    cruise: 13, hop: 0, scrub: 0, accelTail: 1, overSpeed: 17, steerRate: 0, steerReturn: 0, steerAtTop: 1,
+    maxSpeed: 9.5, boostSpeed: 15.5, accel: 30, boostAccel: 40, reverseMax: 0, brake: 0, coast: 0, steer: 3.3, steerFull: 0, grip: 40, driftGrip: 40, driftSteer: 1,
+    cruise: 9.5, hop: 0, scrub: 0, accelTail: 1, overSpeed: 17, steerRate: 0, steerReturn: 0, steerAtTop: 1,
   },
 };
 /** kart mini-turbo: drift at least `min` s -> `short` s of boost, `long` s after `max` */
@@ -100,7 +102,10 @@ export function isDrifting(s: CharState) { return s.mode === MODE_VEHICLE && s.v
  * - coyote time + jump buffering so jumps "just work"
  */
 export const MOVE = {
-  maxSpeed: 7.5,
+  maxSpeed: 10.5,
+  walkSpeed: 7,
+  sprintSpeed: 10.5,
+  sneakSpeed: 3.2,
   groundAccel: 85,
   groundDecel: 120,
   turnBoost: 1.6, // accel multiplier when reversing direction
@@ -121,6 +126,9 @@ export const CAPSULE_RADIUS = 0.4;
 export const CAPSULE_HALF_HEIGHT = 0.5;
 /** Camera height above the capsule center. */
 export const EYE_OFFSET = 0.62;
+/** how far the eyes sink while sneaking */
+export const SNEAK_EYE_DROP = 0.42;
+export const eyeHeight = (s: { sneak: boolean }) => EYE_OFFSET - (s.sneak ? SNEAK_EYE_DROP : 0);
 
 const JUMP_VELOCITY = Math.sqrt(2 * MOVE.gravity * MOVE.jumpHeight);
 
@@ -148,15 +156,15 @@ export function createCharacterBody(world: RAPIER.World, s: CharState): Characte
   controller.setApplyImpulsesToDynamicBodies(false);
   // Without a small normal nudge the controller sometimes reports zero horizontal movement
   // for a tick while walking on flat ground (speed collapses, then re-accelerates: a stutter).
-  // 0.01 removes nearly all of it (measured with scripts/flatbox-check.ts).
-  controller.setNormalNudgeFactor(0.01);
+  // Keep it tiny: the nudge also lifts the capsule off the ground, which shows as camera jitter.
+  controller.setNormalNudgeFactor(0.001);
   return { collider, controller };
 }
 
 export function newCharState(x: number, y: number, z: number, yaw = 0): CharState {
   return {
     px: x, py: y, pz: z, vx: 0, vy: 0, vz: 0, yaw, pitch: 0, grounded: false, coyote: 0, jumpBuffer: 0, jumpHeld: false,
-    mode: MODE_FREE, ax: 0, ay: 0, az: 0, leash: 0, ky: MOVE.killY, kb: 0, hd: yaw, vc: 0, bt: 0,
+    mode: MODE_FREE, ax: 0, ay: 0, az: 0, leash: 0, ky: MOVE.killY, kb: 0, hd: yaw, vc: 0, bt: 0, sneak: false,
   };
 }
 
@@ -167,7 +175,7 @@ export function copyCharState(dst: CharState, src: CharState): CharState {
   dst.grounded = src.grounded; dst.coyote = src.coyote;
   dst.jumpBuffer = src.jumpBuffer; dst.jumpHeld = src.jumpHeld;
   dst.mode = src.mode; dst.ax = src.ax; dst.ay = src.ay; dst.az = src.az; dst.leash = src.leash;
-  dst.ky = src.ky; dst.kb = src.kb; dst.hd = src.hd; dst.vc = src.vc; dst.bt = src.bt;
+  dst.ky = src.ky; dst.kb = src.kb; dst.hd = src.hd; dst.vc = src.vc; dst.bt = src.bt; dst.sneak = src.sneak;
   return dst;
 }
 
@@ -227,6 +235,7 @@ export function stepCharacter(
 ) {
   s.yaw = input.yaw;
   s.pitch = input.pitch;
+  s.sneak = false;
   if (s.mode === MODE_SCRIPTED) return; // position is driven by the server (board hops)
   if (s.mode === MODE_SPECTATE) { flySpectator(body, s, input, dt); return; }
   if (s.mode === MODE_VEHICLE && VEHICLES[s.vc]) { driveVehicle(body, s, input, dt, respawn); return; }
@@ -236,9 +245,13 @@ export function stepCharacter(
   const ml = Math.hypot(mx, my);
   if (ml > 1) { mx /= ml; my /= ml; }
   const sin = Math.sin(s.yaw), cos = Math.cos(s.yaw);
+  const sneaking = (input.buttons & BTN_SNEAK) !== 0;
+  s.sneak = sneaking;
+  const sprinting = !sneaking && (input.buttons & BTN_SPRINT) !== 0 && my > 0.15;
+  const speed = sneaking ? MOVE.sneakSpeed : sprinting ? MOVE.sprintSpeed : MOVE.walkSpeed;
   // forward = (sin, cos), right = (cos, -sin)
-  const tx = (sin * my + cos * mx) * MOVE.maxSpeed;
-  const tz = (cos * my - sin * mx) * MOVE.maxSpeed;
+  const tx = (sin * my + cos * mx) * speed;
+  const tz = (cos * my - sin * mx) * speed;
   const hasInput = ml > 0.01;
 
   let accel: number;
@@ -273,7 +286,9 @@ export function stepCharacter(
   s.vy = Math.max(s.vy - g * dt, -MOVE.maxFallSpeed);
 
   // --- collide & slide ---
-  desired.x = s.vx * dt; desired.y = s.vy * dt; desired.z = s.vz * dt;
+  // On the ground no gravity step is pushed into the floor (snap-to-ground follows drops):
+  // pushing down and being nudged back up every tick made the height oscillate.
+  desired.x = s.vx * dt; desired.y = s.grounded && s.vy <= 0 ? 0 : s.vy * dt; desired.z = s.vz * dt;
   if (s.mode === MODE_LEASHED) clampToLeash(s);
   body.controller.computeColliderMovement(body.collider, desired, undefined, CHARACTER_GROUPS);
   const m = body.controller.computedMovement();
@@ -352,8 +367,8 @@ function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: 
   let drifting = false;
   if (s.vc === VEH_KART) {
     if (jumpDown && !s.jumpHeld && s.grounded) { s.vy = P.hop; s.grounded = false; }
-    drifting = jumpDown && fwd > DRIFT.minSpeed && (Math.abs(steerIn) > 0.3 || s.jumpBuffer > 0);
-    if (drifting) s.jumpBuffer += dt;
+    drifting = jumpDown && fwd > DRIFT.minSpeed && Math.abs(steerIn) > 0.3;
+    if (drifting) s.jumpBuffer += dt * Math.min(1, Math.abs(steerIn) / 0.65);
     else if (s.jumpBuffer > 0) {
       if (s.jumpBuffer >= DRIFT.min && fwd > DRIFT.minSpeed) s.bt = Math.max(s.bt, s.jumpBuffer >= DRIFT.max ? DRIFT.long : DRIFT.short);
       s.jumpBuffer = 0;
@@ -393,7 +408,7 @@ function driveVehicle(body: CharacterBody, s: CharState, input: InputFrame, dt: 
   // --- gravity ---
   s.vy = Math.max(s.vy - MOVE.gravity * (s.vy > 0 ? 1 : MOVE.fallGravityMult) * dt, -MOVE.maxFallSpeed);
 
-  desired.x = s.vx * dt; desired.y = s.vy * dt; desired.z = s.vz * dt;
+  desired.x = s.vx * dt; desired.y = s.grounded && s.vy <= 0 ? 0 : s.vy * dt; desired.z = s.vz * dt;
   body.controller.computeColliderMovement(body.collider, desired, undefined, CHARACTER_GROUPS);
   const m = body.controller.computedMovement();
   const grounded = body.controller.computedGrounded();

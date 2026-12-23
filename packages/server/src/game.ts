@@ -2,7 +2,7 @@ import { TICK_RATE } from '@party/shared/constants.ts';
 import { LEASH_RADIUS, shortestPath, usableNext, type BoardDef, type BoardNode } from '@party/shared/board.ts';
 import { DEFAULT_MAP, getMap, isMapId } from '@party/shared/maps/index.ts';
 import { makeThrow, RULES, TIMEOUTS, type BoardPlayer, type CoinDrop, type DiceThrow, type GameAction, type GameEvent, type GameView } from '@party/shared/game.ts';
-import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, EYE_OFFSET, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
+import { CAPSULE_HALF_HEIGHT, CAPSULE_RADIUS, eyeHeight, MODE_FREE, MODE_LEASHED, MODE_SCRIPTED, MODE_SPECTATE, MOVE, type CharState } from '@party/shared/movement.ts';
 import type { ServerMsg } from '@party/shared/protocol.ts';
 import type { InputFrame } from '@party/shared/input.ts';
 import type { ArenaColliders } from '@party/shared/minigames/arena.ts';
@@ -12,7 +12,7 @@ import { MINIGAME_SERVERS } from './minigames/index.ts';
 import { MinigameRunner } from './minigames/runner.ts';
 import { podiumSpot } from '@party/shared/ceremony.ts';
 import { spawnPoint } from '@party/shared/level.ts';
-import { coneDir, grenadeDamage, isSpecialItem, ITEM_IDS, ITEM_RULES, itemRange, ITEMS, magnetSteal, randomItem, rayCapsule, throwArc, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
+import { coneDir, grenadeDamage, isSpecialItem, ITEM_IDS, ITEM_RULES, itemRange, ITEMS, magnetSteal, randomItem, headLine, rayCharacter, throwArc, tileNeighbours, type ItemId, type Vec3 } from '@party/shared/items.ts';
 
 /** What the game needs from the room (keeps Game testable and transport-agnostic). */
 export interface GameHost {
@@ -328,7 +328,7 @@ export class Game {
 
   private serverThrow(id: number): DiceThrow {
     const c = this.host.char(id);
-    const eye = c ? { x: c.px, y: c.py + EYE_OFFSET, z: c.pz } : { x: 0, y: 5, z: 0 };
+    const eye = c ? { x: c.px, y: c.py + eyeHeight(c), z: c.pz } : { x: 0, y: 5, z: 0 };
     return makeThrow(eye, (c?.yaw ?? 0) + (Math.random() - 0.5) * 0.4, c?.pitch ?? 0, Math.random);
   }
 
@@ -933,7 +933,7 @@ export class Game {
     if (!item) return;
     const c = this.host.char(p.id);
     if (!c) return;
-    const eye = { x: c.px, y: c.py + EYE_OFFSET, z: c.pz };
+    const eye = { x: c.px, y: c.py + eyeHeight(c), z: c.pz };
     const def = ITEMS[item];
     const range = itemRange(item);
     /** usable in principle, but nothing would happen: tell the player, keep the item */
@@ -1093,7 +1093,7 @@ export class Game {
           if (id === p.id) continue;
           const tc = this.host.char(id);
           if (!tc) continue;
-          const t = rayCapsule(o, d, { x: tc.px, y: tc.py, z: tc.pz }, CAPSULE_RADIUS + b.width);
+          const t = rayCharacter(o, d, { x: tc.px, y: tc.py, z: tc.pz }, tc.sneak, CAPSULE_RADIUS + b.width);
           if (t >= 0 && t <= len) hits.push({ id, t });
         }
         hits.sort((x, y) => x.t - y.t);
@@ -1170,12 +1170,12 @@ export class Game {
       if (id === shooter) continue;
       const c = this.host.char(id);
       if (!c) continue;
-      const t = rayCapsule(o, d, { x: c.px, y: c.py, z: c.pz });
+      const t = rayCharacter(o, d, { x: c.px, y: c.py, z: c.pz }, c.sneak);
       if (t >= 0 && t < best) { best = t; hit = id; }
     }
     // head hit: the hit point is above the neck
     const hc = hit >= 0 ? this.host.char(hit) : undefined;
-    const hs = !!hc && o.y + d.y * best - hc.py > ITEM_RULES.headY;
+    const hs = !!hc && o.y + d.y * best - hc.py > headLine(ITEM_RULES.headY, hc.sneak);
     return hs ? { d, len: best, hit, hs } : { d, len: best, hit };
   }
 
@@ -1193,9 +1193,16 @@ export class Game {
     yield { ticks: sec(0.8) };
   }
 
+  /** minigames whose minimum player count the connected players meet */
+  private eligibleMinigames() {
+    const count = [...this.players.keys()].filter((id) => this.host.isConnected(id)).length;
+    const eligible = MINIGAMES.filter((m) => count >= (m.info.minPlayers ?? 1));
+    return eligible.length ? eligible : MINIGAMES;
+  }
+
   /** `n` different minigames, preferring ones not played recently. */
   private minigameOptions(n: number): string[] {
-    const all = MINIGAMES.map((m) => m.info.id);
+    const all = this.eligibleMinigames().map((m) => m.info.id);
     const fresh = shuffle(all.filter((id) => !this.recentMinigames.includes(id)));
     const rest = shuffle(all.filter((id) => !fresh.includes(id)));
     return [...fresh, ...rest].slice(0, Math.min(n, all.length));
@@ -1209,7 +1216,8 @@ export class Game {
    */
   private *selectMinigame(): Flow {
     const v = this.view;
-    if (v.mgPick && getMinigame(v.mgPick)) { this.chosenMinigame = v.mgPick; return; }
+    const forced = v.mgPick ? getMinigame(v.mgPick) : undefined;
+    if (forced && this.eligibleMinigames().includes(forced)) { this.chosenMinigame = v.mgPick; return; }
     const chooser = v.mgChooser >= 0 && this.host.isConnected(v.mgChooser) && this.players.has(v.mgChooser) ? v.mgChooser : -1;
     v.mgChooser = -1;
     const voters = () => [...this.players.keys()].filter((id) => this.host.isConnected(id));

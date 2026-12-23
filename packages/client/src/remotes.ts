@@ -7,6 +7,7 @@ export interface RemoteView {
   vx: number; vy: number; vz: number;
   yaw: number; pitch: number;
   grounded: boolean;
+  sneak: boolean;
   connected: boolean;
   /** movement mode (MODE_SCRIPTED = board hop) */
   mode: number;
@@ -70,6 +71,7 @@ export class RemoteBuffer {
         vx: lerp(sa.vx, sb.vx, tt), vy: lerp(sa.vy, sb.vy, tt), vz: lerp(sa.vz, sb.vz, tt),
         yaw: lerpAngle(sa.yaw, sb.yaw, tt), pitch: lerp(sa.pitch, sb.pitch, tt),
         grounded: tt < 0.5 ? sa.grounded : sb.grounded,
+        sneak: sb.sneak,
         connected: pb.connected,
         mode: sb.mode,
         hd: lerpAngle(sa.hd, sb.hd, tt), vc: sb.vc, bt: sb.bt,

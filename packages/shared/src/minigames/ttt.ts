@@ -41,9 +41,10 @@ export const ttt: MinigameDef = {
     id: 'ttt',
     name: 'Verräter',
     icon: '🕵️',
-    description: 'Unter euch sind geheime Verräter! Unschuldige: überlebt und erledigt die Verräter. Verräter: schaltet heimlich alle anderen aus.',
+    description: 'Ab 4 Spielern: Unter euch sind geheime Verräter! Unschuldige: überlebt und erledigt die Verräter. Verräter: schaltet heimlich alle anderen aus.',
     controls: GUN_CONTROLS,
     duration: 120,
+    minPlayers: 4,
   },
 
   buildArena(seed: number): ArenaDef {

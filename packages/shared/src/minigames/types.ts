@@ -20,6 +20,8 @@ export interface MinigameInfo {
   controls: string;
   /** play time limit in seconds (the game may end earlier) */
   duration: number;
+  /** minimum connected players required for the game to be offered (default 1) */
+  minPlayers?: number;
 }
 
 /**

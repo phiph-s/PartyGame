@@ -18,6 +18,7 @@ const ROCKET_SPEED = 42;
 const ROCKET_TURN = 3.2;
 const ROCKET_LIFE = 4;
 const ROCKET_R = 1.6;
+const KART_CONTACT_R = 1.35;
 /** after a hit: can't be hit again for this long */
 const SAFE_TIME = 1.6;
 /** after the winner: the rest has this long */
@@ -59,6 +60,7 @@ export function createKart(): MinigameServer {
   let firstFin = -1;
   let order: number[] = [];
   let lastState = '';
+  const bumpAfter = new Map<string, number>();
   /** all checkpoints of a lap incl. the lap line (0) */
   const cpList = [0, ...K.cps];
 
@@ -154,6 +156,39 @@ export function createKart(): MinigameServer {
         if (rockets[k] !== rk) continue;
       }
       if (gone) { rockets.splice(k, 1); ctx.emit({ k: 'rkGone', i: rk.i, x: r1(rk.x), y: r1(rk.y), z: r1(rk.z) }); }
+    }
+  };
+
+  const stepContacts = (ctx: MinigameContext) => {
+    const ids = ctx.alive();
+    for (let i = 0; i < ids.length; i++) {
+      const a = ctx.char(ids[i]), ra = racers.get(ids[i]);
+      if (!a || !ra || ra.fin >= 0 || a.mode !== MODE_VEHICLE) continue;
+      for (let j = i + 1; j < ids.length; j++) {
+        const b = ctx.char(ids[j]), rb = racers.get(ids[j]);
+        if (!b || !rb || rb.fin >= 0 || b.mode !== MODE_VEHICLE || Math.abs(a.py - b.py) > 1.8) continue;
+        let dx = b.px - a.px, dz = b.pz - a.pz;
+        let dist = Math.hypot(dx, dz);
+        if (dist >= KART_CONTACT_R) continue;
+        if (dist < 1e-5) { dx = ids[j] > ids[i] ? 1 : -1; dz = 0; dist = 1; }
+        const nx = dx / dist, nz = dz / dist;
+        const overlap = KART_CONTACT_R - Math.min(dist, KART_CONTACT_R);
+        a.px -= nx * overlap * 0.5; a.pz -= nz * overlap * 0.5;
+        b.px += nx * overlap * 0.5; b.pz += nz * overlap * 0.5;
+        const closing = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;
+        let impulse = 0;
+        if (closing < 0) {
+          impulse = Math.min(10, -closing * 0.625);
+          a.vx -= impulse * nx; a.vz -= impulse * nz;
+          b.vx += impulse * nx; b.vz += impulse * nz;
+        }
+        ctx.sync(ids[i]); ctx.sync(ids[j]);
+        const key = `${ids[i]}:${ids[j]}`;
+        if ((bumpAfter.get(key) ?? 0) <= ctx.time) {
+          bumpAfter.set(key, ctx.time + 0.25);
+          ctx.emit({ k: 'bump', a: ids[i], b: ids[j], x: r1((a.px + b.px) / 2), y: r1((a.py + b.py) / 2), z: r1((a.pz + b.pz) / 2), p: r1(impulse) });
+        }
+      }
     }
   };
 
@@ -269,6 +304,7 @@ export function createKart(): MinigameServer {
           }
         }
       }
+      stepContacts(ctx);
       for (let k = oils.length - 1; k >= 0; k--) if (now - oils[k].born > OIL_LIFE) { ctx.emit({ k: 'oilGone', i: oils[k].i }); oils.splice(k, 1); }
       stepRockets(ctx, dt);
       // race order: finished by time, then progress

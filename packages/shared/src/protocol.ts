@@ -43,7 +43,7 @@ export type ServerMsg =
 export const MSG_INPUT = 1;
 export const MSG_SNAPSHOT = 2;
 
-export const INPUT_BYTES = 16;
+export const INPUT_BYTES = 20;
 
 export function encodeInput(f: InputFrame): ArrayBuffer {
   const buf = new ArrayBuffer(INPUT_BYTES);
@@ -55,6 +55,7 @@ export function encodeInput(f: InputFrame): ArrayBuffer {
   v.setInt8(7, encodeMove(f.moveY));
   v.setFloat32(8, f.yaw, true);
   v.setFloat32(12, f.pitch, true);
+  v.setUint32(16, f.viewTick ?? 0, true);
   return buf;
 }
 
@@ -66,6 +67,7 @@ export function decodeInput(v: DataView): InputFrame {
     moveY: v.getInt8(7) / 127,
     yaw: v.getFloat32(8, true),
     pitch: v.getFloat32(12, true),
+    viewTick: v.byteLength >= INPUT_BYTES && v.getUint32(16, true) !== 0 ? v.getUint32(16, true) : undefined,
   };
 }
 
@@ -83,7 +85,7 @@ export interface Snapshot {
 }
 
 const PLAYER_BYTES = 1 + 4 + 1 + 1 + 1 + 18 * 4; // id, ack, flags, mode, vehicle class, pos, vel, yaw, pitch, coyote, buffer, anchor, leash, killY, knockback, heading, boost
-const FLAG_GROUNDED = 1, FLAG_JUMP_HELD = 2, FLAG_CONNECTED = 4;
+const FLAG_GROUNDED = 1, FLAG_JUMP_HELD = 2, FLAG_CONNECTED = 4, FLAG_SNEAK = 8;
 
 /*
  * Plain f32 for now (≈50 B/player). Later: quantize positions to u16 within map
@@ -100,7 +102,7 @@ export function encodeSnapshot(s: Snapshot): ArrayBuffer {
     const c = p.state;
     v.setUint8(o, p.id); o += 1;
     v.setUint32(o, p.ackSeq, true); o += 4;
-    v.setUint8(o, (c.grounded ? FLAG_GROUNDED : 0) | (c.jumpHeld ? FLAG_JUMP_HELD : 0) | (p.connected ? FLAG_CONNECTED : 0)); o += 1;
+    v.setUint8(o, (c.grounded ? FLAG_GROUNDED : 0) | (c.jumpHeld ? FLAG_JUMP_HELD : 0) | (p.connected ? FLAG_CONNECTED : 0) | (c.sneak ? FLAG_SNEAK : 0)); o += 1;
     v.setUint8(o, c.mode); o += 1;
     v.setUint8(o, c.vc); o += 1;
     for (const n of [c.px, c.py, c.pz, c.vx, c.vy, c.vz, c.yaw, c.pitch, c.coyote, c.jumpBuffer, c.ax, c.ay, c.az, c.leash, c.ky, c.kb, c.hd, c.bt]) {
@@ -128,6 +130,7 @@ export function decodeSnapshot(v: DataView): Snapshot {
       grounded: (flags & FLAG_GROUNDED) !== 0,
       jumpHeld: (flags & FLAG_JUMP_HELD) !== 0,
       mode,
+      sneak: (flags & FLAG_SNEAK) !== 0,
     };
     players.push({ id, ackSeq, connected: (flags & FLAG_CONNECTED) !== 0, state });
   }
