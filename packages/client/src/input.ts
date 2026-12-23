@@ -1,4 +1,4 @@
-import { BTN_ALT, BTN_FIRE, BTN_HOLD, BTN_JUMP, BTN_SNEAK, BTN_SPRINT } from '@party/shared/input.ts';
+import { BTN_ALT, BTN_FIRE, BTN_HOLD, BTN_JUMP, BTN_RELOAD, BTN_SNEAK, BTN_SPRINT } from '@party/shared/input.ts';
 
 /*
  * Input abstraction: physical devices -> gameplay actions.
@@ -49,6 +49,7 @@ export function rumblePad(p: Gamepad | null | undefined, strong: number, weak: n
  * Menu/turn actions since the last call (edge-triggered).
  * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click
  * start: Enter / pad Start                 option: R / pad Y
+ * reload: R / pad X (gun games; there X doesn't shoot, see padXOnly)
  * slot: 1/2/3/4 / D-pad left/up/right/down  nav: A/D, arrows / D-pad left/right
  */
 export interface Edges {
@@ -75,6 +76,10 @@ export interface Edges {
   mapNext: boolean;
   /** mouse wheel: +1 down / -1 up (summed since the last frame, clamped) */
   wheel: number;
+  /** reload the gun: R / pad X */
+  reload: boolean;
+  /** `action` came from pad X alone (gun games use X to reload, not to shoot) */
+  padXOnly: boolean;
 }
 
 export interface TickInput { moveX: number; moveY: number; buttons: number }
@@ -96,7 +101,7 @@ export interface InputSource {
 }
 
 export function noEdges(): Edges {
-  return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, slotPad: false, nav: 0, confirm: false, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
+  return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, slotPad: false, nav: 0, confirm: false, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0, reload: false, padXOnly: false };
 }
 
 const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump' | 'sneak'> = {
@@ -153,6 +158,8 @@ function padEdgesInto(e: Edges, p: number) {
   if (p & bit(B_A)) e.confirm = true;
   if (p & bit(B_RIGHT)) e.nav = 1;
   if (p & bit(B_LEFT)) e.nav = e.nav === 1 ? 0 : -1;
+  if (p & bit(B_X)) e.reload = true;
+  if (p & bit(B_X) && !(p & (bit(B_RB) | bit(B_RT))) && !e.action) e.padXOnly = true;
   if (p & (bit(B_X) | bit(B_RB) | bit(B_RT))) e.action = true;
   if (p & bit(B_B)) e.cancel = true;
   if (p & bit(B_START)) e.start = true;
@@ -170,6 +177,7 @@ class PadCore {
   jumpTicks = 0;
   fire: Pulse = { pending: 0, on: 0, last: false };
   alt: Pulse = { pending: 0, on: 0, last: false };
+  reload: Pulse = { pending: 0, on: 0, last: false };
 
   /** sample button transitions of `p` (once per frame) */
   sample(p: Gamepad | null) {
@@ -179,6 +187,7 @@ class PadCore {
     if (this.edges & bit(B_A)) this.jumpTicks = Math.max(this.jumpTicks, 6);
     if (this.edges & (bit(B_RB) | bit(B_RT))) this.fire.pending = Math.min(3, this.fire.pending + 1);
     if (this.edges & (bit(B_LB) | bit(B_LT))) this.alt.pending = Math.min(3, this.alt.pending + 1);
+    if (this.edges & bit(B_X)) this.reload.pending = 1;
   }
 
   look(p: Gamepad, dt: number, out: { yaw: number; pitch: number }): boolean {
@@ -248,6 +257,7 @@ export class Input implements InputSource {
         if (this.enabled) {
           this.keyEdges.add(e.code);
           if (KEYMAP[e.code] === 'jump') this.core.jumpTicks = Math.max(this.core.jumpTicks, 6);
+          if (e.code === 'KeyR') this.core.reload.pending = 1;
           if (KEYMAP[e.code] === 'fwd') {
             const now = performance.now();
             if (now - this.lastFwdDown < DOUBLE_TAP_MS) this.sprint = true;
@@ -369,6 +379,7 @@ export class Input implements InputSource {
     e.back = !!(m & 2);
     e.start = k.has('Enter') || k.has('NumpadEnter');
     e.option = k.has('KeyR');
+    e.reload = k.has('KeyR');
     e.view = k.has('KeyV');
     e.vote = k.has('KeyX');
     e.mgNext = k.has('KeyM');
@@ -379,6 +390,7 @@ export class Input implements InputSource {
       // keyboard wins for slot/nav when both happen in the same frame (as before: pad bits are OR-ed in)
       const keySlot = e.slot, keyNav = e.nav;
       padEdgesInto(e, this.core.edges);
+      if (k.has('KeyE')) e.padXOnly = false;
       if (keySlot >= 0) { e.slot = keySlot; e.slotPad = false; }
       if (keyNav) e.nav = keyNav;
     }
@@ -423,7 +435,7 @@ export class Input implements InputSource {
       moveX: h('right') - h('left'),
       moveY: h('fwd') - h('back'),
       buttons: (h('jump') || c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0)
-        | (this.sprint && h('fwd') ? BTN_SPRINT : 0) | (h('sneak') ? BTN_SNEAK : 0),
+        | (this.sprint && h('fwd') ? BTN_SPRINT : 0) | (h('sneak') ? BTN_SNEAK : 0) | (pulse(c.reload) ? BTN_RELOAD : 0),
     };
     if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
@@ -488,7 +500,7 @@ export class PadInput implements InputSource {
 
   sampleTick(): TickInput {
     const c = this.core;
-    const t: TickInput = { moveX: 0, moveY: 0, buttons: (c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0) };
+    const t: TickInput = { moveX: 0, moveY: 0, buttons: (c.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(c.fire) ? BTN_FIRE : 0) | (pulse(c.alt) ? BTN_ALT : 0) | (this.fireHeld() ? BTN_HOLD : 0) | (pulse(c.reload) ? BTN_RELOAD : 0) };
     if (c.jumpTicks > 0) c.jumpTicks--;
     const p = this.pad();
     if (p) c.move(p, t);
@@ -500,7 +512,7 @@ type EdgeName = Exclude<keyof Edges, 'slot' | 'nav' | 'wheel'>;
 
 /**
  * Scripted input for tests (?free): `press('action')`, `press('slot', 2)`, `hold('moveY', 1)`,
- * `press('jump' | 'fire' | 'alt')` for sim-tick buttons, `hold('aim', 1)` for ADS.
+ * `press('jump' | 'fire' | 'alt' | 'reload')` for sim-tick buttons, `hold('aim', 1)` for ADS.
  */
 export class VirtualInput implements InputSource {
   private edges = noEdges();
@@ -508,11 +520,13 @@ export class VirtualInput implements InputSource {
   private jumpTicks = 0;
   private fire: Pulse = { pending: 0, on: 0, last: false };
   private alt: Pulse = { pending: 0, on: 0, last: false };
+  private reload: Pulse = { pending: 0, on: 0, last: false };
 
   press(name: EdgeName | 'slot' | 'nav' | 'wheel' | 'jump' | 'fire' | 'alt', arg = 1) {
     if (name === 'jump') this.jumpTicks = Math.max(this.jumpTicks, 6);
     else if (name === 'fire') { this.fire.pending++; this.edges.action = true; }
     else if (name === 'alt') this.alt.pending++;
+    else if (name === 'reload') { this.reload.pending++; this.edges.reload = true; }
     else if (name === 'slot') this.edges.slot = arg;
     else if (name === 'nav') this.edges.nav = arg;
     else if (name === 'wheel') this.edges.wheel = arg;
@@ -536,7 +550,7 @@ export class VirtualInput implements InputSource {
     const t = {
       moveX: this.axes.moveX, moveY: this.axes.moveY,
       buttons: (this.axes.jump || this.jumpTicks > 0 ? BTN_JUMP : 0) | (pulse(this.fire) ? BTN_FIRE : 0) | (pulse(this.alt) ? BTN_ALT : 0) | (this.axes.fire > 0 ? BTN_HOLD : 0)
-        | (this.axes.sprint > 0 ? BTN_SPRINT : 0) | (this.axes.sneak > 0 ? BTN_SNEAK : 0),
+        | (this.axes.sprint > 0 ? BTN_SPRINT : 0) | (this.axes.sneak > 0 ? BTN_SNEAK : 0) | (pulse(this.reload) ? BTN_RELOAD : 0),
     };
     if (this.jumpTicks > 0) this.jumpTicks--;
     return t;

@@ -2,12 +2,13 @@ import {
   TDM, TDM_MODE_HINT, TDM_MODE_NAME, TEAM_COLOR, TEAM_NAME, tdmLoadout, tdmMaxHp, tdmModeOf, tdmTarget, tdmTeamOf, tdmWeapon,
   W_MG, W_RIFLE, type TdmMode,
 } from '@party/shared/minigames/tdm.ts';
-import { GunView, type GunEvent, type GunState } from './guns.ts';
+import { esc, GunView, type GunEvent, type GunState } from './guns.ts';
 import type { MgViewContext, MinigameView, SeatView } from './types.ts';
 
 /*
  * Teamkampf view: the shared gun view (./guns.ts: viewmodel, scope/ADS, tracers, hitmarkers,
- * markers in team color, HP bar, kill feed, death cam) plus the team score bar and the intro mode banner.
+ * markers in team color, HUD, kill feed, death cam) plus the team scores in the match bar, the team list
+ * and the intro mode banner.
  * Split-screen ready: everything per player (team, HUD, gun) lives in the SeatView.
  */
 
@@ -24,6 +25,7 @@ export function createTdmView(): MinigameView {
   const teamOf = (ctx: MgViewContext, id: number) => tdmTeamOf(ctx.meta().participants, id);
 
   return {
+    reloads: true,
     mount(ctx) {
       mode = tdmModeOf(ctx.arena);
       // opts get the asking seat's context: `c.myId` is that player
@@ -35,7 +37,7 @@ export function createTdmView(): MinigameView {
         canHit: (c, id) => teamOf(c, id) !== teamOf(c, c.myId),
         maxHp: (c) => tdmMaxHp(c.meta().participants, teamOf(c, c.myId)),
         hpColor: (c) => TEAM_COLOR[teamOf(c, c.myId)],
-        weaponLabel: (w) => (w === W_RIFLE ? (mode === 'sniper' ? '🎯 Scharfschützengewehr' : '🎯 Gewehr') : w === W_MG ? '🔥 MG' : '💥 Schrotflinte'),
+        weaponLabel: (w) => (w === W_RIFLE ? (mode === 'sniper' ? 'Scharfschützengewehr' : 'Gewehr') : w === W_MG ? 'MG' : 'Schrotflinte'),
         heavyRifle: mode === 'sniper',
       });
       guns.mount(ctx);
@@ -57,22 +59,18 @@ export function createTdmView(): MinigameView {
     seat(): SeatView {
       const g = guns!.seat();
       let myTeam = 0;
-      let scoreEl: HTMLDivElement | null = null, bannerEl: HTMLDivElement | null = null;
-      let lastScoreHtml = '';
+      let bannerEl: HTMLDivElement | null = null;
       return {
         mount(sc) {
           myTeam = teamOf(sc, sc.myId);
           g.mount(sc);
-          const root = g.root;
-          if (!root) return;
-          scoreEl = document.createElement('div');
-          scoreEl.style.cssText = 'position:absolute;top:150px;left:50%;transform:translateX(-50%);display:flex;gap:6px;align-items:center;font:800 22px system-ui,sans-serif;color:#fff;text-shadow:0 2px 4px rgba(0,0,0,0.5);';
+          if (!g.root) return;
           bannerEl = document.createElement('div');
-          bannerEl.style.cssText = 'position:absolute;top:27%;left:50%;transform:translateX(-50%);text-align:center;color:#fff;text-shadow:0 3px 8px rgba(0,0,0,0.6);transition:opacity 0.4s;';
-          bannerEl.innerHTML = `<div style="font:900 40px system-ui,sans-serif;letter-spacing:1px">${TDM_MODE_NAME[mode]}</div>` +
-            `<div style="font:700 18px system-ui,sans-serif;margin-top:4px">${TDM_MODE_HINT[mode]}</div>` +
-            `<div style="display:inline-block;margin-top:10px;padding:5px 16px;border-radius:14px;background:${TEAM_COLOR[myTeam]};font:800 18px system-ui,sans-serif">Du bist Team ${TEAM_NAME[myTeam]}</div>`;
-          root.append(scoreEl, bannerEl);
+          bannerEl.className = 'gh-banner';
+          bannerEl.innerHTML = `<div class="gh-btitle">${TDM_MODE_NAME[mode]}</div>` +
+            `<div class="gh-bsub">${TDM_MODE_HINT[mode]}</div>` +
+            `<div class="gh-bchip" style="--c:${TEAM_COLOR[myTeam]}">Du bist Team ${TEAM_NAME[myTeam]}</div>`;
+          g.root.append(bannerEl);
         },
         event(sc, e) {
           g.event(sc, e);
@@ -87,21 +85,17 @@ export function createTdmView(): MinigameView {
           g.update(sc, dt);
           const meta = sc.meta();
           const t = sc.playTime();
-          if (bannerEl) bannerEl.style.opacity = meta.stage === 'play' && t < 3 ? '1' : '0'; // not over the intro card
+          bannerEl?.classList.toggle('show', meta.stage === 'play' && t > 0.9 && t < 3.8); // after the "LOS!"
+          if (!g.hud) return;
           const sco = st?.s ?? [0, 0];
-          const target = tdmTarget(meta.participants);
-          const box = (team: number) => `<span style="background:${TEAM_COLOR[team]};padding:3px 14px;border-radius:10px;min-width:44px;text-align:center;${team === myTeam ? 'outline:3px solid #fff;' : ''}">${TEAM_NAME[team]} ${sco[team]}</span>`;
-          const scoreHtml = `${box(0)}<span style="font-size:14px;opacity:0.9">bis ${target}</span>${box(1)}`;
-          if (scoreHtml !== lastScoreHtml && scoreEl) { scoreEl.innerHTML = scoreHtml; lastScoreHtml = scoreHtml; }
+          const side = (team: number) => ({ label: TEAM_NAME[team], value: sco[team], color: TEAM_COLOR[team], me: team === myTeam });
+          g.hud.match(side(0), side(1), `bis ${tdmTarget(meta.participants)}`);
+          const k = (id: number) => st?.k?.[String(id)] ?? 0, x = (id: number) => st?.x?.[String(id)] ?? 0;
+          const ids = [...meta.participants].sort((a, b) => teamOf(sc, a) - teamOf(sc, b) || k(b) - k(a) || x(a) - x(b));
+          g.hud.scoreboard('Teams', ids.map((id) => ({ name: esc(sc.name(id)), color: TEAM_COLOR[teamOf(sc, id)], kills: k(id), deaths: x(id), me: id === sc.myId })));
         },
         camera(sc, me) { return g.camera(sc, me); },
-        hud(sc) {
-          const team = TEAM_NAME[myTeam];
-          if (sc.meta().stage !== 'play') return `${TDM_MODE_NAME[mode]} · Du bist Team ${team}`;
-          const k = st?.k[String(sc.myId)] ?? 0, d = st?.x[String(sc.myId)] ?? 0;
-          return `Team ${team} · ${k} Abschüsse · ${d} Tode`;
-        },
-        dispose(sc) { g.dispose(sc); scoreEl = bannerEl = null; },
+        dispose(sc) { g.dispose(sc); bannerEl = null; },
       };
     },
 

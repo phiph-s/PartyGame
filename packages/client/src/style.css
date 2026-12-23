@@ -910,3 +910,257 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
 @media (prefers-reduced-motion: reduce) {
   #mgvote .opt, #mgvote .bar, #mgvote .opt .dots i { animation: none; transition: none; }
 }
+
+
+/* =====================================================================
+   Shooter HUD (minigames/gunhud.ts, one per seat while a gun game runs)
+   ===================================================================== */
+.seat.shooter #mgtop, .seat.shooter #crosshair { display: none; }
+.seat.shooter #vote { top: 124px; }
+.gunhud { position: absolute; inset: 0; overflow: hidden; pointer-events: none; font-variant-numeric: tabular-nums; }
+.gunhud > *, .gh-hud { position: absolute; }
+.gunhud > .gh-hud, .gunhud > .gh-extra, .gh-flash, .gh-low, .gh-blood, .gh-scope { inset: 0; }
+.gh-ico { display: inline-flex; flex: none; vertical-align: middle; }
+.gh-ico svg { width: 100%; height: 100%; fill: currentColor; }
+.gh-ico.gun { width: 34px; height: 13px; }
+.gh-ico.head { width: 14px; height: 14px; color: #ffd166; }
+.gh-health, .gh-gun, .gh-slot, .gh-side, .gh-clock, .gh-board, .gh-entry, .gh-kill, .gh-death, .gh-spectator, .gh-endpanel {
+  border: 1px solid var(--edge); background: linear-gradient(150deg, rgba(22, 38, 62, .82), rgba(7, 15, 29, .8));
+  box-shadow: var(--inset-highlight), 0 8px 22px rgba(2, 8, 20, .3);
+}
+
+/* screen effects */
+.gh-flash { opacity: 0; background: radial-gradient(ellipse at center, rgba(150, 0, 14, 0) 44%, rgba(170, 0, 18, .42) 76%, rgba(120, 0, 10, .82) 100%); }
+.gh-low { background: radial-gradient(ellipse at center, rgba(150, 0, 12, 0) 36%, rgba(165, 0, 18, .62) 74%, rgba(90, 0, 8, .95) 100%);
+  backdrop-filter: saturate(.2) brightness(.86) blur(1.5px); -webkit-mask: radial-gradient(ellipse at center, transparent 30%, #000 76%);
+  mask: radial-gradient(ellipse at center, transparent 30%, #000 76%); }
+.gh-blood i { position: absolute; translate: -50% -50%; background-size: contain; animation: ghSplat .16s ease-out; }
+@keyframes ghSplat { from { scale: 1.5; } }
+.gh-scope { opacity: 0; transition: opacity .08s;
+  background: radial-gradient(circle at center, transparent 0 31cqh, rgba(0, 0, 0, .92) 31.3cqh),
+    linear-gradient(to right, transparent calc(50% - 1px), rgba(0, 0, 0, .85) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)),
+    linear-gradient(to bottom, transparent calc(50% - 1px), rgba(0, 0, 0, .85) calc(50% - 1px) calc(50% + 1px), transparent calc(50% + 1px)); }
+.gh-arcs { left: 50%; top: 50%; }
+.gh-arc { --s: min(360px, 52cqh); position: absolute; left: calc(var(--s) / -2); top: calc(var(--s) / -2); width: var(--s); height: var(--s); }
+.gh-arc svg { width: 100%; height: 100%; fill: rgba(255, 46, 62, .92); stroke: rgba(60, 0, 8, .7); stroke-width: 1.2;
+  filter: drop-shadow(0 0 6px rgba(255, 40, 60, .7)); }
+
+/* match bar + compass */
+.gh-top { top: 9px; left: 50%; transform: translateX(-50%); position: absolute; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.gh-compass { position: relative; width: 312px; height: 24px; overflow: hidden; color: #e8f2ff; text-shadow: 0 1px 3px rgba(0, 0, 0, .8);
+  -webkit-mask: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent); mask: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+  background: linear-gradient(90deg, transparent, rgba(6, 14, 28, .42) 30%, rgba(6, 14, 28, .42) 70%, transparent); }
+.gh-tape { position: absolute; left: 0; top: 0; height: 100%; }
+.gh-tape i { position: absolute; top: 2px; width: 30px; margin-left: -15px; font: 700 13px/18px var(--font); text-align: center; }
+.gh-tape i.minor { font-size: 10px; opacity: .75; }
+.gh-tape i.tick::after { content: ''; display: block; width: 1px; height: 6px; margin: 6px auto; background: rgba(255, 255, 255, .55); }
+.gh-needle { position: absolute; left: 50%; bottom: 0; width: 0; height: 0; margin-left: -4px; border: 4px solid transparent; border-bottom: 5px solid var(--gold); border-top: 0; }
+.gh-compass u { position: absolute; bottom: 4px; width: 7px; height: 7px; margin-left: -3.5px; rotate: 45deg; background: #ff3b4e; box-shadow: 0 0 7px #ff3b4e; }
+.gh-match { display: grid; grid-template-columns: 138px 100px 138px; gap: 4px; align-items: stretch; }
+.gh-side { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 44px; padding: 0 12px;
+  border-bottom: 3px solid var(--c); border-radius: 10px 4px 4px 10px; }
+.gh-side.r { flex-direction: row-reverse; border-radius: 4px 10px 10px 4px; }
+.gh-side.me { background: linear-gradient(150deg, color-mix(in srgb, var(--c) 34%, rgba(14, 26, 46, .9)), rgba(7, 15, 29, .85)); }
+.gh-side.none { visibility: hidden; }
+.gh-side span { min-width: 0; overflow: hidden; color: #cfdcee; font-size: 11px; font-weight: 700; letter-spacing: .08em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+.gh-side b { flex: none; color: #fff; font-size: 26px; font-weight: 700; line-height: 1; white-space: nowrap; }
+.gh-side.word { flex-direction: column; justify-content: center; align-items: flex-end; gap: 2px; }
+.gh-side.word b { font-size: 19px; }
+.gh-side b.bump { animation: ghBump .32s cubic-bezier(.2, 1.8, .4, 1); }
+@keyframes ghBump { from { scale: 1.6; color: var(--gold); } }
+.gh-clock { display: grid; align-content: center; justify-items: center; height: 44px; border-radius: 4px; }
+.gh-clock b { color: #fff; font-size: 23px; font-weight: 700; line-height: 1.05; }
+.gh-clock span { color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; white-space: nowrap; }
+.gh-clock.urgent b { color: var(--danger); animation: pulse .6s ease-in-out infinite; }
+.gh-sub { color: #e8f2ff; font-size: 13px; font-weight: 600; text-shadow: 0 1px 4px rgba(0, 0, 0, .85); white-space: nowrap; }
+
+/* scoreboard (under the round badge) */
+.gh-board { position: absolute; left: 18px; top: 60px; width: 208px; padding: 5px; border-radius: 12px; }
+.gh-board:empty { display: none; }
+.gh-bhead, .gh-row { display: grid; grid-template-columns: 1fr 30px 30px; align-items: center; text-align: right; }
+.gh-bhead { padding: 0 8px 3px; color: var(--muted); font-size: 9px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.gh-bhead span:first-child, .gh-row .n { text-align: left; }
+.gh-row { height: 24px; margin-top: 2px; padding: 0 8px; border-radius: 6px; box-shadow: inset 3px 0 0 var(--c); background: rgba(255, 255, 255, .035); font-size: 13px; }
+.gh-row.me { background: color-mix(in srgb, var(--c) 28%, rgba(255, 255, 255, .06)); }
+.gh-row .n { overflow: hidden; padding-left: 4px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.gh-row b { font-weight: 700; }
+.gh-row .d { color: var(--muted); }
+
+/* kill feed */
+.gh-feed { top: 14px; right: 16px; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+.gh-entry { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 3px 11px; border-radius: 8px; font-size: 14px; white-space: nowrap;
+  animation: ghFeedIn .22s cubic-bezier(.2, .9, .3, 1.2); transition: opacity .3s, translate .3s; }
+.gh-entry b { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+.gh-entry.mine { border-color: rgba(255, 209, 102, .75); background: linear-gradient(150deg, rgba(82, 64, 26, .9), rgba(30, 24, 14, .86)); }
+.gh-entry.out, .gh-kill.out { opacity: 0; translate: 24px 0; }
+@keyframes ghFeedIn { from { opacity: 0; translate: 40px 0; } }
+
+/* health (bottom left) */
+.gh-health { position: absolute; left: 20px; bottom: 18px; display: flex; align-items: center; gap: 12px; padding: 10px 16px 11px 12px; border-radius: 6px 16px 6px 16px;
+  box-shadow: inset 3px 0 0 var(--me), var(--inset-highlight), 0 8px 22px rgba(2, 8, 20, .3); }
+.gh-hpicon { width: 36px; height: 36px; color: #eaf3ff; }
+.gh-hpicon svg { width: 100%; height: 100%; fill: currentColor; }
+.gh-hpcol { display: grid; gap: 5px; width: 220px; }
+.gh-hprow { display: flex; align-items: baseline; gap: 8px; }
+.gh-hprow b { min-width: 2.2ch; color: #fff; font-size: 40px; font-weight: 700; line-height: .9; }
+.gh-hprow span { color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .16em; text-transform: uppercase; }
+.gh-hprow em { margin-left: auto; padding: 1px 8px; border-radius: 6px; background: rgba(121, 221, 255, .18); color: var(--accent); font-size: 11px; font-style: normal; font-weight: 700;
+  opacity: 0; scale: .8; transition: opacity .2s, scale .2s; }
+.gh-health.shield em { opacity: 1; scale: 1; }
+.gh-hpbar { position: relative; height: 9px; overflow: hidden; border-radius: 2px; background: rgba(255, 255, 255, .13);
+  -webkit-mask: repeating-linear-gradient(90deg, #000 0 20px, transparent 20px 22px); mask: repeating-linear-gradient(90deg, #000 0 20px, transparent 20px 22px); }
+.gh-hpbar i { position: absolute; inset: 0; transform-origin: left; }
+.gh-hpbar .ghost { background: #ff5367; }
+.gh-hpbar .fill { background: linear-gradient(180deg, #fff, #cfe0f5); transition: transform .1s; }
+.gh-health.low .gh-hpbar .fill { background: #ff4356; animation: ghLow .8s ease-in-out infinite; }
+.gh-health.low .gh-hprow b, .gh-health.low .gh-hpicon { color: #ff6374; }
+.gh-health.low .gh-hpicon { animation: ghBeat .8s ease-in-out infinite; }
+@keyframes ghLow { 50% { opacity: .5; } }
+@keyframes ghBeat { 20% { scale: 1.2; } 40% { scale: 1; } 55% { scale: 1.1; } 70% { scale: 1; } }
+
+/* weapon + magazine (bottom right) */
+.gh-weapon { position: absolute; right: 20px; bottom: 18px; display: grid; justify-items: end; gap: 7px; }
+.gh-slots { display: flex; gap: 5px; }
+.gh-slot { position: relative; display: grid; place-items: center; width: 62px; height: 40px; border-radius: 9px; color: #7f93b0;
+  transition: color .15s, border-color .15s, translate .15s, background .15s; }
+.gh-slot.on { color: #fff; border-color: var(--gold); background: linear-gradient(150deg, rgba(92, 72, 30, .9), rgba(34, 27, 15, .88)); translate: 0 -2px; }
+.gh-slot .gh-ico.gun { width: 38px; height: 15px; margin-top: 4px; }
+.gh-slot .ctl { position: absolute; left: 4px; top: 2px; font-size: 9px; }
+.gh-slot kbd.kb { padding: 0 3px; font-size: 9px; }
+.gh-slot .glyphs .glyph { height: 1.4em; }
+.gh-slot b { position: absolute; right: 5px; top: 1px; font-size: 11px; }
+.gh-slot.empty b { color: var(--danger); }
+.gh-gun { width: 258px; padding: 8px 14px 11px; border-radius: 16px 6px 16px 6px; box-shadow: inset -3px 0 0 var(--me), var(--inset-highlight), 0 8px 22px rgba(2, 8, 20, .3); }
+.gh-gunhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; }
+.gh-gunname { overflow: hidden; color: var(--muted); font-size: 10px; font-weight: 700; letter-spacing: .14em; text-overflow: ellipsis; text-transform: uppercase; white-space: nowrap; }
+.gh-key { font-size: 10px; opacity: .8; }
+.gh-ammo { display: flex; align-items: flex-end; gap: 6px; margin-top: 2px; }
+.gh-ammo .gh-ico.gun { width: 108px; height: 41px; margin-right: auto; align-self: center; color: #dfeafa; }
+.gh-ammo b { color: #fff; font-size: 46px; font-weight: 700; line-height: .95; }
+.gh-ammo b.tick { animation: ghTick .12s ease-out; }
+@keyframes ghTick { from { translate: 0 3px; scale: 1.08; } }
+.gh-ammo small { padding-bottom: 3px; color: var(--muted); font-size: 17px; font-weight: 700; }
+.gh-gun.swap .gh-ammo, .gh-gun.swap .gh-gunhead { animation: ghSwap .22s ease-out; }
+@keyframes ghSwap { from { opacity: 0; translate: 14px 0; } }
+.gh-pips { display: flex; gap: 2px; height: 7px; margin-top: 7px; }
+.gh-pips i { flex: 1; min-width: 0; border-radius: 1.5px; background: rgba(255, 255, 255, .14); }
+.gh-pips i.on { background: #eaf3ff; }
+.gh-gun.low .gh-ammo b, .gh-gun.low .gh-pips i.on { color: #ffbf47; }
+.gh-gun.low .gh-pips i.on { background: #ffbf47; }
+.gh-gun.empty .gh-ammo b { color: var(--danger); }
+.gh-gun.reloading .gh-ammo b { opacity: .3; }
+.gh-gun.reloading .gh-pips i { background: rgba(255, 255, 255, .14); }
+.gh-gun.reloading .gh-pips i.loading { background: var(--gold); }
+
+/* crosshair, reload ring, prompt */
+.gh-cross { position: absolute; left: 50%; top: 50%; --gap: 5px; transition: opacity .15s; }
+.gh-cross[hidden] { display: none; }
+.gh-cross i { position: absolute; background: #f6fbff; box-shadow: 0 0 0 1px rgba(2, 10, 20, .7); }
+.gh-cross .d { left: -1.5px; top: -1.5px; width: 3px; height: 3px; border-radius: 50%; }
+.gh-cross .l, .gh-cross .r { top: -1px; width: 8px; height: 2px; }
+.gh-cross .t, .gh-cross .b { left: -1px; width: 2px; height: 8px; }
+.gh-cross .l { left: calc(-8px - var(--gap)); }
+.gh-cross .r { left: var(--gap); }
+.gh-cross .t { top: calc(-8px - var(--gap)); }
+.gh-cross .b { top: var(--gap); }
+.gh-cross .o { display: none; left: calc(-1 * var(--gap)); top: calc(-1 * var(--gap)); width: calc(2 * var(--gap)); height: calc(2 * var(--gap));
+  border-radius: 50%; background: none; border: 2px solid rgba(246, 251, 255, .85); box-shadow: 0 0 0 1px rgba(2, 10, 20, .45), inset 0 0 0 1px rgba(2, 10, 20, .45); }
+.gh-cross.ring .o { display: block; }
+.gh-cross.ring .l, .gh-cross.ring .r, .gh-cross.ring .t, .gh-cross.ring .b { display: none; }
+.gh-cross.reloading { opacity: .3; }
+.gh-reload { position: absolute; left: 50%; top: 50%; width: 0; height: 0; opacity: 0; transition: opacity .12s; }
+.gh-reload.show { opacity: 1; }
+.gh-reload svg { position: absolute; left: -32px; top: -32px; width: 64px; height: 64px; rotate: -90deg; fill: none; }
+.gh-reload .bg { stroke: rgba(4, 12, 24, .55); stroke-width: 6; }
+.gh-reload .fg { stroke: var(--gold); stroke-width: 3.5; stroke-dasharray: 100; stroke-linecap: round; }
+.gh-reload b { position: absolute; top: 38px; left: -70px; width: 140px; color: var(--gold); font-size: 11px; font-weight: 700; letter-spacing: .18em;
+  text-align: center; text-transform: uppercase; text-shadow: 0 1px 4px rgba(0, 0, 0, .85); }
+.gh-prompt { position: absolute; left: 50%; top: calc(50% + 46px); translate: -50% 6px; display: flex; align-items: center; gap: 7px; color: #ffd98a;
+  font-size: 13px; font-weight: 700; text-shadow: 0 1px 4px rgba(0, 0, 0, .85); white-space: nowrap; opacity: 0; transition: opacity .15s, translate .15s; }
+.gh-prompt.show { opacity: 1; translate: -50% 0; }
+
+/* kill confirm */
+.gh-killmark { position: absolute; left: 50%; top: 50%; width: 0; height: 0; animation: ghKillMark .55s ease-out forwards; }
+.gh-killmark i { position: absolute; left: -19px; top: -2px; width: 38px; height: 4px; rotate: 45deg; border-radius: 2px;
+  background: linear-gradient(90deg, #ff3348 0 32%, transparent 32% 68%, #ff3348 68%); filter: drop-shadow(0 0 3px rgba(0, 0, 0, .8)); }
+.gh-killmark i + i { rotate: -45deg; }
+@keyframes ghKillMark { 0% { scale: 1.9; opacity: 0; } 25% { scale: 1; opacity: 1; } 70% { opacity: 1; } 100% { scale: 1.1; opacity: 0; } }
+.gh-kills { left: 50%; top: calc(50% + 74px); translate: -50% 0; display: flex; flex-direction: column; align-items: center; gap: 5px; }
+.gh-kill { display: flex; align-items: center; gap: 9px; padding: 5px 14px; border-radius: 4px 12px 4px 12px; font-size: 16px; white-space: nowrap;
+  border-color: rgba(255, 90, 108, .45); animation: ghKillIn .3s cubic-bezier(.2, 1.5, .4, 1); transition: opacity .3s, translate .3s; }
+.gh-kill span:not(.gh-ico) { color: #ff6b7b; font-size: 11px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; }
+.gh-kill.head { border-color: rgba(255, 209, 102, .6); }
+.gh-kill.head span:not(.gh-ico) { color: var(--gold); }
+.gh-kill em { padding: 0 7px; border-radius: 5px; background: var(--gold); color: #1d2430; font-size: 12px; font-style: normal; font-weight: 700; }
+.gh-kill.out { translate: 0 10px; }
+@keyframes ghKillIn { from { opacity: 0; translate: 0 16px; scale: .85; } }
+
+/* death card, TTT spectator card + round end */
+.gh-death, .gh-spectator { position: absolute; left: 50%; bottom: 14%; translate: -50% 14px; display: grid; justify-items: center; gap: 7px; min-width: 300px;
+  padding: 14px 28px 15px; border-radius: 6px 18px 6px 18px; border-color: rgba(255, 90, 108, .4); opacity: 0; visibility: hidden;
+  transition: opacity .25s, translate .25s, visibility .25s; }
+.gh-death.show, .gh-spectator.show { opacity: 1; visibility: visible; translate: -50% 0; }
+.gh-dtitle { color: #ff7282; font-size: 26px; font-weight: 700; letter-spacing: .06em; line-height: 1.1; text-transform: uppercase; white-space: nowrap; }
+.gh-dby { display: flex; align-items: center; gap: 8px; min-height: 20px; font-size: 16px; font-weight: 600; white-space: nowrap; }
+.gh-dbar { width: 100%; height: 4px; overflow: hidden; border-radius: 2px; background: rgba(255, 255, 255, .12); }
+.gh-dbar i { display: block; height: 100%; background: #ff7282; transform-origin: left; }
+.gh-dtime { color: var(--muted); font-size: 13px; }
+.gh-endpanel { position: absolute; left: 18px; top: 50%; translate: -30px -50%; min-width: 290px; padding: 16px 20px; border-radius: 16px; opacity: 0; visibility: hidden;
+  transition: opacity .3s, translate .3s, visibility .3s; }
+.gh-endpanel.show { opacity: 1; visibility: visible; translate: 0 -50%; }
+.gh-etitle { margin-bottom: 10px; font-size: 23px; font-weight: 700; text-align: center; }
+.gh-erow { display: flex; align-items: center; justify-content: space-between; gap: 14px; min-height: 28px; font-size: 15px; }
+.gh-erow.out > span:first-child { opacity: .6; }
+.gh-role { display: inline-block; padding: 1px 10px; border-radius: 6px; background: var(--c); color: #fff; font-size: 13px; font-weight: 700; text-shadow: 0 1px 3px rgba(0, 0, 0, .55); }
+
+/* intro banners */
+.gh-banner { position: absolute; left: 50%; top: 21%; translate: -50% -12px; width: max-content; max-width: 92%; color: #fff; text-align: center;
+  text-shadow: 0 3px 10px rgba(0, 0, 0, .7); opacity: 0; transition: opacity .3s, translate .3s; }
+.gh-banner.show { opacity: 1; translate: -50% 0; }
+.gh-btitle { font-size: 40px; font-weight: 700; letter-spacing: .02em; line-height: 1.15; }
+.gh-bsub { margin-top: 4px; font-size: 17px; font-weight: 600; }
+.gh-bkicker { font-size: 12px; font-weight: 700; letter-spacing: .2em; text-transform: uppercase; }
+.gh-bchip, .gh-brole { display: inline-block; margin-top: 10px; padding: 5px 18px; border-radius: 4px 12px 4px 12px; background: var(--c);
+  font-size: 18px; font-weight: 700; text-shadow: 0 1px 3px rgba(0, 0, 0, .6); box-shadow: 0 6px 18px rgba(0, 0, 0, .3); }
+.gh-brole { margin: 4px 0 6px; padding: 3px 30px; font-size: 40px; }
+
+/* the HUD slides in from its corners when play starts, and out again */
+.gh-top, .gh-board, .gh-health, .gh-weapon, .gh-cross { transition: opacity .35s ease, translate .35s cubic-bezier(.2, .8, .2, 1); }
+.gunhud.off .gh-top { opacity: 0; translate: 0 -26px; }
+.gunhud.off .gh-board { opacity: 0; translate: -30px 0; }
+.gunhud.off .gh-health, .gunhud.dead .gh-health { opacity: 0; translate: -36px 12px; }
+.gunhud.off .gh-weapon, .gunhud.dead .gh-weapon { opacity: 0; translate: 36px 12px; }
+.gunhud.off .gh-cross, .gunhud.off .gh-reload, .gunhud.off .gh-prompt { opacity: 0; }
+.gunhud.off .gh-feed, .gunhud.off .gh-kills, .gunhud.off .gh-blood, .gunhud.off .gh-arcs { display: none; }
+
+.seat.shooter #hitmarker i { height: 2px; width: 10px; margin-top: -1px; margin-left: -5px; }
+.seat.shooter #hitmarker.head i { width: 13px; margin-left: -6.5px; height: 2.5px; }
+
+@container (max-width: 1100px) {
+  .gh-compass { width: 312px; }
+  .gh-match { grid-template-columns: 116px 86px 116px; }
+  .gh-board { width: 178px; }
+  .gh-entry { font-size: 12px; }
+}
+@container (max-width: 1000px) or (max-height: 620px) {
+  .gh-health { scale: .82; transform-origin: left bottom; left: 12px; bottom: 12px; }
+  .gh-weapon { scale: .82; transform-origin: right bottom; right: 12px; bottom: 12px; }
+  .gh-top { scale: .86; transform-origin: center top; top: 6px; }
+  .gh-board { scale: .84; transform-origin: left top; left: 10px; top: 112px; }
+  .gh-feed { scale: .86; transform-origin: right top; right: 10px; top: 10px; }
+  .gh-btitle { font-size: 30px; }
+  .gh-bsub { font-size: 14px; }
+  .gh-brole { font-size: 30px; }
+  .gh-endpanel { scale: .84; transform-origin: left center; left: 10px; }
+  .gh-death, .gh-spectator { scale: .86; bottom: 8%; }
+  .gh-dtitle { font-size: 22px; }
+}
+/* narrow seats: kill feed under the match bar instead of next to it */
+@container (max-width: 880px) {
+  .gh-feed { top: 112px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gh-top, .gh-board, .gh-health, .gh-weapon, .gh-banner, .gh-death, .gh-spectator, .gh-endpanel { transition: none; }
+  .gh-hpicon, .gh-hpbar .fill, .gh-clock b { animation: none !important; }
+}
