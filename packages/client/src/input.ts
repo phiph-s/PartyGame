@@ -47,12 +47,14 @@ export function rumblePad(p: Gamepad | null | undefined, strong: number, weak: n
 
 /**
  * Menu/turn actions since the last call (edge-triggered).
- * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click
+ * action: left click / E / pad X, RB, RT   cancel: Q / pad B   back: right click   use: E / pad X
  * start: Enter / pad Start                 option: R / pad Y
  * slot: 1/2/3/4 / D-pad left/up/right/down  nav: A/D, arrows / D-pad left/right
  */
 export interface Edges {
   action: boolean;
+  /** interact with something next to you (turret) */
+  use: boolean;
   cancel: boolean;
   /** right click as a button (menus); while aiming, right click is held for ADS instead */
   back: boolean;
@@ -96,7 +98,7 @@ export interface InputSource {
 }
 
 export function noEdges(): Edges {
-  return { action: false, cancel: false, back: false, start: false, option: false, slot: -1, slotPad: false, nav: 0, confirm: false, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
+  return { action: false, use: false, cancel: false, back: false, start: false, option: false, slot: -1, slotPad: false, nav: 0, confirm: false, view: false, vote: false, mgNext: false, mgOnly: false, mapNext: false, wheel: 0 };
 }
 
 const KEYMAP: Record<string, 'fwd' | 'back' | 'left' | 'right' | 'jump' | 'sneak'> = {
@@ -154,6 +156,7 @@ function padEdgesInto(e: Edges, p: number) {
   if (p & bit(B_RIGHT)) e.nav = 1;
   if (p & bit(B_LEFT)) e.nav = e.nav === 1 ? 0 : -1;
   if (p & (bit(B_X) | bit(B_RB) | bit(B_RT))) e.action = true;
+  if (p & bit(B_X)) e.use = true;
   if (p & bit(B_B)) e.cancel = true;
   if (p & bit(B_START)) e.start = true;
   if (p & bit(B_Y)) e.option = true;
@@ -365,6 +368,7 @@ export class Input implements InputSource {
     if (k.has('Digit4') || k.has('Numpad4')) e.slot = 3;
     e.nav = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0);
     e.action = !!(m & 1) || k.has('KeyE');
+    e.use = k.has('KeyE');
     e.cancel = k.has('KeyQ');
     e.back = !!(m & 2);
     e.start = k.has('Enter') || k.has('NumpadEnter');

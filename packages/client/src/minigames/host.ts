@@ -2,7 +2,7 @@ import { AbstractMesh, Color3, Mesh, MeshBuilder, StandardMaterial, VertexBuffer
 import type RAPIER from '@dimforge/rapier3d-compat';
 import { ArenaColliders } from '@party/shared/minigames/arena.ts';
 import { getMinigame } from '@party/shared/minigames/index.ts';
-import type { ArenaDef, MinigameDef, MinigameMeta } from '@party/shared/minigames/types.ts';
+import { ARENA_ORIGIN, type ArenaDef, type MinigameDef, type MinigameMeta } from '@party/shared/minigames/types.ts';
 import { SEAT_LAYERS, SEAT_VIEWMODEL_LAYERS } from '../rig.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, MinigameView, SeatContext, SeatView } from './types.ts';
 import { MINIGAME_VIEWS } from './index.ts';
@@ -143,13 +143,14 @@ export class MinigameHost {
   }
 
   /** local button press of one seat during the minigame (instant feedback only) */
-  action(seat: number, a: MgAction, slot?: number) {
+  action(seat: number, a: MgAction, slot?: number): boolean {
     const ctx = this.ctx, view = this.view;
-    if (!ctx || !view || this.meta?.stage !== 'play') return;
+    if (!ctx || !view || this.meta?.stage !== 'play') return false;
     if (view.seat) {
       const sl = this.slotOf(seat);
-      if (sl?.view.action) safe('seat.action', () => sl.view.action!(sl.ctx, a, slot));
+      if (sl?.view.action) return safe('seat.action', () => sl.view.action!(sl.ctx, a, slot)) === true;
     } else if (seat === 0 && view.action) safe('action', () => view.action!(ctx, a, slot));
+    return false;
   }
 
   /** the running view's look-yaw override for one seat (see MinigameView.aimYaw) */
@@ -302,7 +303,7 @@ export class MinigameHost {
   }
 
   private buildMeshes(arena: ArenaDef): (Mesh | null)[] {
-    return arena.objects.map((o, i) => {
+    const meshes = arena.objects.map((o, i) => {
       if (o.visible === false) return null;
       const m = o.kind === 'box'
         ? MeshBuilder.CreateBox('arena' + i, { width: o.hx * 2, height: o.hy * 2, depth: o.hz * 2 }, this.scene)
@@ -326,6 +327,31 @@ export class MinigameHost {
       if (!o.kinematic) m.freezeWorldMatrix();
       return m;
     });
+    return arena.merge ? this.mergeStatic(arena, meshes) : meshes;
+  }
+
+  /** big arenas: one mesh per quarter instead of hundreds of draw calls (appended after the object slots) */
+  private mergeStatic(arena: ArenaDef, meshes: (Mesh | null)[]): (Mesh | null)[] {
+    const quarters: Mesh[][] = [[], [], [], []];
+    meshes.forEach((m, i) => {
+      const o = arena.objects[i];
+      if (!m || o.kinematic) return;
+      quarters[(o.x > ARENA_ORIGIN.x ? 1 : 0) + (o.z > ARENA_ORIGIN.z ? 2 : 0)].push(m);
+      this.shadow.removeShadowCaster(m, false);
+      meshes[i] = null;
+    });
+    for (const q of quarters) {
+      if (!q.length) continue;
+      for (const m of q) m.unfreezeWorldMatrix();
+      const m = Mesh.MergeMeshes(q, true, true)!;
+      m.material = this.mat;
+      m.receiveShadows = true;
+      m.isPickable = false;
+      this.shadow.addShadowCaster(m, false);
+      m.freezeWorldMatrix();
+      meshes.push(m);
+    }
+    return meshes;
   }
 
   /** Main menu backdrop: just the arena's look (no collision, no game logic). */

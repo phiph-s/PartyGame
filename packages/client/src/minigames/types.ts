@@ -70,7 +70,7 @@ export interface MgViewContext {
 }
 
 /** Local button press in a minigame (see MinigameView.action / SeatView.action). */
-export type MgAction = 'fire' | 'alt' | 'jump' | 'slot' | 'cycle';
+export type MgAction = 'fire' | 'alt' | 'jump' | 'slot' | 'cycle' | 'use';
 
 /**
  * Everything one local player's part of a minigame (SeatView) can use. It is a full MgViewContext
@@ -182,8 +182,11 @@ export interface SeatView {
   event?(sctx: SeatContext, e: unknown, priv: boolean): void;
   /** every frame, after the shared view's update */
   update?(sctx: SeatContext, dt: number): void;
-  /** this seat's button presses (same meaning as MinigameView.action) */
-  action?(sctx: SeatContext, a: MgAction, slot?: number): void;
+  /**
+   * this seat's button presses (same meaning as MinigameView.action). 'use' (E / pad X): return true
+   * if it did something, otherwise the press also arrives as 'fire'.
+   */
+  action?(sctx: SeatContext, a: MgAction, slot?: number): boolean | void;
   /** this seat's camera override (same meaning as MinigameView.camera) */
   camera?(sctx: SeatContext, me: CameraInput): CameraPose | null | undefined;
   /** this seat's look-yaw override (same meaning as MinigameView.aimYaw) */

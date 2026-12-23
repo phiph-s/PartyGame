@@ -185,6 +185,7 @@ const BINDINGS: [string, string, string][] = [
   ['Aktion / Schießen / Item', 'Linksklick / E', 'RT/RB/X'],
   ['Zweitaktion / Zielfernrohr', 'Rechtsklick', 'LT/LB'],
   ['Abbrechen / Weglegen', 'Q', 'B'],
+  ['Geschütz bedienen / verlassen', 'E', 'X'],
   ['Item / Waffe wählen', '1 – 4', 'DPad'],
   ['Waffe wechseln', 'Mausrad', 'B'],
   ['Spiel starten (Host)', 'Enter', 'Start'],

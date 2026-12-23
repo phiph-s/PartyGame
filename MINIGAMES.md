@@ -51,6 +51,12 @@ Wer die Verbindung verliert, scheidet aus.
   Server und Client rufen das mit derselben Zeit auf. **Achtung:** Bewegte Kollision schiebt Spieler
   nicht weg (Charakter-Controller ist kinematisch). Treffer durch bewegte Hindernisse im Server selbst
   prüfen (Abstand) und mit `ctx.knockback(...)` reagieren.
+- Große Arenen: `merge: true` fasst alle statischen Meshes zu vier zusammen (Draw-Calls). `ctx.meshes[i]`
+  ist dann `null`, `setObject` geht dort nicht.
+- Geschütze: `turrets: [{ x, y, z, yaw }]` (y = Boden unter dem Schützen, Platz von ~2,3 m Radius lassen).
+  Regeln in `server/src/minigames/turrets.ts`, Optik in `client/src/minigames/turrets.ts`, Werte in
+  `shared/src/minigames/turrets.ts`; eingebaut bisher nur in `dm` (Arenen: `shared/.../dm-maps.ts`).
+  Test: `node scripts/turret-test.ts` (prüft auch Spawns und Wege der Deathmatch-Arenen).
 
 ## Server-API (`MinigameContext`, siehe `server/src/minigames/types.ts`)
 

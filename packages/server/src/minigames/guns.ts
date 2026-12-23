@@ -3,6 +3,7 @@ import { BTN_FIRE, BTN_HOLD, type InputFrame } from '@party/shared/input.ts';
 import { coneDir, headLine, rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { eyeHeight, MODE_FREE, MODE_SCRIPTED } from '@party/shared/movement.ts';
 import { GUN, falloff, type WeaponDef } from '@party/shared/minigames/guns.ts';
+import { W_TURRET } from '@party/shared/minigames/turrets.ts';
 import type { MinigameContext } from './types.ts';
 
 /*
@@ -66,6 +67,8 @@ export interface GunRules {
   secret?: boolean;
   /** publish kills/deaths in the state and keep meta scores = kills */
   stats?: boolean;
+  /** extra cover: distance at which something movable (turret armor) stops a shot of `by` */
+  blocked?(o: Vec3, d: Vec3, max: number, by: number): number;
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000;
@@ -195,6 +198,12 @@ export class Guns {
     this.fire(ctx, id, s, f);
   }
 
+  /** one shot of a mounted gun from the gunner's eyes, with the turret's own stats */
+  turretShot(ctx: MinigameContext, id: number, f: InputFrame, wd: WeaponDef) {
+    const s = this.ps.get(id);
+    if (s && !this.isDead(ctx, id)) this.fire(ctx, id, s, f, wd, W_TURRET);
+  }
+
   /** view message { w: slot }: switch weapons (validated) */
   message(ctx: MinigameContext, id: number, d: unknown): boolean {
     if (!d || typeof d !== 'object') return false;
@@ -256,11 +265,10 @@ export class Guns {
     return this.rules.spawn?.(ctx, id).p ?? ctx.arena.spawns[0];
   }
 
-  private fire(ctx: MinigameContext, id: number, s: GunPlayer, f: InputFrame) {
+  private fire(ctx: MinigameContext, id: number, s: GunPlayer, f: InputFrame, wd = this.rules.weapon(s.weapon), w = s.weapon) {
     const c = ctx.char(id);
     if (!c) return;
     const { yaw, pitch } = f;
-    const wd = this.rules.weapon(s.weapon);
     s.lastShot = ctx.time;
     if (s.protectUntil > ctx.time) { s.protectUntil = 0; this.dirty = true; }
     const cp = Math.cos(pitch), fwd = this.fwd, cap = this.cap;
@@ -276,7 +284,7 @@ export class Guns {
     const rays: number[][] = [];
     for (let i = 0; i < wd.pellets; i++) {
       const d = wd.pellets > 1 || wd.spread > 0 ? coneDir(fwd, wd.spread, ctx.rnd) : fwd;
-      let best = ctx.blockedDistance(o, d, wd.range), hit = -1;
+      let best = Math.min(ctx.blockedDistance(o, d, wd.range), this.rules.blocked?.(o, d, wd.range, id) ?? Infinity), hit = -1;
       for (const vid of this.ps.keys()) {
         if (vid === id || this.isDead(ctx, vid) || (this.rules.canHit && !this.rules.canHit(id, vid))) continue;
         const vc = ctx.char(vid);
@@ -297,7 +305,7 @@ export class Guns {
       if (e) { e.d += amount; e.head ||= head; }
       else dmg.set(hit, { d: amount, head, x: o.x + d.x * best, y: hy, z: o.z + d.z * best });
     }
-    ctx.emit({ k: 's', id, w: s.weapon, o: [r3(o.x), r3(o.y), r3(o.z)], r: rays });
+    ctx.emit({ k: 's', id, w, o: [r3(o.x), r3(o.y), r3(o.z)], r: rays });
     for (const [vid, e] of dmg) {
       const vs = this.ps.get(vid)!;
       if (this.isDead(ctx, vid)) continue;
@@ -309,7 +317,7 @@ export class Guns {
         ctx.emit({ k: 'h', v: vid, d, hd, hp, x, y, z });
         ctx.emitTo(id, { k: 'hm', v: vid, d, hd, x, y, z });
       } else ctx.emit({ k: 'h', by: id, v: vid, d, hd, hp, x, y, z });
-      if (vs.hp <= 0) this.kill(ctx, vid, id, e.head, s.weapon);
+      if (vs.hp <= 0) this.kill(ctx, vid, id, e.head, w);
       this.dirty = true;
     }
   }

@@ -2,6 +2,7 @@ import { Color3, DynamicTexture, Mesh, MeshBuilder, StandardMaterial, Vector3, t
 import { coneDir, rayCharacter, type Vec3 } from '@party/shared/items.ts';
 import { Spring } from '@party/shared/spring.ts';
 import { GUN, W_MG, W_RIFLE, W_SHOTGUN, WEAPON_LABEL, type WeaponDef } from '@party/shared/minigames/guns.ts';
+import { W_TURRET } from '@party/shared/minigames/turrets.ts';
 import type { Figure } from '../figure.ts';
 import { createHeldItemModel } from '../rig.ts';
 import type { CameraInput, CameraPose, MgAction, MgViewContext, SeatContext } from './types.ts';
@@ -46,6 +47,8 @@ export interface GunViewOpts {
   markColor?(ctx: MgViewContext, id: number): string | null;
   /** may I fire right now (e.g. not in a prep phase) */
   canFire?(ctx: MgViewContext): boolean;
+  /** `id` mans a turret: own weapon put away (no viewmodel, no aim, no gun on the figure) */
+  holstered?(ctx: MgViewContext, id: number): boolean;
   maxHp(ctx: MgViewContext): number;
   hpColor(ctx: MgViewContext): string;
   weaponLabel?(w: number): string;
@@ -151,6 +154,7 @@ export class GunView {
     if (!GUN_EVENTS.has(ev.k)) return false;
     const split = ctx.locals().length > 1;
     if (ev.k === 's' && ev.o && ev.r && ev.id !== undefined) {
+      if (ev.w === W_TURRET) return true; // drawn by the turret view
       const local = ctx.isLocal(ev.id);
       if (local && ev.w !== W_MG) return true; // other weapons are predicted by their seat
       const col = Color3.FromHexString(this.o.color(ctx, ev.id));
@@ -199,7 +203,8 @@ export class GunView {
         gr.fig = fig;
       }
       const ww = this.st?.w?.[String(gr.id)] ?? this.o.loadout[0];
-      gr.guns.forEach((g, i) => { if (g) { const on = vis && !!fig && i === ww; if (g.isEnabled() !== on) g.setEnabled(on); } });
+      const carried = vis && !!fig && !this.o.holstered?.(ctx, gr.id);
+      gr.guns.forEach((g, i) => { if (g) { const on = carried && i === ww; if (g.isEnabled() !== on) g.setEnabled(on); } });
     }
   }
 
@@ -419,7 +424,7 @@ export class GunSeat {
     }
     if (ev.k === 'k' && ev.v !== undefined) {
       if (ev.by !== undefined && this.o.killFeed !== false) {
-        const icon = ev.hd ? '🎯' : ev.w === W_SHOTGUN ? '💥' : ev.w === W_MG ? '🔥' : '🔫';
+        const icon = ev.w === W_TURRET ? '🗼' : ev.hd ? '🎯' : ev.w === W_SHOTGUN ? '💥' : ev.w === W_MG ? '🔥' : '🔫';
         this.addFeed(`${this.nameHtml(ctx, ev.by)} ${icon} ${this.nameHtml(ctx, ev.v)}`);
       }
       if (ev.v === me) {
@@ -524,7 +529,8 @@ export class GunSeat {
     const w = this.weapon(ctx);
     // full auto: keep firing while the button is held (the press itself comes through action())
     if (playing && !dead && this.o.weapon(w).auto && ctx.fireHeld()) this.action(ctx, 'fire');
-    const aimWanted = ctx.aiming() && playing && !dead && t >= this.switchUntil;
+    const holstered = !!this.o.holstered?.(ctx, ctx.myId);
+    const aimWanted = ctx.aiming() && playing && !dead && !holstered && t >= this.switchUntil;
     this.aimK = Math.max(0, Math.min(1, this.aimK + (aimWanted ? dt : -dt) / 0.12));
     const scope = w === W_RIFLE ? this.aimK : 0, ads = w !== W_RIFLE ? this.aimK : 0;
     const r = this.recoil.update(dt), pp = Math.max(0.01, this.pop.update(dt));
@@ -532,7 +538,7 @@ export class GunSeat {
     for (const ww of [W_RIFLE, W_SHOTGUN, W_MG]) {
       const g = this.vm[ww];
       if (!g) continue;
-      const show = ww === w && !dead && meta.stage !== 'results' && scope < 0.85;
+      const show = ww === w && !dead && !holstered && meta.stage !== 'results' && scope < 0.85;
       if (g.isEnabled() !== show) g.setEnabled(show);
       if (!show) continue;
       ctx.gunInHand();
