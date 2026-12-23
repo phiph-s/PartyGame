@@ -315,8 +315,8 @@ export function buildFestung(rnd: () => number): ArenaDef {
     }
   });
 
-  // spectator balcony
-  b.box(0, -H - 8, 14, 14.6, 6, 2.2, '#c9c2b4', { tag: 'spectator' });
+  // spectator balcony (unseen: deathmatch eliminates nobody, out players fly freely)
+  b.box(0, -H - 8, 14, 14.6, 6, 2.2, '#c9c2b4', { tag: 'spectator', visible: false });
 
   // spawns: per quarter, the first ones spread out
   const out: Vec3[] = [];
@@ -561,8 +561,8 @@ export function buildHafen(rnd: () => number): ArenaDef {
   b.cyl(-14, lz, 11.7, 12.5, 1.15, 8, '#d5524a', DECO);
   b.cyl(-14, lz, 12.5, 13.1, 0.5, 8, '#d5524a', DECO);
 
-  // spectator balcony
-  b.box(0, -HZ - 8, 14, 14.6, 6, 2.2, '#c9c2b4', { tag: 'spectator' });
+  // spectator balcony (unseen: deathmatch eliminates nobody, out players fly freely)
+  b.box(0, -HZ - 8, 14, 14.6, 6, 2.2, '#c9c2b4', { tag: 'spectator', visible: false });
 
   // spawns (west half, mirrored): the first ones spread out
   const west: [number, number, number][] = [

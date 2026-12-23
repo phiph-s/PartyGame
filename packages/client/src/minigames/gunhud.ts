@@ -471,13 +471,13 @@ export class GunHud {
     if (this.lastGun !== TURRET_ICON) {
       this.lastGun = TURRET_ICON;
       this.lastAmmo = -2;
-      head.firstChild!.textContent = 'Geschütz';
+      head.firstChild!.textContent = 'Geschütz · Hitze';
       const key = head.lastChild as HTMLElement;
       key.replaceChildren(renderHint('{E|X}'), ' verlassen');
       key.hidden = false;
       icon.innerHTML = WEAPON_ICON[TURRET_ICON];
       pips.innerHTML = '<i></i>'.repeat(HEAT_PIPS);
-      unit.textContent = '% Hitze';
+      unit.textContent = '%';
       this.gunEl.classList.remove('low', 'empty', 'reloading', 'swap');
       void this.gunEl.offsetWidth;
       this.gunEl.classList.add('swap');

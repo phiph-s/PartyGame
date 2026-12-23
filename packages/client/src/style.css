@@ -1109,6 +1109,7 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
 .gh-use { position: absolute; left: 50%; top: calc(50% + 42px); translate: -50% 8px; display: flex; align-items: center; gap: 8px; padding: 5px 14px 6px;
   border-radius: 4px 12px 4px 12px; color: #fff; font-size: 14px; font-weight: 700; white-space: nowrap; opacity: 0; transition: opacity .15s, translate .15s; }
 .gh-use.show { opacity: 1; translate: -50% 0; }
+.gh-gun.turret .gh-ammo b { min-width: 3ch; text-align: right; }
 .gh-gun.turret .gh-pips i.on { background: var(--gold); }
 .gh-gun.turret.warm .gh-ammo b, .gh-gun.turret.warm .gh-pips i.on { color: #ff8a3a; }
 .gh-gun.turret.warm .gh-pips i.on { background: #ff8a3a; }
@@ -1116,7 +1117,8 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
 .gh-gun.turret.hot .gh-pips i.on { background: var(--danger); animation: ghLow .5s ease-in-out infinite; }
 .gh-cross.turret .o { display: block; left: -12px; top: -12px; width: 24px; height: 24px; }
 .gh-reload.heat.hot .fg { stroke: var(--danger); }
-.gh-reload.heat.hot b { color: var(--danger); animation: pulse .6s ease-in-out infinite; }
+.gh-reload.heat.hot b { left: 0; width: max-content; translate: -50% 0; padding: 3px 9px 3px 11px; border-radius: 3px 9px 3px 9px; background: var(--danger); color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, .5); box-shadow: 0 2px 8px rgba(0, 0, 0, .35); animation: pulse .6s ease-in-out infinite; }
 
 /* kill confirm */
 .gh-killmark { position: absolute; left: 50%; top: 50%; width: 0; height: 0; animation: ghKillMark .55s ease-out forwards; }
