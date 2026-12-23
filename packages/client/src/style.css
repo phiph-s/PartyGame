@@ -1213,3 +1213,6 @@ body .seat.kbmode #mgvote .opt.cur:not(.mine) { box-shadow: var(--inset-highligh
   .gh-top, .gh-board, .gh-health, .gh-weapon, .gh-banner, .gh-death, .gh-spectator, .gh-endpanel { transition: none; }
   .gh-hpicon, .gh-hpbar .fill, .gh-clock b { animation: none !important; }
 }
+
+/* shooters hide the player cards, so the round pill keeps its corner above the ranking */
+.seat.shooter #round { top: 14px; }
